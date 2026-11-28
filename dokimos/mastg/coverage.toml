@@ -1,0 +1,266 @@
+# MASTG coverage overlay (human-edited).
+# [status.<id>] answers for tests NO check references;
+# [partial.<id>] annotates a referenced test that is only partly covered.
+
+
+[status.MASTG-TEST-0209]
+status = "needs-source"
+reason = "Requires source review."
+
+[status.MASTG-TEST-0210]
+status = "needs-source"
+reason = "Requires source review."
+
+[status.MASTG-TEST-0219]
+status = "needs-source"
+reason = "Requires source review."
+
+[status.MASTG-TEST-0220]
+status = "needs-source"
+reason = "Requires source review."
+
+[status.MASTG-TEST-0241]
+status = "needs-runtime-manual"
+reason = "Requires manual runtime testing."
+
+[status.MASTG-TEST-0246]
+status = "needs-runtime-manual"
+reason = "Requires manual runtime testing."
+
+[status.MASTG-TEST-0248]
+status = "needs-source"
+reason = "Requires source review."
+
+[status.MASTG-TEST-0266]
+status = "out-of-scope"
+reason = "Biometrics, Secure Enclave, and attestation are outside the assessment scope."
+
+[status.MASTG-TEST-0267]
+status = "out-of-scope"
+reason = "Biometrics, Secure Enclave, and attestation are outside the assessment scope."
+
+[status.MASTG-TEST-0268]
+status = "out-of-scope"
+reason = "Biometrics, Secure Enclave, and attestation are outside the assessment scope."
+
+[status.MASTG-TEST-0269]
+status = "out-of-scope"
+reason = "Biometrics, Secure Enclave, and attestation are outside the assessment scope."
+
+[status.MASTG-TEST-0270]
+status = "out-of-scope"
+reason = "Biometrics, Secure Enclave, and attestation are outside the assessment scope."
+
+[status.MASTG-TEST-0271]
+status = "out-of-scope"
+reason = "Biometrics, Secure Enclave, and attestation are outside the assessment scope."
+
+[status.MASTG-TEST-0273]
+status = "needs-source"
+reason = "Requires source review."
+
+[status.MASTG-TEST-0275]
+status = "needs-source"
+reason = "Requires source review."
+
+[status.MASTG-TEST-0276]
+status = "needs-source"
+reason = "Requires source review."
+
+[status.MASTG-TEST-0277]
+status = "needs-runtime-manual"
+reason = "Requires manual runtime testing."
+
+[status.MASTG-TEST-0278]
+status = "needs-source"
+reason = "Requires source review."
+
+[status.MASTG-TEST-0279]
+status = "needs-source"
+reason = "Requires source review."
+
+[status.MASTG-TEST-0280]
+status = "needs-source"
+reason = "Requires source review."
+
+[status.MASTG-TEST-0281]
+status = "needs-source"
+reason = "Requires source review."
+
+[status.MASTG-TEST-0290]
+status = "needs-runtime-manual"
+reason = "Requires manual runtime testing."
+
+[status.MASTG-TEST-0296]
+status = "needs-runtime-manual"
+reason = "Requires manual runtime testing."
+
+[status.MASTG-TEST-0298]
+status = "needs-runtime-manual"
+reason = "Requires manual runtime testing."
+
+[status.MASTG-TEST-0299]
+status = "needs-runtime-manual"
+reason = "Requires manual runtime testing."
+
+[status.MASTG-TEST-0301]
+status = "needs-runtime-manual"
+reason = "Requires manual runtime testing."
+
+[status.MASTG-TEST-0303]
+status = "needs-source"
+reason = "Requires source review."
+
+[status.MASTG-TEST-0313]
+status = "needs-source"
+reason = "Requires source review."
+
+[status.MASTG-TEST-0314]
+status = "needs-runtime-manual"
+reason = "Requires manual runtime testing."
+
+[status.MASTG-TEST-0317]
+status = "needs-source"
+reason = "Requires source review."
+
+[status.MASTG-TEST-0323]
+status = "needs-source"
+reason = "Requires source review."
+
+[status.MASTG-TEST-0332]
+status = "needs-source"
+reason = "Requires source review."
+
+[status.MASTG-TEST-0333]
+status = "needs-source"
+reason = "Requires source review."
+
+[status.MASTG-TEST-0336]
+status = "needs-runtime-manual"
+reason = "Requires manual runtime testing."
+
+[status.MASTG-TEST-0345]
+status = "needs-source"
+reason = "Requires source review."
+
+[status.MASTG-TEST-0346]
+status = "needs-source"
+reason = "Requires source review."
+
+[status.MASTG-TEST-0347]
+status = "needs-runtime-manual"
+reason = "Requires manual runtime testing."
+
+[status.MASTG-TEST-0349]
+status = "needs-runtime-manual"
+reason = "Requires manual runtime testing."
+
+[status.MASTG-TEST-0354]
+status = "needs-runtime-manual"
+reason = "Requires manual runtime testing."
+
+[status.MASTG-TEST-0358]
+status = "needs-source"
+reason = "Requires source review."
+
+[status.MASTG-TEST-0359]
+status = "needs-runtime-manual"
+reason = "Requires manual runtime testing."
+
+[status.MASTG-TEST-0361]
+status = "needs-runtime-manual"
+reason = "Requires manual runtime testing."
+
+[status.MASTG-TEST-0363]
+status = "needs-runtime-manual"
+reason = "Requires manual runtime testing."
+
+[status.MASTG-TEST-0367]
+status = "needs-runtime-manual"
+reason = "Requires manual runtime testing."
+
+[status.MASTG-TEST-0370]
+status = "needs-source"
+reason = "URL-scheme handler deep audit deferred"
+
+[status.MASTG-TEST-0371]
+status = "needs-source"
+reason = "URL-scheme handler deep audit deferred"
+
+[status.MASTG-TEST-0376]
+status = "needs-source"
+reason = "Requires source review."
+
+[status.MASTG-TEST-0377]
+status = "needs-source"
+reason = "Requires source review."
+
+[status.MASTG-TEST-0378]
+status = "needs-source"
+reason = "Requires source review."
+
+[status.MASTG-TEST-0383]
+status = "needs-source"
+reason = "Requires source review."
+
+[status.MASTG-TEST-0384]
+status = "needs-runtime-manual"
+reason = "Requires manual runtime testing."
+
+[status.MASTG-TEST-0387]
+status = "needs-source"
+reason = "Requires source review."
+
+[status.MASTG-TEST-0388]
+status = "needs-source"
+reason = "Requires source review."
+
+[status.MASTG-TEST-0389]
+status = "needs-source"
+reason = "Requires source review."
+
+[status.MASTG-TEST-0390]
+status = "needs-source"
+reason = "Requires source review."
+
+[status.MASTG-TEST-0391]
+status = "needs-source"
+reason = "Requires source review."
+
+[status.MASTG-TEST-0395]
+status = "needs-source"
+reason = "Requires source review."
+
+[status.MASTG-TEST-0402]
+status = "needs-runtime-manual"
+reason = "Requires manual runtime testing."
+
+[partial.MASTG-TEST-0360]
+note = "inventory plus missing/empty purpose strings automated; wording accuracy is manual"
+
+[partial.MASTG-TEST-0335]
+note = "reference scan automated; context assessment manual"
+
+[partial.MASTG-TEST-0380]
+note = "reference scan automated; context assessment manual"
+
+[partial.MASTG-TEST-0396]
+note = "reference scan automated; context assessment manual"
+
+[partial.MASTG-TEST-0397]
+note = "reference scan automated; context assessment manual"
+
+[partial.MASTG-TEST-0343]
+note = "reference scan automated; context assessment manual"
+
+[partial.MASTG-TEST-0344]
+note = "reference scan automated; context assessment manual"
+
+[partial.MASTG-TEST-0311]
+note = "reference scan automated; context assessment manual"
+
+[partial.MASTG-TEST-0214]
+note = "reference scan automated; context assessment manual"
+
+[partial.MASTG-TEST-0386]
+note = "reference scan automated; context assessment manual"

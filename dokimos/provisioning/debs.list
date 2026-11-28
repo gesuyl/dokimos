@@ -1,0 +1,35 @@
+# Extra packages for golden VM provisioning. Include their dependencies because dpkg does not
+# resolve them.
+https://apt.procurs.us/pool/main/iphoneos-arm64-rootless/3000/uikittools/uikittools_2.1.6-1_iphoneos-arm64.deb
+https://apt.procurs.us/pool/main/iphoneos-arm64-rootless/3000/curl/curl_8.7.1_iphoneos-arm64.deb
+https://apt.procurs.us/pool/main/iphoneos-arm64-rootless/3000/ldid/ldid_2.1.5-procursus7_iphoneos-arm64.deb
+
+# Runtime dependencies for curl and ldid.
+https://apt.procurs.us/pool/main/iphoneos-arm64-rootless/3000/libiosexec/libiosexec1_1.3.1_iphoneos-arm64.deb
+https://apt.procurs.us/pool/main/iphoneos-arm64-rootless/3000/libc-ares/libc-ares2_1.31.0_iphoneos-arm64.deb
+https://apt.procurs.us/pool/main/iphoneos-arm64-rootless/3000/nghttp2/libnghttp2-14_1.61.0_iphoneos-arm64.deb
+https://apt.procurs.us/pool/main/iphoneos-arm64-rootless/3000/gettext/libintl8_0.22_iphoneos-arm64.deb
+https://apt.procurs.us/pool/main/iphoneos-arm64-rootless/3000/libunistring/libunistring5_1.2_iphoneos-arm64.deb
+https://apt.procurs.us/pool/main/iphoneos-arm64-rootless/3000/libidn2/libidn2-0_2.3.7_iphoneos-arm64.deb
+https://apt.procurs.us/pool/main/iphoneos-arm64-rootless/3000/libgmp10/libgmp10_6.3.0_iphoneos-arm64.deb
+https://apt.procurs.us/pool/main/iphoneos-arm64-rootless/3000/nettle/libnettle8_3.9.1_iphoneos-arm64.deb
+https://apt.procurs.us/pool/main/iphoneos-arm64-rootless/3000/nettle/libhogweed6_3.9.1_iphoneos-arm64.deb
+https://apt.procurs.us/pool/main/iphoneos-arm64-rootless/3000/libffi/libffi8_3.4.6_iphoneos-arm64.deb
+https://apt.procurs.us/pool/main/iphoneos-arm64-rootless/3000/cacerts/ca-certificates_20240604_all.deb
+https://apt.procurs.us/pool/main/iphoneos-arm64-rootless/3000/p11-kit/libp11-kit0_0.25.3_iphoneos-arm64.deb
+https://apt.procurs.us/pool/main/iphoneos-arm64-rootless/3000/libtasn1/libtasn1-6_4.19.0_iphoneos-arm64.deb
+https://apt.procurs.us/pool/main/iphoneos-arm64-rootless/3000/lz4/liblz4-1_1.9.4_iphoneos-arm64.deb
+https://apt.procurs.us/pool/main/iphoneos-arm64-rootless/3000/xz/liblzma5_5.4.4_iphoneos-arm64.deb
+https://apt.procurs.us/pool/main/iphoneos-arm64-rootless/3000/zstd/libzstd1_1.5.5_iphoneos-arm64.deb
+https://apt.procurs.us/pool/main/iphoneos-arm64-rootless/3000/brotli/libbrotli1_1.1.0_iphoneos-arm64.deb
+https://apt.procurs.us/pool/main/iphoneos-arm64-rootless/3000/gnutls/libgnutls30_3.8.5_iphoneos-arm64.deb
+https://apt.procurs.us/pool/main/iphoneos-arm64-rootless/3000/rtmpdump/librtmp1_2.4+20151223.gitfa8646d.1-1_iphoneos-arm64.deb
+https://apt.procurs.us/pool/main/iphoneos-arm64-rootless/3000/libssh2/libssh2-1_1.11.0_iphoneos-arm64.deb
+https://apt.procurs.us/pool/main/iphoneos-arm64-rootless/3000/openssl/libssl3_3.2.1_iphoneos-arm64.deb
+https://apt.procurs.us/pool/main/iphoneos-arm64-rootless/3000/curl/libcurl4_8.7.1_iphoneos-arm64.deb
+https://apt.procurs.us/pool/main/iphoneos-arm64-rootless/3000/libplist/libplist3_2.2.0+git20230130.4b50a5a_iphoneos-arm64.deb
+# notifyutil supports the guest lock-state probe.
+https://apt.procurs.us/pool/main/iphoneos-arm64-rootless/3000/notifyutil/notifyutil_279.40.4_iphoneos-arm64.deb
+# TrollStore Lite 2.1 (havoc repo) — first-boot apt fetch fails when the
+# guest has no internet yet; dpkg-installing the deb directly works.
+https://havoc.app/api/download/package/66d4ea2e4ce732df1fd82bd4/com.opa334.trollstorelite_2.1_iphoneos-arm64.deb

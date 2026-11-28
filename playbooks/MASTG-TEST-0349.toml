@@ -1,0 +1,22 @@
+test_id = "MASTG-TEST-0349"
+title = "Runtime Use of Insecure Random APIs"
+goal = """
+Determine whether security-relevant decisions (payouts, tokens, ids) are
+driven by randomness at runtime, and record what the observable behavior
+can and cannot prove about the randomness source.
+"""
+preconditions = [
+    "vm_install + vm_launch: app installed and running",
+    "a control whose outcome varies per activation (wheel spin, dice, shuffle)",
+]
+steps = [
+    "vm_elements: find the varying-outcome control and any result text",
+    "activate it at least 10 times (vm_tap_element), reading the result via vm_elements after each (log rows carry their text as labels on the fixture)",
+    "record the observed outcome sequence verbatim in the finding's observed field",
+    "state the limit honestly: the ALGORITHM behind the outcomes is not runtime-readable through this tool surface — record needs-manual-review unless a reproduction ties a specific API to the decision",
+]
+evidence = [
+    "elements reads of the varying results (>= 3 vm_elements evidence files)",
+    "screenshot showing one outcome",
+]
+budget = { reads = 80, taps = 25, wall_secs = 900 }

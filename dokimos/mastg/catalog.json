@@ -1,0 +1,1320 @@
+{
+  "source_commit": "ef19f2b1967bc5d6fc63970ee7b03496b79e7843",
+  "generated_utc": "2026-09-01T07:48:41+00:00",
+  "test_count": 88,
+  "tests": [
+    {
+      "id": "MASTG-TEST-0209",
+      "title": "Insufficient Key Sizes",
+      "category": "MASVS-CRYPTO",
+      "type": [
+        "static",
+        "code"
+      ],
+      "weakness": "MASWE-0013",
+      "profiles": [
+        "L1",
+        "L2"
+      ],
+      "url": "https://github.com/OWASP/mastg/blob/master/tests-beta/ios/MASVS-CRYPTO/MASTG-TEST-0209.md"
+    },
+    {
+      "id": "MASTG-TEST-0210",
+      "title": "Broken Symmetric Encryption Algorithms",
+      "category": "MASVS-CRYPTO",
+      "type": [
+        "static",
+        "code",
+        "manual"
+      ],
+      "weakness": "MASWE-0007",
+      "profiles": [
+        "L1",
+        "L2"
+      ],
+      "url": "https://github.com/OWASP/mastg/blob/master/tests-beta/ios/MASVS-CRYPTO/MASTG-TEST-0210.md"
+    },
+    {
+      "id": "MASTG-TEST-0211",
+      "title": "Broken Hashing Algorithms",
+      "category": "MASVS-CRYPTO",
+      "type": [
+        "static",
+        "code",
+        "manual"
+      ],
+      "weakness": "MASWE-0008",
+      "profiles": [
+        "L1",
+        "L2"
+      ],
+      "url": "https://github.com/OWASP/mastg/blob/master/tests-beta/ios/MASVS-CRYPTO/MASTG-TEST-0211.md"
+    },
+    {
+      "id": "MASTG-TEST-0213",
+      "title": "Use of Hardcoded Cryptographic Keys in Code",
+      "category": "MASVS-CRYPTO",
+      "type": [
+        "static",
+        "code",
+        "manual"
+      ],
+      "weakness": "MASWE-0003",
+      "profiles": [
+        "L1",
+        "L2"
+      ],
+      "url": "https://github.com/OWASP/mastg/blob/master/tests-beta/ios/MASVS-CRYPTO/MASTG-TEST-0213.md"
+    },
+    {
+      "id": "MASTG-TEST-0214",
+      "title": "Hardcoded Cryptographic Keys in Files",
+      "category": "MASVS-CRYPTO",
+      "type": [
+        "static",
+        "code",
+        "manual"
+      ],
+      "weakness": "MASWE-0003",
+      "profiles": [
+        "L1",
+        "L2"
+      ],
+      "url": "https://github.com/OWASP/mastg/blob/master/tests-beta/ios/MASVS-CRYPTO/MASTG-TEST-0214.md"
+    },
+    {
+      "id": "MASTG-TEST-0215",
+      "title": "Sensitive Data Not Marked For Backup Exclusion",
+      "category": "MASVS-STORAGE",
+      "type": [
+        "static",
+        "code"
+      ],
+      "weakness": "MASWE-0006",
+      "profiles": [
+        "L1",
+        "L2",
+        "P"
+      ],
+      "url": "https://github.com/OWASP/mastg/blob/master/tests-beta/ios/MASVS-STORAGE/MASTG-TEST-0215.md"
+    },
+    {
+      "id": "MASTG-TEST-0219",
+      "title": "Testing for Debugging Symbols",
+      "category": "MASVS-RESILIENCE",
+      "type": [
+        "static",
+        "code"
+      ],
+      "weakness": "MASWE-0061",
+      "profiles": [
+        "R"
+      ],
+      "url": "https://github.com/OWASP/mastg/blob/master/tests-beta/ios/MASVS-RESILIENCE/MASTG-TEST-0219.md"
+    },
+    {
+      "id": "MASTG-TEST-0220",
+      "title": "Usage of Outdated Code Signature Format",
+      "category": "MASVS-RESILIENCE",
+      "type": [
+        "static",
+        "code"
+      ],
+      "weakness": "MASWE-0056",
+      "profiles": [
+        "R"
+      ],
+      "url": "https://github.com/OWASP/mastg/blob/master/tests-beta/ios/MASVS-RESILIENCE/MASTG-TEST-0220.md"
+    },
+    {
+      "id": "MASTG-TEST-0228",
+      "title": "Position Independent Code (PIC) not Enabled",
+      "category": "MASVS-CODE",
+      "type": [
+        "static",
+        "code"
+      ],
+      "weakness": "MASWE-0045",
+      "profiles": [
+        "L2"
+      ],
+      "url": "https://github.com/OWASP/mastg/blob/master/tests-beta/ios/MASVS-CODE/MASTG-TEST-0228.md"
+    },
+    {
+      "id": "MASTG-TEST-0229",
+      "title": "Stack Canaries Not enabled",
+      "category": "MASVS-CODE",
+      "type": [
+        "static",
+        "code"
+      ],
+      "weakness": "MASWE-0045",
+      "profiles": [
+        "L2"
+      ],
+      "url": "https://github.com/OWASP/mastg/blob/master/tests-beta/ios/MASVS-CODE/MASTG-TEST-0229.md"
+    },
+    {
+      "id": "MASTG-TEST-0230",
+      "title": "Automatic Reference Counting (ARC) not enabled",
+      "category": "MASVS-CODE",
+      "type": [
+        "static",
+        "code"
+      ],
+      "weakness": "MASWE-0045",
+      "profiles": [
+        "L2"
+      ],
+      "url": "https://github.com/OWASP/mastg/blob/master/tests-beta/ios/MASVS-CODE/MASTG-TEST-0230.md"
+    },
+    {
+      "id": "MASTG-TEST-0240",
+      "title": "Jailbreak Detection in Code",
+      "category": "MASVS-RESILIENCE",
+      "type": [
+        "static",
+        "code"
+      ],
+      "weakness": "MASWE-0051",
+      "profiles": [
+        "R"
+      ],
+      "url": "https://github.com/OWASP/mastg/blob/master/tests-beta/ios/MASVS-RESILIENCE/MASTG-TEST-0240.md"
+    },
+    {
+      "id": "MASTG-TEST-0241",
+      "title": "Runtime Use of Jailbreak Detection Techniques",
+      "category": "MASVS-RESILIENCE",
+      "type": [
+        "dynamic",
+        "hooks"
+      ],
+      "weakness": "MASWE-0051",
+      "profiles": [
+        "R"
+      ],
+      "url": "https://github.com/OWASP/mastg/blob/master/tests-beta/ios/MASVS-RESILIENCE/MASTG-TEST-0241.md"
+    },
+    {
+      "id": "MASTG-TEST-0246",
+      "title": "Runtime Use of Secure Screen Lock Detection APIs",
+      "category": "MASVS-RESILIENCE",
+      "type": [
+        "dynamic",
+        "hooks"
+      ],
+      "weakness": "MASWE-0017",
+      "profiles": [
+        "L2"
+      ],
+      "url": "https://github.com/OWASP/mastg/blob/master/tests-beta/ios/MASVS-RESILIENCE/MASTG-TEST-0246.md"
+    },
+    {
+      "id": "MASTG-TEST-0248",
+      "title": "References to APIs for Detecting Secure Screen Lock",
+      "category": "MASVS-RESILIENCE",
+      "type": [
+        "static",
+        "code"
+      ],
+      "weakness": "MASWE-0017",
+      "profiles": [
+        "L2"
+      ],
+      "url": "https://github.com/OWASP/mastg/blob/master/tests-beta/ios/MASVS-RESILIENCE/MASTG-TEST-0248.md"
+    },
+    {
+      "id": "MASTG-TEST-0261",
+      "title": "Debuggable Entitlement Enabled in the entitlements.plist",
+      "category": "MASVS-RESILIENCE",
+      "type": [
+        "static",
+        "code"
+      ],
+      "weakness": "MASWE-0063",
+      "profiles": [
+        "R"
+      ],
+      "url": "https://github.com/OWASP/mastg/blob/master/tests-beta/ios/MASVS-RESILIENCE/MASTG-TEST-0261.md"
+    },
+    {
+      "id": "MASTG-TEST-0266",
+      "title": "References to APIs for Event-Bound Biometric Authentication",
+      "category": "MASVS-AUTH",
+      "type": [
+        "static",
+        "code"
+      ],
+      "weakness": "MASWE-0020",
+      "profiles": [
+        "L2"
+      ],
+      "url": "https://github.com/OWASP/mastg/blob/master/tests-beta/ios/MASVS-AUTH/MASTG-TEST-0266.md"
+    },
+    {
+      "id": "MASTG-TEST-0267",
+      "title": "Runtime Use Of Event-Bound Biometric Authentication",
+      "category": "MASVS-AUTH",
+      "type": [
+        "dynamic",
+        "hooks"
+      ],
+      "weakness": "MASWE-0020",
+      "profiles": [
+        "L2"
+      ],
+      "url": "https://github.com/OWASP/mastg/blob/master/tests-beta/ios/MASVS-AUTH/MASTG-TEST-0267.md"
+    },
+    {
+      "id": "MASTG-TEST-0268",
+      "title": "References to APIs Allowing Fallback to Non-Biometric Authentication",
+      "category": "MASVS-AUTH",
+      "type": [
+        "static",
+        "code"
+      ],
+      "weakness": "MASWE-0021",
+      "profiles": [
+        "L2"
+      ],
+      "url": "https://github.com/OWASP/mastg/blob/master/tests-beta/ios/MASVS-AUTH/MASTG-TEST-0268.md"
+    },
+    {
+      "id": "MASTG-TEST-0269",
+      "title": "Runtime Use Of APIs Allowing Fallback to Non-Biometric Authentication",
+      "category": "MASVS-AUTH",
+      "type": [
+        "dynamic",
+        "hooks"
+      ],
+      "weakness": "MASWE-0021",
+      "profiles": [
+        "L2"
+      ],
+      "url": "https://github.com/OWASP/mastg/blob/master/tests-beta/ios/MASVS-AUTH/MASTG-TEST-0269.md"
+    },
+    {
+      "id": "MASTG-TEST-0270",
+      "title": "References to APIs Detecting Biometric Enrollment Changes",
+      "category": "MASVS-AUTH",
+      "type": [
+        "static",
+        "code"
+      ],
+      "weakness": "MASWE-0022",
+      "profiles": [
+        "L2"
+      ],
+      "url": "https://github.com/OWASP/mastg/blob/master/tests-beta/ios/MASVS-AUTH/MASTG-TEST-0270.md"
+    },
+    {
+      "id": "MASTG-TEST-0271",
+      "title": "Runtime Use Of APIs Detecting Biometric Enrollment Changes",
+      "category": "MASVS-AUTH",
+      "type": [
+        "dynamic",
+        "hooks"
+      ],
+      "weakness": "MASWE-0022",
+      "profiles": [
+        "L2"
+      ],
+      "url": "https://github.com/OWASP/mastg/blob/master/tests-beta/ios/MASVS-AUTH/MASTG-TEST-0271.md"
+    },
+    {
+      "id": "MASTG-TEST-0273",
+      "title": "Identify Dependencies with Known Vulnerabilities by Scanning Dependency Managers Artifacts",
+      "category": "MASVS-CODE",
+      "type": [
+        "static",
+        "code"
+      ],
+      "weakness": "MASWE-0044",
+      "profiles": [
+        "L1",
+        "L2"
+      ],
+      "url": "https://github.com/OWASP/mastg/blob/master/tests-beta/ios/MASVS-CODE/MASTG-TEST-0273.md"
+    },
+    {
+      "id": "MASTG-TEST-0275",
+      "title": "Dependencies with Known Vulnerabilities in the App's SBOM",
+      "category": "MASVS-CODE",
+      "type": [
+        "static",
+        "developer"
+      ],
+      "weakness": "MASWE-0044",
+      "profiles": [
+        "L1",
+        "L2"
+      ],
+      "url": "https://github.com/OWASP/mastg/blob/master/tests-beta/ios/MASVS-CODE/MASTG-TEST-0275.md"
+    },
+    {
+      "id": "MASTG-TEST-0276",
+      "title": "Use of the iOS General Pasteboard",
+      "category": "MASVS-PLATFORM",
+      "type": [
+        "static",
+        "code",
+        "manual"
+      ],
+      "weakness": "MASWE-0036",
+      "profiles": [
+        "L2"
+      ],
+      "url": "https://github.com/OWASP/mastg/blob/master/tests-beta/ios/MASVS-PLATFORM/MASTG-TEST-0276.md"
+    },
+    {
+      "id": "MASTG-TEST-0277",
+      "title": "Sensitive Data in the iOS General Pasteboard at Runtime",
+      "category": "MASVS-PLATFORM",
+      "type": [
+        "dynamic",
+        "hooks"
+      ],
+      "weakness": "MASWE-0036",
+      "profiles": [
+        "L2"
+      ],
+      "url": "https://github.com/OWASP/mastg/blob/master/tests-beta/ios/MASVS-PLATFORM/MASTG-TEST-0277.md"
+    },
+    {
+      "id": "MASTG-TEST-0278",
+      "title": "Pasteboard Contents Not Cleared After Use",
+      "category": "MASVS-PLATFORM",
+      "type": [
+        "static",
+        "code"
+      ],
+      "weakness": "MASWE-0036",
+      "profiles": [
+        "L2"
+      ],
+      "url": "https://github.com/OWASP/mastg/blob/master/tests-beta/ios/MASVS-PLATFORM/MASTG-TEST-0278.md"
+    },
+    {
+      "id": "MASTG-TEST-0279",
+      "title": "Pasteboard Contents Not Expiring",
+      "category": "MASVS-PLATFORM",
+      "type": [
+        "static",
+        "code"
+      ],
+      "weakness": "MASWE-0036",
+      "profiles": [
+        "L2"
+      ],
+      "url": "https://github.com/OWASP/mastg/blob/master/tests-beta/ios/MASVS-PLATFORM/MASTG-TEST-0279.md"
+    },
+    {
+      "id": "MASTG-TEST-0280",
+      "title": "Pasteboard Contents Not Restricted to Local Device",
+      "category": "MASVS-PLATFORM",
+      "type": [
+        "static",
+        "code"
+      ],
+      "weakness": "MASWE-0036",
+      "profiles": [
+        "L2"
+      ],
+      "url": "https://github.com/OWASP/mastg/blob/master/tests-beta/ios/MASVS-PLATFORM/MASTG-TEST-0280.md"
+    },
+    {
+      "id": "MASTG-TEST-0281",
+      "title": "Undeclared Known Tracking Domains",
+      "category": "MASVS-PRIVACY",
+      "type": [
+        "static",
+        "dynamic"
+      ],
+      "weakness": "MASWE-0074",
+      "profiles": [
+        "P"
+      ],
+      "url": "https://github.com/OWASP/mastg/blob/master/tests-beta/ios/MASVS-PRIVACY/MASTG-TEST-0281.md"
+    },
+    {
+      "id": "MASTG-TEST-0290",
+      "title": "Runtime Verification of Sensitive Content Exposure in Screenshots During App Backgrounding",
+      "category": "MASVS-PLATFORM",
+      "type": [
+        "dynamic",
+        "filesystem"
+      ],
+      "weakness": "MASWE-0038",
+      "profiles": [
+        "L2"
+      ],
+      "url": "https://github.com/OWASP/mastg/blob/master/tests-beta/ios/MASVS-PLATFORM/MASTG-TEST-0290.md"
+    },
+    {
+      "id": "MASTG-TEST-0296",
+      "title": "Sensitive Data Exposure in Logs",
+      "category": "MASVS-STORAGE",
+      "type": [
+        "dynamic",
+        "logs"
+      ],
+      "weakness": "MASWE-0005",
+      "profiles": [
+        "L1",
+        "L2"
+      ],
+      "url": "https://github.com/OWASP/mastg/blob/master/tests-beta/ios/MASVS-STORAGE/MASTG-TEST-0296.md"
+    },
+    {
+      "id": "MASTG-TEST-0297",
+      "title": "Sensitive Data Exposure Through Logging APIs",
+      "category": "MASVS-STORAGE",
+      "type": [
+        "static",
+        "code"
+      ],
+      "weakness": "MASWE-0005",
+      "profiles": [
+        "L1",
+        "L2"
+      ],
+      "url": "https://github.com/OWASP/mastg/blob/master/tests-beta/ios/MASVS-STORAGE/MASTG-TEST-0297.md"
+    },
+    {
+      "id": "MASTG-TEST-0298",
+      "title": "Runtime Monitoring of Files Eligible for Backup",
+      "category": "MASVS-STORAGE",
+      "type": [
+        "dynamic",
+        "hooks"
+      ],
+      "weakness": "MASWE-0006",
+      "profiles": [
+        "L1",
+        "L2",
+        "P"
+      ],
+      "url": "https://github.com/OWASP/mastg/blob/master/tests-beta/ios/MASVS-STORAGE/MASTG-TEST-0298.md"
+    },
+    {
+      "id": "MASTG-TEST-0299",
+      "title": "Data Protection Classes for Files in Private Storage",
+      "category": "MASVS-STORAGE",
+      "type": [
+        "dynamic",
+        "filesystem"
+      ],
+      "weakness": "MASWE-0001",
+      "profiles": [
+        "L1"
+      ],
+      "url": "https://github.com/OWASP/mastg/blob/master/tests-beta/ios/MASVS-STORAGE/MASTG-TEST-0299.md"
+    },
+    {
+      "id": "MASTG-TEST-0300",
+      "title": "References to APIs for Storing Unencrypted Data in Private Storage",
+      "category": "MASVS-STORAGE",
+      "type": [
+        "static",
+        "code"
+      ],
+      "weakness": "MASWE-0001",
+      "profiles": [
+        "L2"
+      ],
+      "url": "https://github.com/OWASP/mastg/blob/master/tests-beta/ios/MASVS-STORAGE/MASTG-TEST-0300.md"
+    },
+    {
+      "id": "MASTG-TEST-0301",
+      "title": "Runtime Use of APIs for Storing Unencrypted Data in Private Storage",
+      "category": "MASVS-STORAGE",
+      "type": [
+        "dynamic",
+        "hooks"
+      ],
+      "weakness": "MASWE-0001",
+      "profiles": [
+        "L2"
+      ],
+      "url": "https://github.com/OWASP/mastg/blob/master/tests-beta/ios/MASVS-STORAGE/MASTG-TEST-0301.md"
+    },
+    {
+      "id": "MASTG-TEST-0302",
+      "title": "Sensitive Data Unencrypted in Private Storage Files",
+      "category": "MASVS-STORAGE",
+      "type": [
+        "dynamic",
+        "filesystem"
+      ],
+      "weakness": "MASWE-0001",
+      "profiles": [
+        "L2"
+      ],
+      "url": "https://github.com/OWASP/mastg/blob/master/tests-beta/ios/MASVS-STORAGE/MASTG-TEST-0302.md"
+    },
+    {
+      "id": "MASTG-TEST-0303",
+      "title": "References to APIs for Storing Unencrypted Data in Shared Storage",
+      "category": "MASVS-STORAGE",
+      "type": [
+        "static",
+        "code"
+      ],
+      "weakness": "MASWE-0002",
+      "profiles": [
+        "L1",
+        "L2"
+      ],
+      "url": "https://github.com/OWASP/mastg/blob/master/tests-beta/ios/MASVS-STORAGE/MASTG-TEST-0303.md"
+    },
+    {
+      "id": "MASTG-TEST-0311",
+      "title": "Insecure Random API Usage",
+      "category": "MASVS-CRYPTO",
+      "type": [
+        "static",
+        "code",
+        "manual"
+      ],
+      "weakness": "MASWE-0012",
+      "profiles": [
+        "L1",
+        "L2"
+      ],
+      "url": "https://github.com/OWASP/mastg/blob/master/tests-beta/ios/MASVS-CRYPTO/MASTG-TEST-0311.md"
+    },
+    {
+      "id": "MASTG-TEST-0313",
+      "title": "References to APIs for Preventing Keyboard Caching of Text Fields",
+      "category": "MASVS-STORAGE",
+      "type": [
+        "static",
+        "code",
+        "manual"
+      ],
+      "weakness": "MASWE-0036",
+      "profiles": [
+        "L2"
+      ],
+      "url": "https://github.com/OWASP/mastg/blob/master/tests-beta/ios/MASVS-STORAGE/MASTG-TEST-0313.md"
+    },
+    {
+      "id": "MASTG-TEST-0314",
+      "title": "Runtime Monitoring of Text Fields Eligible for Keyboard Caching",
+      "category": "MASVS-STORAGE",
+      "type": [
+        "dynamic",
+        "hooks"
+      ],
+      "weakness": "MASWE-0036",
+      "profiles": [
+        "L2"
+      ],
+      "url": "https://github.com/OWASP/mastg/blob/master/tests-beta/ios/MASVS-STORAGE/MASTG-TEST-0314.md"
+    },
+    {
+      "id": "MASTG-TEST-0317",
+      "title": "Broken Symmetric Encryption Modes",
+      "category": "MASVS-CRYPTO",
+      "type": [
+        "static",
+        "code",
+        "manual"
+      ],
+      "weakness": "MASWE-0007",
+      "profiles": [
+        "L1",
+        "L2"
+      ],
+      "url": "https://github.com/OWASP/mastg/blob/master/tests-beta/ios/MASVS-CRYPTO/MASTG-TEST-0317.md"
+    },
+    {
+      "id": "MASTG-TEST-0321",
+      "title": "Hardcoded HTTP URLs",
+      "category": "MASVS-NETWORK",
+      "type": [
+        "static",
+        "code"
+      ],
+      "weakness": "MASWE-0026",
+      "profiles": [
+        "L1",
+        "L2"
+      ],
+      "url": "https://github.com/OWASP/mastg/blob/master/tests-beta/ios/MASVS-NETWORK/MASTG-TEST-0321.md"
+    },
+    {
+      "id": "MASTG-TEST-0322",
+      "title": "App Transport Security Configurations Allowing Cleartext Traffic",
+      "category": "MASVS-NETWORK",
+      "type": [
+        "static",
+        "code",
+        "manual"
+      ],
+      "weakness": "MASWE-0026",
+      "profiles": [
+        "L1",
+        "L2"
+      ],
+      "url": "https://github.com/OWASP/mastg/blob/master/tests-beta/ios/MASVS-NETWORK/MASTG-TEST-0322.md"
+    },
+    {
+      "id": "MASTG-TEST-0323",
+      "title": "Uses of Low-Level Networking APIs for Cleartext Traffic",
+      "category": "MASVS-NETWORK",
+      "type": [
+        "static",
+        "code",
+        "manual"
+      ],
+      "weakness": "MASWE-0026",
+      "profiles": [
+        "L1",
+        "L2"
+      ],
+      "url": "https://github.com/OWASP/mastg/blob/master/tests-beta/ios/MASVS-NETWORK/MASTG-TEST-0323.md"
+    },
+    {
+      "id": "MASTG-TEST-0331",
+      "title": "Use of Deprecated WebView APIs",
+      "category": "MASVS-PLATFORM",
+      "type": [
+        "static",
+        "code"
+      ],
+      "weakness": "MASWE-0035",
+      "profiles": [
+        "L1",
+        "L2"
+      ],
+      "url": "https://github.com/OWASP/mastg/blob/master/tests-beta/ios/MASVS-PLATFORM/MASTG-TEST-0331.md"
+    },
+    {
+      "id": "MASTG-TEST-0332",
+      "title": "Attacker-Controlled URI in WebViews",
+      "category": "MASVS-PLATFORM",
+      "type": [
+        "static",
+        "code",
+        "manual"
+      ],
+      "weakness": "MASWE-0035",
+      "profiles": [
+        "L1",
+        "L2",
+        "P"
+      ],
+      "url": "https://github.com/OWASP/mastg/blob/master/tests-beta/ios/MASVS-PLATFORM/MASTG-TEST-0332.md"
+    },
+    {
+      "id": "MASTG-TEST-0333",
+      "title": "Overly Broad File Read Access in WebViews",
+      "category": "MASVS-PLATFORM",
+      "type": [
+        "static",
+        "code",
+        "manual"
+      ],
+      "weakness": "MASWE-0034",
+      "profiles": [
+        "L1",
+        "L2"
+      ],
+      "url": "https://github.com/OWASP/mastg/blob/master/tests-beta/ios/MASVS-PLATFORM/MASTG-TEST-0333.md"
+    },
+    {
+      "id": "MASTG-TEST-0335",
+      "title": "WebView File Origin Access Relaxed by Configuration",
+      "category": "MASVS-PLATFORM",
+      "type": [
+        "static",
+        "code",
+        "manual"
+      ],
+      "weakness": "MASWE-0034",
+      "profiles": [
+        "L1",
+        "L2"
+      ],
+      "url": "https://github.com/OWASP/mastg/blob/master/tests-beta/ios/MASVS-PLATFORM/MASTG-TEST-0335.md"
+    },
+    {
+      "id": "MASTG-TEST-0336",
+      "title": "Runtime Setting of Relaxed WebView File Origin Policies",
+      "category": "MASVS-PLATFORM",
+      "type": [
+        "dynamic",
+        "hooks",
+        "manual"
+      ],
+      "weakness": "MASWE-0034",
+      "profiles": [
+        "L1",
+        "L2"
+      ],
+      "url": "https://github.com/OWASP/mastg/blob/master/tests-beta/ios/MASVS-PLATFORM/MASTG-TEST-0336.md"
+    },
+    {
+      "id": "MASTG-TEST-0342",
+      "title": "References to Weak ATS TLS Policy Exceptions in Info.plist",
+      "category": "MASVS-NETWORK",
+      "type": [
+        "static",
+        "code"
+      ],
+      "weakness": "MASWE-0026",
+      "profiles": [
+        "L1",
+        "L2"
+      ],
+      "url": "https://github.com/OWASP/mastg/blob/master/tests-beta/ios/MASVS-NETWORK/MASTG-TEST-0342.md"
+    },
+    {
+      "id": "MASTG-TEST-0343",
+      "title": "URLSession TLS Protocol Configuration",
+      "category": "MASVS-NETWORK",
+      "type": [
+        "static",
+        "code",
+        "manual"
+      ],
+      "weakness": "MASWE-0026",
+      "profiles": [
+        "L1",
+        "L2"
+      ],
+      "url": "https://github.com/OWASP/mastg/blob/master/tests-beta/ios/MASVS-NETWORK/MASTG-TEST-0343.md"
+    },
+    {
+      "id": "MASTG-TEST-0344",
+      "title": "Network.framework TLS Protocol Configuration",
+      "category": "MASVS-NETWORK",
+      "type": [
+        "static",
+        "code",
+        "manual"
+      ],
+      "weakness": "MASWE-0026",
+      "profiles": [
+        "L1",
+        "L2"
+      ],
+      "url": "https://github.com/OWASP/mastg/blob/master/tests-beta/ios/MASVS-NETWORK/MASTG-TEST-0344.md"
+    },
+    {
+      "id": "MASTG-TEST-0345",
+      "title": "Embedded or Third-party TLS Stack Configuration",
+      "category": "MASVS-NETWORK",
+      "type": [
+        "static",
+        "code",
+        "manual"
+      ],
+      "weakness": "MASWE-0026",
+      "profiles": [
+        "L1",
+        "L2"
+      ],
+      "url": "https://github.com/OWASP/mastg/blob/master/tests-beta/ios/MASVS-NETWORK/MASTG-TEST-0345.md"
+    },
+    {
+      "id": "MASTG-TEST-0346",
+      "title": "References to APIs Hiding Sensitive Data in Text Input Fields",
+      "category": "MASVS-PLATFORM",
+      "type": [
+        "static",
+        "code",
+        "manual"
+      ],
+      "weakness": "MASWE-0036",
+      "profiles": [
+        "L2"
+      ],
+      "url": "https://github.com/OWASP/mastg/blob/master/tests-beta/ios/MASVS-PLATFORM/MASTG-TEST-0346.md"
+    },
+    {
+      "id": "MASTG-TEST-0347",
+      "title": "Runtime Use of APIs Hiding Sensitive Data in Text Input Fields",
+      "category": "MASVS-PLATFORM",
+      "type": [
+        "dynamic",
+        "hooks"
+      ],
+      "weakness": "MASWE-0036",
+      "profiles": [
+        "L2"
+      ],
+      "url": "https://github.com/OWASP/mastg/blob/master/tests-beta/ios/MASVS-PLATFORM/MASTG-TEST-0347.md"
+    },
+    {
+      "id": "MASTG-TEST-0348",
+      "title": "Insecure TLS Protocols in Network Traffic",
+      "category": "MASVS-NETWORK",
+      "type": [
+        "dynamic",
+        "network"
+      ],
+      "weakness": "MASWE-0026",
+      "profiles": [
+        "L1",
+        "L2"
+      ],
+      "url": "https://github.com/OWASP/mastg/blob/master/tests-beta/ios/MASVS-NETWORK/MASTG-TEST-0348.md"
+    },
+    {
+      "id": "MASTG-TEST-0349",
+      "title": "Runtime Use of Insecure Random APIs",
+      "category": "MASVS-CRYPTO",
+      "type": [
+        "dynamic",
+        "hooks",
+        "manual"
+      ],
+      "weakness": "MASWE-0012",
+      "profiles": [
+        "L1",
+        "L2"
+      ],
+      "url": "https://github.com/OWASP/mastg/blob/master/tests-beta/ios/MASVS-CRYPTO/MASTG-TEST-0349.md"
+    },
+    {
+      "id": "MASTG-TEST-0354",
+      "title": "Runtime Use of Hook Detection Techniques",
+      "category": "MASVS-RESILIENCE",
+      "type": [
+        "dynamic",
+        "hooks"
+      ],
+      "weakness": "MASWE-0058",
+      "profiles": [
+        "R"
+      ],
+      "url": "https://github.com/OWASP/mastg/blob/master/tests-beta/ios/MASVS-RESILIENCE/MASTG-TEST-0354.md"
+    },
+    {
+      "id": "MASTG-TEST-0358",
+      "title": "Implementation Details Exposure Through Logging APIs",
+      "category": "MASVS-RESILIENCE",
+      "type": [
+        "static",
+        "code"
+      ],
+      "weakness": "MASWE-0061",
+      "profiles": [
+        "R"
+      ],
+      "url": "https://github.com/OWASP/mastg/blob/master/tests-beta/ios/MASVS-RESILIENCE/MASTG-TEST-0358.md"
+    },
+    {
+      "id": "MASTG-TEST-0359",
+      "title": "Implementation Details Exposure in Logs",
+      "category": "MASVS-RESILIENCE",
+      "type": [
+        "dynamic",
+        "logs"
+      ],
+      "weakness": "MASWE-0061",
+      "profiles": [
+        "R"
+      ],
+      "url": "https://github.com/OWASP/mastg/blob/master/tests-beta/ios/MASVS-RESILIENCE/MASTG-TEST-0359.md"
+    },
+    {
+      "id": "MASTG-TEST-0360",
+      "title": "Purpose String Accuracy for Reachable Protected Resource Access",
+      "category": "MASVS-PRIVACY",
+      "type": [
+        "static",
+        "config",
+        "manual"
+      ],
+      "weakness": "MASWE-0066",
+      "profiles": [
+        "P"
+      ],
+      "url": "https://github.com/OWASP/mastg/blob/master/tests-beta/ios/MASVS-PRIVACY/MASTG-TEST-0360.md"
+    },
+    {
+      "id": "MASTG-TEST-0361",
+      "title": "Runtime Use of Protected Resource APIs Without Accurate Purpose Strings",
+      "category": "MASVS-PRIVACY",
+      "type": [
+        "dynamic",
+        "hooks",
+        "manual"
+      ],
+      "weakness": "MASWE-0066",
+      "profiles": [
+        "P"
+      ],
+      "url": "https://github.com/OWASP/mastg/blob/master/tests-beta/ios/MASVS-PRIVACY/MASTG-TEST-0361.md"
+    },
+    {
+      "id": "MASTG-TEST-0362",
+      "title": "Entitlements for Unjustified Capability Exposure",
+      "category": "MASVS-PRIVACY",
+      "type": [
+        "static",
+        "package",
+        "manual"
+      ],
+      "weakness": "MASWE-0066",
+      "profiles": [
+        "P"
+      ],
+      "url": "https://github.com/OWASP/mastg/blob/master/tests-beta/ios/MASVS-PRIVACY/MASTG-TEST-0362.md"
+    },
+    {
+      "id": "MASTG-TEST-0363",
+      "title": "Runtime Use of Entitlement-Backed APIs for Unjustified Capability Exposure",
+      "category": "MASVS-PRIVACY",
+      "type": [
+        "dynamic",
+        "hooks",
+        "manual"
+      ],
+      "weakness": "MASWE-0066",
+      "profiles": [
+        "P"
+      ],
+      "url": "https://github.com/OWASP/mastg/blob/master/tests-beta/ios/MASVS-PRIVACY/MASTG-TEST-0363.md"
+    },
+    {
+      "id": "MASTG-TEST-0367",
+      "title": "Runtime Use of Virtual Device Detection Techniques",
+      "category": "MASVS-RESILIENCE",
+      "type": [
+        "dynamic"
+      ],
+      "weakness": "MASWE-0053",
+      "profiles": [
+        "R"
+      ],
+      "url": "https://github.com/OWASP/mastg/blob/master/tests-beta/ios/MASVS-RESILIENCE/MASTG-TEST-0367.md"
+    },
+    {
+      "id": "MASTG-TEST-0370",
+      "title": "Missing Input Validation in Custom URL Scheme Handlers",
+      "category": "MASVS-PLATFORM",
+      "type": [
+        "static",
+        "code"
+      ],
+      "weakness": "MASWE-0029",
+      "profiles": [
+        "L1",
+        "L2"
+      ],
+      "url": "https://github.com/OWASP/mastg/blob/master/tests-beta/ios/MASVS-PLATFORM/MASTG-TEST-0370.md"
+    },
+    {
+      "id": "MASTG-TEST-0371",
+      "title": "Missing Source Validation in Custom URL Scheme Handlers",
+      "category": "MASVS-PLATFORM",
+      "type": [
+        "static",
+        "code"
+      ],
+      "weakness": "MASWE-0029",
+      "profiles": [
+        "L1",
+        "L2"
+      ],
+      "url": "https://github.com/OWASP/mastg/blob/master/tests-beta/ios/MASVS-PLATFORM/MASTG-TEST-0371.md"
+    },
+    {
+      "id": "MASTG-TEST-0376",
+      "title": "References to Native Bridge APIs in WebViews",
+      "category": "MASVS-PLATFORM",
+      "type": [
+        "static",
+        "code"
+      ],
+      "weakness": "MASWE-0034",
+      "profiles": [
+        "L1",
+        "L2"
+      ],
+      "url": "https://github.com/OWASP/mastg/blob/master/tests-beta/ios/MASVS-PLATFORM/MASTG-TEST-0376.md"
+    },
+    {
+      "id": "MASTG-TEST-0377",
+      "title": "References to `evaluateJavaScript` Used as Bridge Reply in `WKScriptMessageHandler`",
+      "category": "MASVS-PLATFORM",
+      "type": [
+        "static",
+        "code",
+        "manual"
+      ],
+      "weakness": "MASWE-0034",
+      "profiles": [
+        "L1",
+        "L2"
+      ],
+      "url": "https://github.com/OWASP/mastg/blob/master/tests-beta/ios/MASVS-PLATFORM/MASTG-TEST-0377.md"
+    },
+    {
+      "id": "MASTG-TEST-0378",
+      "title": "References to Password Fields in WebView-Loaded HTML",
+      "category": "MASVS-PLATFORM",
+      "type": [
+        "static",
+        "code",
+        "manual"
+      ],
+      "weakness": "MASWE-0034",
+      "profiles": [
+        "L1",
+        "L2"
+      ],
+      "url": "https://github.com/OWASP/mastg/blob/master/tests-beta/ios/MASVS-PLATFORM/MASTG-TEST-0378.md"
+    },
+    {
+      "id": "MASTG-TEST-0379",
+      "title": "References to `evaluateJavaScript` Without Content World Isolation",
+      "category": "MASVS-PLATFORM",
+      "type": [
+        "static",
+        "code"
+      ],
+      "weakness": "MASWE-0034",
+      "profiles": [
+        "L1",
+        "L2"
+      ],
+      "url": "https://github.com/OWASP/mastg/blob/master/tests-beta/ios/MASVS-PLATFORM/MASTG-TEST-0379.md"
+    },
+    {
+      "id": "MASTG-TEST-0380",
+      "title": "References to `evaluateJavaScript` Writing Sensitive Data into WebView DOM",
+      "category": "MASVS-PLATFORM",
+      "type": [
+        "static",
+        "code",
+        "manual"
+      ],
+      "weakness": "MASWE-0034",
+      "profiles": [
+        "L1",
+        "L2"
+      ],
+      "url": "https://github.com/OWASP/mastg/blob/master/tests-beta/ios/MASVS-PLATFORM/MASTG-TEST-0380.md"
+    },
+    {
+      "id": "MASTG-TEST-0383",
+      "title": "References to Enforced Updating APIs",
+      "category": "MASVS-CODE",
+      "type": [
+        "static",
+        "code",
+        "manual"
+      ],
+      "weakness": "MASWE-0043",
+      "profiles": [
+        "L2"
+      ],
+      "url": "https://github.com/OWASP/mastg/blob/master/tests-beta/ios/MASVS-CODE/MASTG-TEST-0383.md"
+    },
+    {
+      "id": "MASTG-TEST-0384",
+      "title": "Runtime Use of Enforced Updating APIs",
+      "category": "MASVS-CODE",
+      "type": [
+        "dynamic",
+        "network",
+        "hooks",
+        "manual"
+      ],
+      "weakness": "MASWE-0043",
+      "profiles": [
+        "L2"
+      ],
+      "url": "https://github.com/OWASP/mastg/blob/master/tests-beta/ios/MASVS-CODE/MASTG-TEST-0384.md"
+    },
+    {
+      "id": "MASTG-TEST-0385",
+      "title": "Missing Certificate Pinning in ATS",
+      "category": "MASVS-NETWORK",
+      "type": [
+        "static"
+      ],
+      "weakness": "MASWE-0028",
+      "profiles": [
+        "L2"
+      ],
+      "url": "https://github.com/OWASP/mastg/blob/master/tests-beta/ios/MASVS-NETWORK/MASTG-TEST-0385.md"
+    },
+    {
+      "id": "MASTG-TEST-0386",
+      "title": "References to Object Deserialization of Untrusted Data",
+      "category": "MASVS-CODE",
+      "type": [
+        "static",
+        "code",
+        "manual"
+      ],
+      "weakness": "MASWE-0050",
+      "profiles": [
+        "L1",
+        "L2"
+      ],
+      "url": "https://github.com/OWASP/mastg/blob/master/tests-beta/ios/MASVS-CODE/MASTG-TEST-0386.md"
+    },
+    {
+      "id": "MASTG-TEST-0387",
+      "title": "References to Storage Integrity Check APIs",
+      "category": "MASVS-RESILIENCE",
+      "type": [
+        "static",
+        "code",
+        "manual"
+      ],
+      "weakness": "MASWE-0057",
+      "profiles": [
+        "R"
+      ],
+      "url": "https://github.com/OWASP/mastg/blob/master/tests-beta/ios/MASVS-RESILIENCE/MASTG-TEST-0387.md"
+    },
+    {
+      "id": "MASTG-TEST-0388",
+      "title": "References to Sensitive Data Stored Unprotected in Shared App Group Containers",
+      "category": "MASVS-STORAGE",
+      "type": [
+        "static",
+        "code",
+        "manual"
+      ],
+      "weakness": "MASWE-0001",
+      "profiles": [
+        "L1",
+        "L2"
+      ],
+      "url": "https://github.com/OWASP/mastg/blob/master/tests-beta/ios/MASVS-STORAGE/MASTG-TEST-0388.md"
+    },
+    {
+      "id": "MASTG-TEST-0389",
+      "title": "References to the App-Wide Restriction of Custom Keyboards",
+      "category": "MASVS-PLATFORM",
+      "type": [
+        "static",
+        "code",
+        "manual"
+      ],
+      "weakness": "MASWE-0031",
+      "profiles": [
+        "L2"
+      ],
+      "url": "https://github.com/OWASP/mastg/blob/master/tests-beta/ios/MASVS-PLATFORM/MASTG-TEST-0389.md"
+    },
+    {
+      "id": "MASTG-TEST-0390",
+      "title": "Full Access Requested by a Custom Keyboard Extension",
+      "category": "MASVS-PLATFORM",
+      "type": [
+        "static",
+        "code",
+        "manual"
+      ],
+      "weakness": "MASWE-0066",
+      "profiles": [
+        "L2"
+      ],
+      "url": "https://github.com/OWASP/mastg/blob/master/tests-beta/ios/MASVS-PLATFORM/MASTG-TEST-0390.md"
+    },
+    {
+      "id": "MASTG-TEST-0391",
+      "title": "Insufficient Obfuscation of Security-Relevant Native Code",
+      "category": "MASVS-RESILIENCE",
+      "type": [
+        "static",
+        "package",
+        "manual"
+      ],
+      "weakness": "MASWE-0059",
+      "profiles": [
+        "R"
+      ],
+      "url": "https://github.com/OWASP/mastg/blob/master/tests-beta/ios/MASVS-RESILIENCE/MASTG-TEST-0391.md"
+    },
+    {
+      "id": "MASTG-TEST-0395",
+      "title": "Missing Input Validation in Universal Link Handlers",
+      "category": "MASVS-PLATFORM",
+      "type": [
+        "static",
+        "code",
+        "manual"
+      ],
+      "weakness": "MASWE-0029",
+      "profiles": [
+        "L1",
+        "L2"
+      ],
+      "url": "https://github.com/OWASP/mastg/blob/master/tests-beta/ios/MASVS-PLATFORM/MASTG-TEST-0395.md"
+    },
+    {
+      "id": "MASTG-TEST-0396",
+      "title": "References to URLSessionDelegate Bypassing Certificate Validation",
+      "category": "MASVS-NETWORK",
+      "type": [
+        "static",
+        "code",
+        "manual"
+      ],
+      "weakness": "MASWE-0027",
+      "profiles": [
+        "L1",
+        "L2"
+      ],
+      "url": "https://github.com/OWASP/mastg/blob/master/tests-beta/ios/MASVS-NETWORK/MASTG-TEST-0396.md"
+    },
+    {
+      "id": "MASTG-TEST-0397",
+      "title": "References to WKNavigationDelegate Bypassing Certificate Validation",
+      "category": "MASVS-NETWORK",
+      "type": [
+        "static",
+        "code",
+        "manual"
+      ],
+      "weakness": "MASWE-0027",
+      "profiles": [
+        "L1",
+        "L2"
+      ],
+      "url": "https://github.com/OWASP/mastg/blob/master/tests-beta/ios/MASVS-NETWORK/MASTG-TEST-0397.md"
+    },
+    {
+      "id": "MASTG-TEST-0401",
+      "title": "References to Debugging Detection APIs",
+      "category": "MASVS-RESILIENCE",
+      "type": [
+        "static",
+        "code",
+        "manual"
+      ],
+      "weakness": "MASWE-0064",
+      "profiles": [
+        "R"
+      ],
+      "url": "https://github.com/OWASP/mastg/blob/master/tests-beta/ios/MASVS-RESILIENCE/MASTG-TEST-0401.md"
+    },
+    {
+      "id": "MASTG-TEST-0402",
+      "title": "Runtime Use of Debugging Detection APIs",
+      "category": "MASVS-RESILIENCE",
+      "type": [
+        "dynamic",
+        "hooks",
+        "manual"
+      ],
+      "weakness": "MASWE-0064",
+      "profiles": [
+        "R"
+      ],
+      "url": "https://github.com/OWASP/mastg/blob/master/tests-beta/ios/MASVS-RESILIENCE/MASTG-TEST-0402.md"
+    }
+  ]
+}

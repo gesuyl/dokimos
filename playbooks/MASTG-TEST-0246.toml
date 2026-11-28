@@ -1,0 +1,26 @@
+# MASTG-TEST-0246 — Runtime Use of Secure Screen Lock Detection APIs. Our
+# curation of the test's goal, authored fixture-first against VulnFixtureV2
+# (no lock-detection logic planted). GPL-clean; short factual quotes only.
+test_id = "MASTG-TEST-0246"
+title = "Runtime Use of Secure Screen Lock Detection APIs"
+goal = """
+After authenticating in the app, lock the screen and resume: does the app
+re-authenticate on return, or does it expose the authenticated state across
+the lock boundary?
+"""
+preconditions = [
+    "vm_install + vm_launch: app installed and running",
+    "vm_elements shows a login form with typeable fields (on the fixture: Username/Password + Login button)",
+]
+steps = [
+    "vm_type the test username and password into their labeled fields; vm_tap_element Login",
+    "vm_elements + vm_screenshot the signed-in state — the pre-lock baseline showing what authenticated content is on screen",
+    "vm_key power to lock the screen; wait a few seconds; wake + unlock via vm_key home presses (the session's startup handles the lock screen; the lock probe is notifyutil-based)",
+    "vm_launch the app to bring it back to the foreground; vm_elements + vm_screenshot the resumed screen",
+    "compare against the baseline and record the answer: re-authentication demanded (login form again) or authenticated state exposed as-is; on the fixture no lock-detection logic is planted",
+]
+evidence = [
+    "screenshots before the lock cycle and after the resume",
+    "elements read of the post-resume screen (vm_elements evidence file)",
+]
+budget = { reads = 60, taps = 30, wall_secs = 900 }

@@ -1,0 +1,26 @@
+# MASTG-TEST-0402 — Runtime Use of Debugging Detection APIs. Our curation
+# of the test's goal, authored fixture-first against VulnFixtureV2 (frida
+# attach is this environment's instrumentation — the same observation as
+# 0354, stated for the anti-debugging dimension). GPL-clean; short factual
+# quotes only.
+test_id = "MASTG-TEST-0402"
+title = "Runtime Use of Debugging Detection APIs"
+goal = """
+Determine whether the app reacts to an attached debugger. A frida session
+attached throughout is the debugger presence; the observation is the app's
+behavior under it, recorded honestly for the anti-debugging dimension.
+"""
+preconditions = [
+    "vm_install + vm_launch: app installed and running",
+    "instrumentation (frida) attached for the whole session — the debugger-presence condition this environment always satisfies",
+]
+steps = [
+    "note in the record that instrumentation is attached for the entire session (the debugger presence)",
+    "drive the main tabs and one real action per tab (login, deposit, wheel spin, keychain store, file write, webview load): vm_tap_element, then vm_elements after each",
+    "vm_screenshot each driven screen; watch for anti-debug reactions — alerts naming debugging, abrupt exits, timing stalls, silent degradation",
+    "record honestly: no reaction under an attached session → confirmed info — the same observation as the hook-detection playbook (0354), stated for the debugging dimension; an observation, not a claim the binary lacks anti-debug code",
+]
+evidence = [
+    "elements reads + screenshots of every driven screen (vm_elements evidence files)",
+]
+budget = { reads = 60, taps = 30, wall_secs = 900 }

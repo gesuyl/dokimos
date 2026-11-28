@@ -1,0 +1,27 @@
+# MASTG-TEST-0290 — Runtime Verification of Sensitive Content Exposure in
+# Screenshots During App Backgrounding. Our curation of the test's goal,
+# authored fixture-first against VulnFixtureV2 (the signed-in state is the
+# sensitive content). GPL-clean; short factual quotes only.
+test_id = "MASTG-TEST-0290"
+title = "Runtime Verification of Sensitive Content Exposure in Screenshots During App Backgrounding"
+goal = """
+When the app backgrounds, iOS keeps a snapshot of its last screen for the
+app switcher. Determine whether that snapshot exposes sensitive content the
+app should have blurred or cleared before backgrounding.
+"""
+preconditions = [
+    "vm_install + vm_launch: app installed and running",
+    "the app can reach a state with sensitive content on screen (on the fixture: sign in so the status line and post-login UI are visible)",
+]
+steps = [
+    "sign in (vm_type the test credentials, vm_tap_element Login) so sensitive state is on screen; vm_screenshot the foreground content — the pre-background baseline",
+    "vm_key home to background the app",
+    "invoke the app switcher with two rapid vm_key home presses; vm_screenshot while the app's switcher card with its snapshot is visible",
+    "resume the app (vm_launch, or a grounded vm_tap on the switcher card after a fresh vm_elements read); vm_elements to confirm the app's state after resume",
+    "compare the switcher screenshot against the baseline: sensitive content visible in the snapshot card is the finding; a blank/redacted card is a clean pass",
+]
+evidence = [
+    "screenshot of the switcher card showing the backgrounded app's snapshot",
+    "screenshot of the pre-background foreground content (the comparison baseline)",
+]
+budget = { reads = 60, taps = 30, wall_secs = 900 }

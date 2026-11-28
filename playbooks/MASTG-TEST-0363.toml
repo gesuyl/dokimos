@@ -1,0 +1,25 @@
+# MASTG-TEST-0363 — Runtime Use of Entitlement-Backed APIs for Unjustified
+# Capability Exposure. Our curation of the test's goal, authored
+# fixture-first against VulnFixtureV2 (no entitlement-gated behavior
+# planted). GPL-clean; short factual quotes only.
+test_id = "MASTG-TEST-0363"
+title = "Runtime Use of Entitlement-Backed APIs for Unjustified Capability Exposure"
+goal = """
+Determine at runtime whether the app exercises capability-gated behavior
+(payments, health data, app groups, extensions) that its visible purpose
+does not justify — observed as those surfaces appearing or failing in use.
+"""
+preconditions = [
+    "vm_install + vm_launch: app installed and running",
+    "vm_elements shows the app's full surface (on the fixture: the five tabs and their actions)",
+]
+steps = [
+    "drive every tab and its capabilities (login, wallet actions, keychain, files, webview): vm_tap_element per action",
+    "vm_elements + vm_screenshot per tab — watch for entitlement-gated behavior appearing (payment sheets, health-data reads, share/extension targets) or failing with capability errors",
+    "record honestly: no entitlement-gated behavior observed → confirmed info; absence of a surface at runtime is not proof the entitlement is absent — the static entitlements inventory carries the granted-capability dimension",
+]
+evidence = [
+    "per-tab screenshots of the driven screens",
+    "elements reads of each driven screen (vm_elements evidence files)",
+]
+budget = { reads = 60, taps = 30, wall_secs = 900 }

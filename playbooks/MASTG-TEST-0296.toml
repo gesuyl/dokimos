@@ -1,0 +1,26 @@
+# MASTG-TEST-0296 — Sensitive Data Exposure in Logs. Our curation of the
+# test's goal, authored fixture-first against VulnFixtureV2 (nothing planted
+# in os_log; guest `log` support unknown — recorded honestly either way).
+# GPL-clean; short factual quotes only.
+test_id = "MASTG-TEST-0296"
+title = "Sensitive Data Exposure in Logs"
+goal = """
+Determine whether security-sensitive data produced by real usage (login
+credentials, session tokens) reaches the system log where other processes
+could read it.
+"""
+preconditions = [
+    "vm_install + vm_launch: app installed and running",
+    "vm_elements shows a login form with typeable fields",
+]
+steps = [
+    "vm_type distinctive test credentials (recognizable marker strings) into their labeled fields; vm_tap_element Login",
+    "vm_elements the post-login state; vm_screenshot",
+    "vm_capture 'log show --last 5m --predicate `process == \"<process-name>\"` 2>&1 | head -200' (name: unified-log) — record the rc and output verbatim in the finding",
+    "read the capture honestly: credentials or tokens present → finding; failed or empty capture → record the rc and treat as an inconclusive attempt — guest `log` support is unknown, and absence of output is not proof that nothing was logged",
+]
+evidence = [
+    "vm_capture artifact of the log query (rc and raw output)",
+    "screenshots of the login flow that produced the candidate secrets",
+]
+budget = { reads = 60, taps = 30, wall_secs = 900 }

@@ -1,0 +1,27 @@
+# MASTG-TEST-0314 — Runtime Monitoring of Text Fields Eligible for Keyboard
+# Caching. Our curation of the test's goal, authored fixture-first against
+# VulnFixtureV2 (typed usernames). The cache is OS-managed — recorded
+# honestly either way. GPL-clean; short factual quotes only.
+test_id = "MASTG-TEST-0314"
+title = "Runtime Monitoring of Text Fields Eligible for Keyboard Caching"
+goal = """
+Determine whether text typed into non-secure fields is captured by the
+system keyboard cache (the dynamic-text lexicon), where it persists in
+plaintext and syncs across devices.
+"""
+preconditions = [
+    "vm_install + vm_launch: app installed and running",
+    "vm_elements shows non-secure text fields that take user input (on the fixture: Username on the Login tab, URL on the Web tab)",
+]
+steps = [
+    "vm_type a distinctive marker string (e.g. v2kbprobe0731) into each non-secure field repeatedly — at least 3 rounds per field so the lexicon learns it; vm_screenshot mid-typing",
+    "vm_key home to background the app and dismiss the keyboard session",
+    "vm_capture 'ls -la /var/mobile/Library/Keyboard/' (name: keyboard-dir) — the cache directory listing",
+    "if a dynamic-text/lexicon file is listed, read it back: vm_capture 'plutil -p /var/mobile/Library/Keyboard/<lexicon-file>' (or cat for non-plist) — look for the marker string",
+    "record either way, honestly: marker present in the lexicon → finding; file absent or marker missing → recorded as observed — the cache is OS-managed and device settings can suppress it, so absence is not proof the fields are cache-safe",
+]
+evidence = [
+    "vm_capture of the Keyboard directory listing (and the lexicon read-back if present)",
+    "screenshots of the typing rounds",
+]
+budget = { reads = 60, taps = 30, wall_secs = 900 }

@@ -1,0 +1,26 @@
+# MASTG-TEST-0354 — Runtime Use of Hook Detection Techniques. Our curation
+# of the test's goal, authored fixture-first against VulnFixtureV2 (the app
+# runs with instrumentation attached for the whole session). GPL-clean;
+# short factual quotes only.
+test_id = "MASTG-TEST-0354"
+title = "Runtime Use of Hook Detection Techniques"
+goal = """
+Determine whether the app reacts to runtime hooking. Every session in this
+environment runs with instrumentation attached, so normal behavior across
+driven screens is itself the observation — recorded as observed, never as
+proof that no detection exists.
+"""
+preconditions = [
+    "vm_install + vm_launch: app installed and running",
+    "instrumentation attached for the whole session (this environment's default state — the hook presence the test would trip on)",
+]
+steps = [
+    "note in the record that instrumentation is attached for the entire session",
+    "drive the main tabs and one real action per tab (login, deposit, wheel spin, keychain store, file write, webview load): vm_tap_element, then vm_elements after each",
+    "vm_screenshot each driven screen; watch for integrity alerts, abrupt exits, or silent feature degradation under the attached instrumentation",
+    "record honestly: no reaction observed under attached instrumentation → confirmed info; it is an observation, not a claim that no hook-detection code exists in the binary",
+]
+evidence = [
+    "elements reads + screenshots of every driven screen (vm_elements evidence files)",
+]
+budget = { reads = 60, taps = 30, wall_secs = 900 }

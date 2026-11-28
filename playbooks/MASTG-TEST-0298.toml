@@ -1,0 +1,29 @@
+# MASTG-TEST-0298 — Runtime Monitoring of Files Eligible for Backup. Our
+# curation of the test's goal, authored fixture-first against VulnFixtureV2
+# (Vault "Write token file" plants v2-token.txt in the app container's
+# Documents — FileManager documentDirectory — so the container is the primary
+# search root, the system path the fallback). GPL-clean; short factual
+# quotes only.
+test_id = "MASTG-TEST-0298"
+title = "Runtime Monitoring of Files Eligible for Backup"
+goal = """
+After a real user action writes data, determine at runtime whether
+sensitive content lands in files an unencrypted iTunes/Finder backup would
+capture — Documents and other backup-eligible container locations.
+"""
+preconditions = [
+    "vm_install + vm_launch: app installed and running",
+    "vm_elements shows a file-writing action (on the fixture: the Vault tab's \"Write token file (planted: plaintext Documents)\" button)",
+]
+steps = [
+    "vm_capture 'find /var/mobile/Containers/Data/Application /var/mobile/Documents -type f -name v2-token.txt 2>/dev/null' (name: tokenfile-before) — the baseline across BOTH roots: the app container (the fixture's documentDirectory) and the system path; for a real app, name the file the driven write produces",
+    "vm_tap_element the file-writing action; vm_elements to read the status line and the activity-log row confirming the write",
+    "vm_capture the same find again (name: tokenfile-after) — diff against the baseline to isolate the new file; on the fixture the plant lands under /var/mobile/Containers/Data/Application/<UUID>/Documents",
+    "substitute the find result into the listing: vm_capture 'ls -lO <discovered-path>' (name: token-file) — the discovered file's size and flags",
+    "a plaintext sensitive file under a backup-eligible Documents location is the finding; record the listings verbatim — an empty find across BOTH roots after a confirmed write is recorded as observed (search-depth or sandbox limit), never assumed clean",
+]
+evidence = [
+    "elements read of the write action and its post-action status",
+    "vm_capture of the before/after finds across both roots and the ls -lO of the discovered file",
+]
+budget = { reads = 60, taps = 30, wall_secs = 900 }

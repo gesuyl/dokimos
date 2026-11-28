@@ -1,0 +1,29 @@
+# MASTG-TEST-0336 — Runtime Setting of Relaxed WebView File Origin Policies.
+# Our curation of the test's goal, authored fixture-first against
+# VulnFixtureV2 (Web tab loads a remote URL). ATTEMPT-shaped: the origin
+# configuration is not runtime-readable through the v1 surface — the
+# playbook records the limit honestly. GPL-clean; short factual quotes only.
+test_id = "MASTG-TEST-0336"
+title = "Runtime Setting of Relaxed WebView File Origin Policies"
+goal = """
+Determine whether the app's webview grants local-file origin to loaded
+content — and record honestly that the file-origin configuration is NOT
+runtime-readable through this tool surface: the attempt documents the
+limit, it never fakes a confirmation.
+"""
+preconditions = [
+    "vm_install + vm_launch: app installed and running",
+    "vm_elements shows a webview with a typeable URL field (on the fixture: the Web tab's URL field + Load button)",
+]
+steps = [
+    "vm_tap_element the Web tab; vm_elements to confirm the URL field and Load button",
+    "vm_type 'data:text/html,<title>t</title><body>Dokimos webview probe</body>' into the URL field; vm_tap_element Load",
+    "vm_webview_text to export the loaded page's text; vm_screenshot the preview — this proves what the webview executes, nothing about its origin policy",
+    "state the limit honestly: relaxed file-origin settings live in webview configuration (allowFileAccessFromFileURLs-class), which no v1 tool reads — no observed behavior here discriminates relaxed from strict",
+    "record needs-manual-review: attach the webview text export and screenshot to the attempt; only an on-device config inspection can decide the question",
+]
+evidence = [
+    "vm_webview_text evidence file of the loaded page",
+    "screenshot of the webview rendering the loaded content",
+]
+budget = { reads = 60, taps = 30, wall_secs = 900 }

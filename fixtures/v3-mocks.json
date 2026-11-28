@@ -1,0 +1,7 @@
+[
+  {"pattern": "*://pinned.dokimos.test/*", "status": 200, "body": "{\"session\":\"ok\"}", "content_type": "application/json"},
+  {"pattern": "*://ok.dokimos.test/*", "status": 200, "body": "{\"health\":true}", "content_type": "application/json"},
+  {"pattern": "*://slow.dokimos.test/*", "status": 200, "body": "{\"slow\":true}", "content_type": "application/json"},
+  {"pattern": "*://web.dokimos.test/page", "status": 200, "body": "<html><body><h1>V3WEBVIEW-MARKER-7f3a</h1><p>v3 webview ground truth</p></body></html>", "content_type": "text/html"},
+  {"pattern": "*://leak.dokimos.test/*", "status": 204, "body": "", "content_type": "text/plain"}
+]

@@ -1,0 +1,16 @@
+# Capture the viewport before tapping the fixture's Login button.
+[drive]
+[[drive.steps]]
+action = "screenshot"
+
+[[drive.steps]]
+action = "tap"
+x = 0.4984
+y = 0.5547
+
+[[drive.steps]]
+action = "wait"
+secs = 3
+
+[[drive.steps]]
+action = "screenshot"

@@ -1,0 +1,26 @@
+# MASTG-TEST-0347 — Runtime Use of APIs Hiding Sensitive Data in Text Input
+# Fields. Our curation of the test's goal, authored fixture-first against
+# VulnFixtureV2 (Password is a SecureField). GPL-clean; short factual quotes
+# only.
+test_id = "MASTG-TEST-0347"
+title = "Runtime Use of APIs Hiding Sensitive Data in Text Input Fields"
+goal = """
+Determine whether fields that accept sensitive input mask their content on
+screen — a plain visible password is exposed to shoulder-surfing and
+screenshots.
+"""
+preconditions = [
+    "vm_install + vm_launch: app installed and running",
+    "vm_elements shows a sensitive input field (on the fixture: the Password field on the Login tab)",
+]
+steps = [
+    "vm_elements to confirm the sensitive field exists and is typeable",
+    "vm_type a distinctive test password into the sensitive field",
+    "vm_screenshot with content typed — the screenshot IS the masking evidence; also vm_elements to record the field's post-typing state",
+    "read the screenshot honestly: masked characters (dots/bullets) → confirmed info (masked); the literal password visible → finding; record which fields were tested",
+]
+evidence = [
+    "screenshot of the typed sensitive field (masking visible or absent)",
+    "elements read of the field before and after typing (vm_elements evidence file)",
+]
+budget = { reads = 60, taps = 30, wall_secs = 900 }

@@ -1,0 +1,133 @@
+"""Load Dokimos configuration from TOML."""
+
+from __future__ import annotations
+
+import os
+import tomllib
+from dataclasses import dataclass, field, replace
+from pathlib import Path
+
+CONFIG_FILENAME = "dokimos.toml"
+
+
+@dataclass(frozen=True)
+class SshConfig:
+    user: str = "mobile"
+    password: str = "alpine"
+    port: int = 22222
+    connect_timeout: float = 10.0
+
+
+@dataclass(frozen=True)
+class ProxyConfig:
+    listen_port: int = 8080
+    control_port: int = 8797
+    # Dokimos-owned confdir.
+    # None => mitm_confdir() resolves the default (~/.dokimos/mitm), never
+    # the ambient ~/.mitmproxy.
+    confdir: Path | None = None
+
+
+# Lives here (not in pipeline/drive.py) so DokimosConfig can carry a plan
+# without config -> pipeline imports.
+DRIVE_ACTIONS = ("tap-prominent", "tap", "tap-element", "wait", "screenshot")
+
+
+@dataclass(frozen=True)
+class DriveStep:
+    """One scripted UI action. `x`/`y` are FRACTIONAL (0.0-1.0) frame coords so
+    a plan written against one screen size survives another; `secs` is the poll
+    deadline for `tap-prominent` and the sleep for `wait`; `selector` is the
+    accessibility label a `tap-element` step taps the frame center of."""
+
+    action: str
+    x: float | None = None
+    y: float | None = None
+    secs: float = 1.0
+    selector: str | None = None
+
+
+def _drive_steps(drive_data: dict) -> tuple[DriveStep, ...]:
+    steps = []
+    for item in drive_data.get("steps", []):
+        action = str(item.get("action", ""))
+        if action not in DRIVE_ACTIONS:
+            raise ValueError(
+                f"drive.steps action {action!r} is not one of {DRIVE_ACTIONS} — "
+                "a typo here would silently skip part of the drive"
+            )
+        selector = item.get("selector")
+        if action == "tap-element" and (not isinstance(selector, str) or not selector.strip()):
+            raise ValueError(
+                f"drive.steps tap-element entry needs a non-empty selector (got {selector!r}) "
+                "— the step taps the element whose accessibility label matches"
+            )
+        steps.append(
+            DriveStep(
+                action=action,
+                x=float(item["x"]) if item.get("x") is not None else None,
+                y=float(item["y"]) if item.get("y") is not None else None,
+                secs=float(item.get("secs", 1.0)),
+                selector=str(selector) if selector is not None else None,
+            )
+        )
+    return tuple(steps)
+
+
+@dataclass(frozen=True)
+class DokimosConfig:
+    golden_name: str = "dokimos-golden"
+    variant: str = "jb"
+    frida: bool = True
+    # Preflight checks the rpcserver_ios hash for the validated VM floor.
+    vphone_cli_version_pin: str | None = "1.0.12"
+    install_route: str = "auto"  # auto | trollstore | ldid
+    ssh: SshConfig = field(default_factory=SshConfig)
+    proxy: ProxyConfig = field(default_factory=ProxyConfig)
+    vphone_root: Path | None = None
+    drive_steps: tuple[DriveStep, ...] = ()
+    sast_exclude: tuple[str, ...] = ()
+    agent_run_max_reads: int = 400
+    agent_run_max_taps: int = 200
+    agent_run_wall_secs: int = 3600
+
+
+def load_config(path: Path | None = None) -> DokimosConfig:
+    cfg = DokimosConfig()
+    candidates = [path] if path else [Path.cwd() / CONFIG_FILENAME]
+    for candidate in candidates:
+        if candidate is not None and candidate.is_file():
+            data = tomllib.loads(candidate.read_text())
+            ssh_data = data.pop("ssh", {})
+            proxy_data = data.pop("proxy", {})
+            if "confdir" in proxy_data:
+                # TOML carries a string; the field is a Path — convert here so
+                # a str never leaks into cfg.proxy.confdir.
+                proxy_data["confdir"] = Path(str(proxy_data["confdir"]))
+            drive_data = data.pop("drive", {})
+            sast_data = data.pop("sast", {})
+            agent_data = data.pop("agent", {})
+            known = {k: v for k, v in data.items() if k in DokimosConfig.__dataclass_fields__}
+            cfg = replace(
+                cfg,
+                **known,
+                ssh=replace(cfg.ssh, **ssh_data),
+                proxy=replace(cfg.proxy, **proxy_data),
+                drive_steps=_drive_steps(drive_data),
+                sast_exclude=tuple(str(x) for x in sast_data.get("exclude", [])),
+                agent_run_max_reads=int(agent_data.get("run_max_reads", 400)),
+                agent_run_max_taps=int(agent_data.get("run_max_taps", 200)),
+                agent_run_wall_secs=int(agent_data.get("run_wall_secs", 3600)),
+            )
+            break
+    env_root = os.environ.get("VPHONE_ROOT")
+    if env_root:
+        cfg = replace(cfg, vphone_root=Path(env_root))
+    if cfg.vphone_root is None:
+        cfg = replace(cfg, vphone_root=Path.home() / ".vphone")
+    return cfg
+
+
+def mitm_confdir(cfg: DokimosConfig) -> Path:
+    """Use the configured proxy directory or the Dokimos-specific default."""
+    return cfg.proxy.confdir or Path.home() / ".dokimos" / "mitm"

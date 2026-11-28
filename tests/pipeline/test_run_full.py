@@ -1,0 +1,740 @@
+import json
+import plistlib
+import zipfile
+from pathlib import Path
+
+import pytest
+
+from dokimos.config import DokimosConfig
+from dokimos.evidence.store import RunStore, fresh_manifest
+from dokimos.intake.provenance import Provenance
+from dokimos.net.guest_proxy import CANARY_HOST
+from dokimos.pipeline.drive import AmbiguousParse, DriveResult
+from dokimos.pipeline.install import InstallAborted, InstallOutcome
+from dokimos.pipeline.run import RunAborted, RunDeps, run_assessment
+
+VM_NAME = "assess-demo-1"
+GUEST_IP = "192.168.64.23"
+BUNDLE_ID = "com.example.demo"
+CONTAINER = "/var/mobile/Containers/Data/Application/11111111-2222-3333-4444-555555555555/"
+
+# Fixture drive window: two https flows to one app host (pinning evidence), one
+# http flow to another (cleartext evidence), plus harness traffic that every
+# network check must exclude.
+DRIVE_FLOWS = [
+    {"host": "api.example.demo", "scheme": "https"},
+    {"host": "api.example.demo", "scheme": "https"},
+    {"host": "legacy.example.demo", "scheme": "http"},
+    {"host": CANARY_HOST, "scheme": "http"},
+]
+
+DYNAMIC_CHECKS = (
+    "storage-plaintext",
+    "keychain-protection",
+    "cert-pinning",
+    "cleartext-traffic",
+)
+
+
+def make_ipa(tmp_path: Path) -> Path:
+    ipa = tmp_path / "Demo.ipa"
+    with zipfile.ZipFile(ipa, "w") as zf:
+        zf.writestr(
+            "Payload/Demo.app/Info.plist",
+            plistlib.dumps({"CFBundleIdentifier": BUNDLE_ID, "CFBundleExecutable": "DemoApp"}),
+        )
+        zf.writestr("Payload/Demo.app/DemoApp", b"\xcf\xfa\xed\xfe" + b"\x00" * 28)
+    return ipa
+
+
+def test_full_run_passes_template_opt_in_to_install(tmp_path):
+    from unittest.mock import Mock
+
+    ipa = make_ipa(tmp_path)
+    config = DokimosConfig()
+    install = Mock(side_effect=InstallAborted("fixture install stop", diagnosis="fixture"))
+
+    with pytest.raises(RunAborted, match="fixture install stop"):
+        run_assessment(ipa, config, reuse_template=True, deps=RunDeps(install=install))
+
+    install.assert_called_once_with(
+        ipa, config, vm_name=None, allow_unsigned=False, reuse_template=True
+    )
+
+
+class FakeSsh:
+    def __init__(self):
+        self.closed = False
+
+    def run(self, cmd, timeout=None):
+        return 0, "", ""
+
+    def get_file(self, remote, local, timeout=None):
+        local.write_bytes(b"")
+
+    def put_file(self, local, remote):
+        pass
+
+    def close(self):
+        self.closed = True
+
+
+class FakeSock:
+    def __init__(self):
+        self.taps = []
+
+    def tap(self, x, y):
+        self.taps.append((x, y))
+
+    def screenshot(self, path=None):
+        if path:
+            Path(path).write_bytes(b"")
+
+
+class FakeMitm:
+    def health(self):
+        return {"status": "ok"}
+
+
+class FakeFridaSession:
+    def rpc(self, js_source):
+        return self
+
+    def call(self, name, *args):
+        assert name == "enumkeychain"
+        return {
+            "items": [
+                {
+                    "service": BUNDLE_ID,
+                    "account": "session",
+                    "accessible": "kSecAttrAccessibleAlways",
+                    "data_hex": b"token-value-1".hex(),
+                },
+                {
+                    "service": BUNDLE_ID,
+                    "account": "settings",
+                    "accessible": "kSecAttrAccessibleWhenUnlocked",
+                    "data_hex": None,
+                },
+            ]
+        }
+
+
+class FakeFridaHost:
+    def __init__(self, healthy=True):
+        self._healthy = healthy
+
+    def healthy(self, timeout=5.0):
+        return self._healthy
+
+    def attach(self, name):
+        return FakeFridaSession()
+
+
+class FakeInstall:
+    """Spine stand-in for run_install: same artifacts (run dir + manifest),
+    with the manifest fields only the real spine can know."""
+
+    def __call__(self, ipa_path, config, *, vm_name=None, allow_unsigned=False):
+        run = RunStore().create(ipa_path.stem)
+        manifest = fresh_manifest()
+        manifest.provenance_kind = "dev"
+        manifest.vm_name = vm_name or VM_NAME
+        manifest.guest_ip = GUEST_IP
+        manifest.ios_version = "26.1"
+        manifest.mitm_mode = "adopted"
+        manifest.mitm_pid = 4242
+        manifest.traffic_verified = True
+        run.write_manifest(manifest)
+        run.write_meta({"vm_name": manifest.vm_name, "guest_ip": GUEST_IP})
+        return InstallOutcome(run.root, run.manifest_path, manifest.vm_name, GUEST_IP, True)
+
+
+def fake_snapshot(ssh, container, out):
+    """Fixture-shaped storage snapshot: the after image alone gains a token
+    file and a token plist key, so the real diff flags exactly those."""
+    image = {
+        "container": container,
+        "files": [{"path": f"{container}Documents/existing.bin", "size": 3, "sha256": "aa"}],
+        "texts": {},
+        "plists": {},
+    }
+    if out.name == "after.json":
+        image["files"].append(
+            {"path": f"{container}Documents/session.json", "size": 42, "sha256": "bb"}
+        )
+        image["texts"]["Documents/session.json"] = '{"api_token": "tok_2f8d1c64b09a45de"}'
+        image["plists"]["Library/Preferences/com.example.demo.plist"] = {
+            "auth_token": "sk_live_2f8d1c64b09a45de",
+            "theme": "dark",
+        }
+    out.write_text(json.dumps(image))
+    return out
+
+
+def _ok_drive(
+    ssh,
+    sock,
+    mitm,
+    bundle_id,
+    steps,
+    run,
+    ipa_path=None,
+    process_marker=None,
+    frida=None,
+    sudo_password=None,
+):
+    return DriveResult(flows=list(DRIVE_FLOWS), screenshots=())
+
+
+class FakeTrust:
+    def __init__(self, fail=False):
+        self.calls = 0
+        self.seen: dict[str, object] = {}
+        self.fail = fail
+
+    def __call__(self, ssh, controller, *, confdir, proxy_host, proxy_port):
+        self.calls += 1
+        self.seen = {
+            "confdir": confdir,
+            "proxy_host": proxy_host,
+            "proxy_port": proxy_port,
+        }
+        from dokimos.net.guest_proxy import TrustOutcome, _summarize_system_profile
+
+        if self.fail:
+            raise RuntimeError("bundle append failed")
+        profile_state = {
+            "profile": "yes",
+            "trust_toggle": "unread: no static read on this build",
+            "ca_identity": "unread: keychain rows encrypted (cenc=3)",
+        }
+        return TrustOutcome(
+            cli_trust=True,
+            cli_verified=True,
+            system_profile=_summarize_system_profile(profile_state, "sha256:stub", None),
+            canary=True,
+            ca_fingerprint="sha256:stub",
+            profile_state=profile_state,
+            gui_probe=None,
+            errors=None,
+        )
+
+
+def build_deps(*, drive=None, frida_healthy=True, ssh=None, trust=None):
+    return RunDeps(
+        install=FakeInstall(),
+        inspect=lambda path: Provenance("dev", 0, BUNDLE_ID, None, ""),
+        reconnect=lambda config, vm_name, run_logs: ssh or FakeSsh(),
+        locate=lambda ssh_, bundle_id: CONTAINER if bundle_id == BUNDLE_ID else None,
+        snapshot=fake_snapshot,
+        trust=trust,
+        drive=drive or _ok_drive,
+        frida_factory=lambda guest_ip: FakeFridaHost(healthy=frida_healthy),
+        sock_factory=lambda vm_name, config: FakeSock(),
+        controller_factory=lambda: FakeMitm(),
+    )
+
+
+def _hermetic(monkeypatch, tmp_path):
+    import dokimos.evidence.store as store_mod
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(store_mod, "worktree_root", lambda: None)  # CWD fallback in tests
+
+
+def _findings(outcome):
+    return json.loads(outcome.findings_path.read_text())
+
+
+def test_full_run_confirms_dynamic_checks_over_real_check_modules(tmp_path, monkeypatch):
+    _hermetic(monkeypatch, tmp_path)
+    outcome = run_assessment(make_ipa(tmp_path), DokimosConfig(), deps=build_deps())
+
+    assert outcome.vm_name == VM_NAME
+    assert outcome.report_path.is_file() and outcome.findings_path.is_file()
+    data = _findings(outcome)
+    by_check = {c["check"]: c for c in data["checks"]}
+
+    storage = by_check["storage-plaintext"]
+    assert storage["status"] == "ok"
+    titles = [f["title"] for f in storage["findings"]]
+    assert any("Documents/session.json" in t for t in titles)
+    assert any("preference 'auth_token'" in t for t in titles)
+    assert all(f["status"] == "confirmed" for f in storage["findings"])
+
+    keychain = by_check["keychain-protection"]
+    assert keychain["status"] == "ok"
+    assert [f for f in keychain["findings"] if f["status"] == "confirmed"], (
+        "the Always-accessible fixture item must be a confirmed finding"
+    )
+
+    pinning = by_check["cert-pinning"]
+    assert pinning["status"] == "ok"
+    assert any("api.example.demo" in f["title"] for f in pinning["findings"])
+
+    cleartext = by_check["cleartext-traffic"]
+    assert cleartext["status"] == "ok"
+    assert any("legacy.example.demo" in f["title"] for f in cleartext["findings"])
+
+    # --source not passed: source-scan must be SKIPPED (never absent) in the full run too.
+    scan = by_check["source-scan"]
+    assert scan["status"] == "skipped" and "source" in scan["reason"]
+
+    # Install's environment record survives the run's manifest round-trip.
+    assert data["manifest"]["vm_name"] == VM_NAME
+    assert data["manifest"]["mitm_mode"] == "adopted"
+    assert data["manifest"]["drive_status"] is None
+    root = outcome.run_dir
+    assert (root / "evidence" / "storage" / "diff.json").is_file()
+    assert (root / "evidence" / "keychain" / "items.json").is_file()
+    assert (root / "evidence" / "network" / "drive-flows.json").is_file()
+
+
+def test_drive_abort_skips_dynamic_checks_and_records_inspection_guidance(tmp_path, monkeypatch):
+    _hermetic(monkeypatch, tmp_path)
+
+    def aborting_drive(
+        ssh,
+        sock,
+        mitm,
+        bundle_id,
+        steps,
+        run,
+        ipa_path=None,
+        process_marker=None,
+        frida=None,
+        sudo_password=None,
+    ):
+        exc = AmbiguousParse(
+            "screen sat in the ambiguous band for 5 consecutive readable frames",
+            diagnosis=(
+                "UI parse ambiguous. Inspect the VM window and the saved frames — " + "x" * 250
+            ),
+        )
+        exc.flows = list(DRIVE_FLOWS[:1])  # as the real run_drive attaches them
+        raise exc
+
+    # The aborting fake attaches the capture window's partial flows to the
+    # exception, exactly as the real run_drive does.
+    deps = build_deps(drive=aborting_drive)
+    outcome = run_assessment(make_ipa(tmp_path), DokimosConfig(), deps=deps)
+
+    data = _findings(outcome)
+    by_check = {c["check"]: c for c in data["checks"]}
+    for name in DYNAMIC_CHECKS:
+        assert by_check[name]["status"] == "skipped", f"{name} must degrade, not run"
+        assert "'app'" in by_check[name]["reason"]
+
+    status = data["manifest"]["drive_status"]
+    assert status.startswith("aborted:") and "Inspect the VM window" in status
+    assert status.endswith("…"), "truncation must be labeled, never silent"
+    assert len(status) <= 212  # "aborted: " + 200 chars + ellipsis
+    report = outcome.report_path.read_text()
+    assert "aborted:" in report and "Inspect the VM window" in report
+
+    # Static trio still ran; the run never aborts wholesale.
+    assert by_check["hardcoded-secrets"]["status"] == "ok"
+    assert outcome.vm_name == VM_NAME
+
+    abort_flows = json.loads(
+        (outcome.run_dir / "evidence" / "network" / "drive-abort-flows.json").read_text()
+    )
+    assert abort_flows == DRIVE_FLOWS[:1]
+
+
+def test_frida_unhealthy_skips_keychain_and_run_still_succeeds(tmp_path, monkeypatch):
+    _hermetic(monkeypatch, tmp_path)
+    deps = build_deps(frida_healthy=False)
+    outcome = run_assessment(make_ipa(tmp_path), DokimosConfig(), deps=deps)
+
+    data = _findings(outcome)
+    by_check = {c["check"]: c for c in data["checks"]}
+    keychain = by_check["keychain-protection"]
+    assert keychain["status"] == "skipped"
+    assert keychain["reason"] == "missing capabilities: ['frida']"
+    for name in ("storage-plaintext", "cert-pinning", "cleartext-traffic"):
+        assert by_check[name]["status"] == "ok", f"{name} must not depend on frida"
+    assert outcome.report_path.is_file()
+    assert data["manifest"]["drive_status"] is None
+
+
+def test_post_install_env_failure_aborts_with_diagnosis_and_keeps_manifest(tmp_path, monkeypatch):
+    """Degradation covers drive/frida only; a dead guest connection is an
+    environment failure — the run aborts with the cause's diagnosis and the
+    spine's manifest stands in the run dir (AGENTS.md: env failure, not a
+    check result)."""
+    from dokimos.env.ssh import SshError
+    from dokimos.pipeline.run import RunAborted
+
+    _hermetic(monkeypatch, tmp_path)
+
+    def dead_guest(config, vm_name, run_logs):
+        raise SshError("guest ssh died", diagnosis="sshd restarted mid-boot — re-resolve")
+
+    deps = build_deps()
+    deps.reconnect = dead_guest
+    with pytest.raises(RunAborted) as exc:
+        run_assessment(make_ipa(tmp_path), DokimosConfig(), deps=deps)
+    assert "re-resolve" in exc.value.diagnosis
+    manifests = list((tmp_path / "runs").glob("*/manifest.json"))
+    assert manifests, "install's manifest must stand after a post-install abort"
+
+
+def test_static_only_skips_dynamic_checks(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    import json
+
+    import dokimos.evidence.store as store_mod
+    from dokimos.config import DokimosConfig
+    from dokimos.pipeline.run import run_assessment
+    from tests.pipeline.test_run_static import make_fixture_like_ipa
+
+    monkeypatch.setattr(store_mod, "worktree_root", lambda: None)
+    outcome = run_assessment(make_fixture_like_ipa(tmp_path), DokimosConfig(), static_only=True)
+    data = json.loads(outcome.findings_path.read_text())
+    by_check = {c["check"]: c for c in data["checks"]}
+    dyn = (
+        "storage-plaintext",
+        "keychain-protection",
+        "cert-pinning",
+        "cleartext-traffic",
+        "source-scan",
+    )
+    for name in dyn:
+        assert by_check[name]["status"] == "skipped", (
+            f"{name} must be SKIPPED (never absent) in static-only runs"
+        )
+
+
+def test_trust_seam_runs_between_install_and_drive_and_records_outcome(tmp_path, monkeypatch):
+    _hermetic(monkeypatch, tmp_path)
+
+    order = []
+
+    class OrderingInstall(FakeInstall):
+        def __call__(self, *a, **kw):
+            order.append("install")
+            return super().__call__(*a, **kw)
+
+    class OrderingDrive:
+        def __call__(
+            self,
+            ssh,
+            sock,
+            mitm,
+            bundle_id,
+            steps,
+            run,
+            ipa_path=None,
+            process_marker=None,
+            frida=None,
+            sudo_password=None,
+        ):
+            order.append("drive")
+            return _ok_drive(ssh, sock, mitm, bundle_id, steps, run)
+
+    trust = FakeTrust()
+    deps = build_deps(drive=OrderingDrive(), trust=trust)
+    deps.install = OrderingInstall()
+    outcome = run_assessment(make_ipa(tmp_path), DokimosConfig(), deps=deps)
+
+    assert order == ["install", "drive"]
+    assert trust.calls == 1
+    recorded = json.loads((outcome.run_dir / "evidence" / "network" / "trust.json").read_text())
+    assert recorded["gui_probe"] == "pass"
+    assert "GUI trust probe: pass" in recorded["system_profile"]
+    assert recorded["cli_trust"] is True
+    assert recorded["canary"] is True
+    assert recorded["ca_fingerprint"] == "sha256:stub"
+    assert recorded["profile_state"]["profile"] == "yes"
+    assert recorded["errors"] is None
+    # the run still produces its full output with trust recorded
+    assert outcome.report_path.is_file()
+
+
+def test_gui_probe_filled_post_drive_pass_and_fail_arms(tmp_path, monkeypatch):
+    _hermetic(monkeypatch, tmp_path)
+
+    def drive_with(flows):
+        def _drive(ssh, sock, mitm, bundle_id, steps, run, **kwargs):
+            return DriveResult(flows=list(flows), screenshots=())
+
+        return _drive
+
+    # fail arm: app http + canary only — nothing decrypted, verdict is fail
+    http_only = [
+        {"host": "legacy.example.demo", "scheme": "http"},
+        {"host": CANARY_HOST, "scheme": "http"},
+    ]
+    outcome = run_assessment(
+        make_ipa(tmp_path), DokimosConfig(), deps=build_deps(drive=drive_with(http_only))
+    )
+    recorded = json.loads((outcome.run_dir / "evidence" / "network" / "trust.json").read_text())
+    assert recorded["gui_probe"] == "fail: no decrypted app https in the drive window"
+    assert "GUI trust probe: fail" in recorded["system_profile"]
+
+    # pass arm: one app https flow (decrypted path) flips the verdict
+    with_https = http_only + [{"host": "api.example.demo", "scheme": "https"}]
+    outcome = run_assessment(
+        make_ipa(tmp_path), DokimosConfig(), deps=build_deps(drive=drive_with(with_https))
+    )
+    recorded = json.loads((outcome.run_dir / "evidence" / "network" / "trust.json").read_text())
+    assert recorded["gui_probe"] == "pass"
+    assert "GUI trust probe: pass" in recorded["system_profile"]
+
+
+def test_gui_probe_stays_not_run_when_the_drive_aborted(tmp_path, monkeypatch):
+    """Final-review I1: the gui_probe verdict belongs to a COMPLETED drive —
+    an aborted drive means the probe never ran, so trust.json keeps the
+    seam's gui_probe None (not-run) even when the abort window holds app
+    https flows: an environment failure is never a check failure (AGENTS.md);
+    the abort itself is recorded in manifest.drive_status."""
+    _hermetic(monkeypatch, tmp_path)
+
+    def aborting_drive(ssh, sock, mitm, bundle_id, steps, run, **kwargs):
+        exc = AmbiguousParse("ambiguous", diagnosis="UI parse ambiguous. Inspect")
+        exc.flows = list(DRIVE_FLOWS[:1])  # app https captured BEFORE the abort
+        raise exc
+
+    deps = build_deps(drive=aborting_drive, trust=FakeTrust())
+    outcome = run_assessment(make_ipa(tmp_path), DokimosConfig(), deps=deps)
+
+    recorded = json.loads((outcome.run_dir / "evidence" / "network" / "trust.json").read_text())
+    assert recorded["gui_probe"] is None, "a probe that never ran reports no verdict"
+    assert "not run" in recorded["system_profile"]
+    assert _findings(outcome)["manifest"]["drive_status"].startswith("aborted:")
+
+
+def test_gui_probe_left_unwritten_when_the_trust_seam_failed(tmp_path, monkeypatch):
+    """No trust outcome ⇒ no trust.json ⇒ nothing to rewrite: the fill never
+    invents an outcome the seam did not record (the ERROR artifact stands)."""
+    _hermetic(monkeypatch, tmp_path)
+    deps = build_deps(trust=FakeTrust(fail=True))
+    outcome = run_assessment(make_ipa(tmp_path), DokimosConfig(), deps=deps)
+    assert not (outcome.run_dir / "evidence" / "network" / "trust.json").exists()
+    assert (outcome.run_dir / "evidence" / "network" / "trust.ERROR.txt").is_file()
+
+
+def test_trust_seam_passes_the_dokimos_confdir(tmp_path, monkeypatch):
+    from dokimos.config import mitm_confdir
+
+    _hermetic(monkeypatch, tmp_path)
+    config = DokimosConfig()
+    trust = FakeTrust()
+    run_assessment(make_ipa(tmp_path), config, deps=build_deps(trust=trust))
+    assert trust.seen["confdir"] == mitm_confdir(config)
+    assert trust.seen["proxy_port"] == config.proxy.listen_port
+
+
+def test_default_trust_seam_resolves_the_shared_prep_callable(tmp_path, monkeypatch):
+    """WIRING PIN: with NO injected trust seam, the full run must resolve and
+    consume dokimos.net.guest_proxy.prepare_guest_network — against a minimal
+    fake guest it DEGRADES (failures land in the outcome's errors) and still
+    writes the same trust.json shape. A seam that silently resolved to the old
+    configure_guest_trust (ca_pem= kwarg) would TypeError here."""
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)  # hermetic confdir + no ambient CA
+    _hermetic(monkeypatch, tmp_path)
+    outcome = run_assessment(make_ipa(tmp_path), DokimosConfig(), deps=build_deps(trust=None))
+
+    recorded = json.loads((outcome.run_dir / "evidence" / "network" / "trust.json").read_text())
+    assert set(recorded) == {
+        "cli_trust",
+        "cli_verified",
+        "system_profile",
+        "canary",
+        "ca_fingerprint",
+        "profile_state",
+        "gui_probe",
+        "errors",
+    }
+    # the minimal fake guest degrades honestly — recorded, never fatal
+    assert recorded["errors"], "the fake ssh's failures must land in errors, not vanish"
+    assert recorded["profile_state"]["profile"].startswith("unread:")
+    assert outcome.report_path.is_file()
+
+
+def test_trust_failure_degrades_and_is_recorded_never_fatal(tmp_path, monkeypatch):
+    _hermetic(monkeypatch, tmp_path)
+    deps = build_deps(trust=FakeTrust(fail=True))
+    outcome = run_assessment(make_ipa(tmp_path), DokimosConfig(), deps=deps)
+
+    err = outcome.run_dir / "evidence" / "network" / "trust.ERROR.txt"
+    assert err.is_file() and "bundle append failed" in err.read_text()
+    # checks still ran — the pinning check reports unproven TLS on its own
+    data = _findings(outcome)
+    assert data["checks"], "the run must complete and report checks despite trust failure"
+
+
+def test_run_passes_process_marker_and_frida_handle_to_drive(tmp_path, monkeypatch):
+    _hermetic(monkeypatch, tmp_path)
+
+    seen: dict[str, object] = {}
+    host = FakeFridaHost()
+
+    def recording_drive(
+        ssh,
+        sock,
+        mitm,
+        bundle_id,
+        steps,
+        run,
+        ipa_path=None,
+        process_marker=None,
+        frida=None,
+        sudo_password=None,
+    ):
+        seen["marker"] = process_marker
+        seen["frida"] = frida
+        return _ok_drive(ssh, sock, mitm, bundle_id, steps, run)
+
+    deps = build_deps(drive=recording_drive)
+    deps.frida_factory = lambda guest_ip: host
+    run_assessment(make_ipa(tmp_path), DokimosConfig(), deps=deps)
+    assert seen["marker"] == "DemoApp", (
+        "the marker is the CFBundleExecutable file name the ps poll greps for"
+    )
+    assert seen["frida"] is host, "the drive reads elements through the checks' own handle"
+
+
+def test_abort_flow_stash_write_failure_degrades_not_aborts(tmp_path, monkeypatch):
+    """Audit P1-3a: if the drive-abort-flows.json write raises inside the
+    except block, the run must still complete degraded (drive_status set,
+    dynamic checks skipped) — never convert to a wholesale abort."""
+    _hermetic(monkeypatch, tmp_path)
+
+    def aborting_drive(
+        ssh,
+        sock,
+        mitm,
+        bundle_id,
+        steps,
+        run,
+        ipa_path=None,
+        process_marker=None,
+        frida=None,
+        sudo_password=None,
+    ):
+        exc = AmbiguousParse("ambiguous", diagnosis="UI parse ambiguous. Inspect")
+        exc.flows = list(DRIVE_FLOWS[:1])
+        raise exc
+
+    import dokimos.pipeline.run as run_mod
+
+    real_artifact = run_mod.RunDir.artifact
+
+    def exploding_artifact(self, rel_path):
+        if rel_path == "network/drive-abort-flows.json":
+            raise OSError("disk full")
+        return real_artifact(self, rel_path)
+
+    monkeypatch.setattr(run_mod.RunDir, "artifact", exploding_artifact)
+    deps = build_deps(drive=aborting_drive)
+    outcome = run_assessment(make_ipa(tmp_path), DokimosConfig(), deps=deps)
+
+    data = _findings(outcome)
+    assert data["manifest"]["drive_status"].startswith("aborted:")
+    by_check = {c["check"]: c for c in data["checks"]}
+    for name in DYNAMIC_CHECKS:
+        assert by_check[name]["status"] == "skipped", f"{name} must degrade, not run"
+    err = outcome.run_dir / "evidence" / "network" / "drive-abort-flows.ERROR.txt"
+    assert err.is_file() and "disk full" in err.read_text()
+
+
+def run_full_with(tmp_path, monkeypatch, deps):
+    """Run a full assessment with these deps; return the RunOutcome."""
+    _hermetic(monkeypatch, tmp_path)
+    return run_assessment(make_ipa(tmp_path), DokimosConfig(), deps=deps)
+
+
+def run_full_manifest(tmp_path, monkeypatch, deps):
+    """Run a full assessment; return the written manifest (drive_status)."""
+    outcome = run_full_with(tmp_path, monkeypatch, deps)
+    import json as _json
+
+    return _json.loads(outcome.manifest_path.read_text())
+
+
+def test_input_channel_dead_retries_on_a_fresh_clone(tmp_path, monkeypatch):
+    """First drive raises InputChannelDead (wedged-at-boot sock input):
+    run.py tears down, re-clones via the retry_env seam, rebuilds the
+    handles, and the SECOND drive succeeds — RunOutcome carries the NEW
+    VM and CAP_APP is granted."""
+    from dokimos.pipeline.drive import InputChannelDead
+
+    calls = {"drive": 0, "retry": 0}
+
+    def flaky_drive(ssh, sock, mitm, bundle_id, steps, run, **kwargs):
+        calls["drive"] += 1
+        if calls["drive"] == 1:
+            raise InputChannelDead("wedged at boot", diagnosis="retry on a fresh clone")
+        return _ok_drive(ssh, sock, mitm, bundle_id, steps, run)
+
+    def retry_env(old_name):
+        calls["retry"] += 1
+        assert old_name == VM_NAME
+        return "assess-x-2", "192.168.64.99"
+
+    deps = build_deps(drive=flaky_drive)
+    deps.retry_env = retry_env
+    outcome = run_full_with(tmp_path, monkeypatch, deps)
+    assert calls == {"drive": 2, "retry": 1}
+    assert outcome.vm_name == "assess-x-2", "the outcome tracks the NEW clone"
+
+
+def test_input_channel_dead_twice_degrades(tmp_path, monkeypatch):
+    from dokimos.pipeline.drive import InputChannelDead
+
+    def always_dead(ssh, sock, mitm, bundle_id, steps, run, **kwargs):
+        raise InputChannelDead("wedged", diagnosis="wedge")
+
+    def retry_env(old_name):
+        return "assess-x-2", "192.168.64.99"
+
+    deps = build_deps(drive=always_dead)
+    deps.retry_env = retry_env
+    manifest = run_full_manifest(tmp_path, monkeypatch, deps)
+    assert "wedge" in (manifest.get("drive_status") or "")
+
+
+def test_non_input_abort_never_triggers_the_retry(tmp_path, monkeypatch):
+    from dokimos.pipeline.drive import DriveAborted
+
+    calls = {"retry": 0}
+
+    def aborting(ssh, sock, mitm, bundle_id, steps, run, **kwargs):
+        raise DriveAborted("other", diagnosis="other")
+
+    def retry_env(old_name):
+        calls["retry"] += 1
+        return "assess-x-2", "192.168.64.99"
+
+    deps = build_deps(drive=aborting)
+    deps.retry_env = retry_env
+    run_full_manifest(tmp_path, monkeypatch, deps)
+    assert calls["retry"] == 0
+
+
+def test_retry_engages_without_an_injected_seam(tmp_path, monkeypatch):
+    import dokimos.pipeline.run as run_mod
+    from dokimos.pipeline.drive import InputChannelDead
+
+    resolved = []
+
+    def flaky_drive(ssh, sock, mitm, bundle_id, steps, run, **kwargs):
+        if not resolved:
+            raise InputChannelDead("wedged", diagnosis="retry me")
+        return _ok_drive(ssh, sock, mitm, bundle_id, steps, run)
+
+    def fake_default(config, label):
+        def _retry(old_name):
+            resolved.append(old_name)
+            return "assess-x-2", "192.168.64.99"
+
+        return _retry
+
+    monkeypatch.setattr(run_mod, "_default_retry_env", fake_default)
+    deps = build_deps(drive=flaky_drive)  # NO retry_env injected
+    outcome = run_full_with(tmp_path, monkeypatch, deps)
+    assert resolved, "the DEFAULT retry seam engaged without injection"
+    assert outcome.vm_name == "assess-x-2"

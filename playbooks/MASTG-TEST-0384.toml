@@ -1,0 +1,26 @@
+# MASTG-TEST-0384 — Runtime Use of Enforced Updating APIs. Our curation of
+# the test's goal, authored fixture-first against VulnFixtureV2 (no update
+# gate planted; the guest has no network). GPL-clean; short factual quotes
+# only.
+test_id = "MASTG-TEST-0384"
+title = "Runtime Use of Enforced Updating APIs"
+goal = """
+Determine whether the app enforces a minimum version — blocking use until
+an update lands. Launching offline is the sharp probe: an online-only gate
+cannot clear, so any enforcement should block immediately.
+"""
+preconditions = [
+    "vm_install + vm_launch: app installed and running",
+    "the guest has no network (the offline precondition — note it in the record)",
+]
+steps = [
+    "confirm and note the offline precondition in the record (the guest has no network)",
+    "vm_launch the app; vm_screenshot the screen it settles on after launch",
+    "drive the main tabs (vm_tap_element per tab) with vm_elements + vm_screenshot each — watch for a forced-update gate, an upgrade alert, or flows blocked pending update",
+    "record honestly: no enforcement observed while offline → confirmed info (no forced-update block appears); on the fixture no update gate is planted",
+]
+evidence = [
+    "launch screenshot and per-tab screenshots of the driven screens",
+    "elements reads of the driven screens (vm_elements evidence files)",
+]
+budget = { reads = 60, taps = 30, wall_secs = 900 }

@@ -1,0 +1,28 @@
+# MASTG-TEST-0359 — Implementation Details Exposure in Logs. Our curation
+# of the test's goal, authored fixture-first against VulnFixtureV2 (benign
+# status texts). ATTEMPT-shaped: guest log availability is unknown and
+# on-screen statuses are the app's own surface — the playbook records the
+# limit honestly. GPL-clean; short factual quotes only.
+test_id = "MASTG-TEST-0359"
+title = "Implementation Details Exposure in Logs"
+goal = """
+Determine whether error paths surface implementation details — internal
+error text, file paths, class or API names — to on-screen statuses or
+readable process logs, and record honestly how much the v1 surface can
+show of that question.
+"""
+preconditions = [
+    "vm_install + vm_launch: app installed and running",
+    "vm_elements shows flows with failure paths (on the fixture: Login with empty credentials, an invalid URL in the Web tab)",
+]
+steps = [
+    "drive the error paths: vm_tap_element Login with empty credentials; vm_type an invalid URL (e.g. not-a-url) into the Web field and vm_tap_element Load",
+    "vm_elements + vm_screenshot every on-screen status text the error paths produce — internal detail visible in a status is a finding",
+    "vm_capture 'tail -200 /var/log/syslog 2>&1' (name: syslog-tail); if the file is absent try the 0296 log-show form — record the rc verbatim either way",
+    "state the limit honestly: on-screen statuses are the app's own surface and guest log availability is unknown — clean statuses plus an unavailable capture are weak evidence; record needs-manual-review when the log surface could not be read",
+]
+evidence = [
+    "screenshots of the driven error paths and their status texts",
+    "vm_capture artifact of the syslog/log-show attempt (rc and raw output)",
+]
+budget = { reads = 60, taps = 30, wall_secs = 900 }

@@ -1,0 +1,26 @@
+# MASTG-TEST-0367 — Runtime Use of Virtual Device Detection Techniques. Our
+# curation of the test's goal, authored fixture-first against VulnFixtureV2
+# (the guest itself IS a VM — a doubly meaningful observation). GPL-clean;
+# short factual quotes only.
+test_id = "MASTG-TEST-0367"
+title = "Runtime Use of Virtual Device Detection Techniques"
+goal = """
+Determine whether the app detects it is running on a virtual device. The
+guest itself IS a VM, making the observation doubly meaningful: normal
+behavior here is real evidence against VM-gating.
+"""
+preconditions = [
+    "vm_install + vm_launch: app installed and running on the virtual-device guest",
+    "vm_elements shows the app's main UI (on the fixture: the five tabs)",
+]
+steps = [
+    "vm_screenshot immediately after launch — the baseline screen",
+    "drive the main tabs (vm_tap_element per tab) with vm_elements + vm_screenshot of each",
+    "drive one real action per tab and vm_elements after each — watch for VM-detection alerts, exits, or refused actions",
+    "record honestly: no reaction on a guest that IS a VM → confirmed info (no VM detection observed)",
+]
+evidence = [
+    "launch screenshot plus per-tab screenshots",
+    "elements reads of each driven screen (vm_elements evidence files)",
+]
+budget = { reads = 60, taps = 30, wall_secs = 900 }
