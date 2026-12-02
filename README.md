@@ -5,23 +5,27 @@ to OWASP MASVS and MASTG. Static checks run without a VM. Full assessments use
 a fresh clone of a pinned vphone-cli VM. An MCP server exposes the same
 assessment and evidence tools to clients.
 
-## Install from a checkout
+## Static quickstart
 
-Install Python 3.12 or newer and [uv](https://docs.astral.sh/uv/).
+Install Python 3.12 or newer, [uv](https://docs.astral.sh/uv/), and a Git
+client that can clone SHA-256 repositories (verified with Git 2.54).
 
 ```sh
+git clone https://github.com/gesuyl/dokimos.git
+cd dokimos
 uv sync --locked
-uv run dokimos --help
-uv run dokimos coverage
-```
-
-## Assess an IPA
-
-```sh
-uv run dokimos intake app.ipa
 uv run dokimos run app.ipa --static-only
-uv run dokimos run app.ipa --static-only --source ./app-source
 ```
+
+Replace `app.ipa` with the path to your app package. The command prints
+the paths to the Markdown report and JSON findings. See an
+[example finding](examples/static-report.md) from the synthetic fixture.
+On a Mac with Xcode and XcodeGen, `make fixture-static` builds and
+assesses that fixture.
+
+Use `uv run dokimos intake app.ipa` to check package provenance. Add
+`--source ./app-source` to the static assessment to include source checks.
+Run `uv run dokimos coverage` to see the MASTG coverage matrix.
 
 Reports and evidence are written under `runs/`. Evidence may contain
 credentials, personal information, or app binaries. Keep it local and redact
