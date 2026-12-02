@@ -38,7 +38,7 @@ executables are currently unsupported.
 
 Run `uv run dokimos preflight` to validate the host. If preflight flags
 amfidont, run `sudo -b scripts/amfidont_supervisor.sh` from the checkout
-and rerun preflight. [amfidont supervisor](scripts/amfidont_supervisor.sh)
+and rerun preflight.
 
 ## Run with a VM
 
