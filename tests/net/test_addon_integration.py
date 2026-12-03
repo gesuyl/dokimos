@@ -1,27 +1,19 @@
 import os
 import socket
 import subprocess
+import sys
 import threading
 import time
-import urllib.error
-import urllib.request
+from http.client import HTTPConnection
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
 
 import pytest
 
 from dokimos.net.control import MitmController
 
-# origin.localhost resolves to loopback on macOS (RFC 6761-ish mDNSResponder
-# behavior), so mitmdump can actually proxy a real request to the local origin.
-# The mock host deliberately does NOT resolve: a 418 from it proves the rule
-# intercepted before any network I/O.
-ORIGIN_HOST = "origin.localhost"
-
-
-def _free_port() -> int:
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
+LOOPBACK = "127.0.0.1"
+ADDON = Path(__file__).resolve().parents[2] / "dokimos/net/addon_script.py"
 
 
 class Origin(BaseHTTPRequestHandler):
@@ -36,68 +28,111 @@ class Origin(BaseHTTPRequestHandler):
         pass
 
 
-@pytest.fixture(scope="module")
-def stack():
-    origin_port, listen_port, control_port = _free_port(), _free_port(), _free_port()
-    origin = HTTPServer(("127.0.0.1", origin_port), Origin)
-    threading.Thread(target=origin.serve_forever, daemon=True).start()
-
-    env = {
-        **os.environ,
-        "DOKIMOS_CONTROL_PORT": str(control_port),
-        "DOKIMOS_PROXY_PORT": str(listen_port),
-    }
-    proc = subprocess.Popen(
-        [
-            "uv",
-            "run",
-            "mitmdump",
-            "-s",
-            "dokimos/net/addon_script.py",
-            "--listen-port",
-            str(listen_port),
-            "--set",
-            "connection_strategy=lazy",
-        ],
-        env=env,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-    )
-    ctl = MitmController(f"http://127.0.0.1:{control_port}")
+def _wait_for_addon(
+    proc: subprocess.Popen, ctl: MitmController, listen_port: int, log_path: Path
+) -> None:
     deadline = time.monotonic() + 30
-    while time.monotonic() < deadline:
+    last_error = None
+    while proc.poll() is None and time.monotonic() < deadline:
         try:
             ctl.health()
-            break
-        except Exception:
-            time.sleep(0.3)
-    else:
-        proc.kill()
-        pytest.fail("addon control API never came up")
+            with socket.create_connection((LOOPBACK, listen_port), timeout=0.5):
+                return
+        except OSError as exc:
+            last_error = exc
+            time.sleep(0.1)
 
-    proxy_handler = urllib.request.ProxyHandler({"http": f"http://127.0.0.1:{listen_port}"})
-    opener = urllib.request.build_opener(proxy_handler)
-    yield ctl, opener, origin_port
-    proc.terminate()
-    origin.shutdown()
+    output = log_path.read_text(errors="replace")[-8000:].strip()
+    pytest.fail(
+        f"mitmdump did not become ready (exit code: {proc.poll()}, "
+        f"last probe: {last_error}).\n{output or 'No subprocess output.'}"
+    )
+
+
+@pytest.fixture(scope="module")
+def stack(tmp_path_factory):
+    scratch = tmp_path_factory.mktemp("mitmdump")
+    log_path = scratch / "startup.log"
+    with HTTPServer((LOOPBACK, 0), Origin) as origin, log_path.open("wb") as log:
+        with socket.socket() as proxy, socket.socket() as control:
+            proxy.bind((LOOPBACK, 0))
+            control.bind((LOOPBACK, 0))
+            listen_port = proxy.getsockname()[1]
+            control_port = control.getsockname()[1]
+
+        worker = threading.Thread(target=origin.serve_forever, daemon=True)
+        worker.start()
+        try:
+            with subprocess.Popen(
+                [
+                    sys.executable,
+                    "-u",
+                    str(Path(sys.executable).with_name("mitmdump")),
+                    "-s",
+                    str(ADDON),
+                    "--listen-host",
+                    LOOPBACK,
+                    "--listen-port",
+                    str(listen_port),
+                    "--set",
+                    f"confdir={scratch / 'config'}",
+                    "--set",
+                    "connection_strategy=lazy",
+                ],
+                env={**os.environ, "DOKIMOS_CONTROL_PORT": str(control_port)},
+                stdout=log,
+                stderr=subprocess.STDOUT,
+            ) as proc:
+                try:
+                    ctl = MitmController(f"http://{LOOPBACK}:{control_port}", timeout=1)
+                    _wait_for_addon(proc, ctl, listen_port, log_path)
+                    yield ctl, listen_port, origin.server_port
+                finally:
+                    if proc.poll() is None:
+                        proc.terminate()
+                        try:
+                            proc.wait(timeout=5)
+                        except subprocess.TimeoutExpired:
+                            proc.kill()
+        finally:
+            origin.shutdown()
+            worker.join()
+
+
+def _get_through_proxy(listen_port: int, url: str) -> tuple[int, bytes]:
+    conn = HTTPConnection(LOOPBACK, listen_port, timeout=10)
+    try:
+        # Absolute-form requests go through the proxy even for a loopback origin.
+        conn.request("GET", url)
+        response = conn.getresponse()
+        return response.status, response.read()
+    finally:
+        conn.close()
 
 
 def test_flows_and_mocks_end_to_end(stack):
-    ctl, opener, origin_port = stack
-    opener.open(f"http://{ORIGIN_HOST}:{origin_port}/", timeout=10).read()
-    assert ctl.wait_for_host(ORIGIN_HOST, timeout=10) is True
+    ctl, listen_port, origin_port = stack
+    with ctl.capture("origin") as capture:
+        response = _get_through_proxy(listen_port, f"http://{LOOPBACK}:{origin_port}/")
+    assert response == (200, b"origin-payload")
+    assert any(flow["host"] == LOOPBACK and flow["path"] == "/" for flow in capture.flows())
 
-    ctl.add_mock(pattern="*mocked.example.test*", status=418, body='{"mocked":true}')
-    with pytest.raises(urllib.error.HTTPError) as exc:
-        opener.open("http://mocked.example.test/x", timeout=10)
-    assert exc.value.code == 418
-    assert ctl.wait_for_host("mocked.example.test", timeout=10) is True
+    # A bound socket without a listener is unreachable but cannot be taken by another server.
+    with socket.socket() as unreachable:
+        unreachable.bind((LOOPBACK, 0))
+        url = f"http://{LOOPBACK}:{unreachable.getsockname()[1]}/mock"
+        ctl.add_mock(pattern=url, status=418, body='{"mocked":true}')
+        with ctl.capture("mock") as capture:
+            response = _get_through_proxy(listen_port, url)
+    assert response == (418, b'{"mocked":true}')
+    assert any(flow["host"] == LOOPBACK and flow["path"] == "/mock" for flow in capture.flows())
 
 
 def test_failed_flows_are_recorded(stack):
-    import urllib.error
-
-    ctl, opener, _ = stack
-    with pytest.raises(urllib.error.HTTPError):
-        opener.open("http://never-resolves.dokimos.test/x", timeout=15)
-    assert ctl.wait_for_host("never-resolves.dokimos.test", timeout=10) is True
+    ctl, listen_port, _ = stack
+    with socket.socket() as unreachable, ctl.capture("failed upstream") as capture:
+        unreachable.bind((LOOPBACK, 0))
+        url = f"http://{LOOPBACK}:{unreachable.getsockname()[1]}/failed"
+        status, _ = _get_through_proxy(listen_port, url)
+    assert status == 502
+    assert any(flow["host"] == LOOPBACK and flow["path"] == "/failed" for flow in capture.flows())
