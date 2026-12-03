@@ -6,8 +6,9 @@ import shutil
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from dokimos.evidence.store import RunStore
+
 PINNED_MARKER = "PINNED"
-_ELIGIBLE_PREFIX = "assess-"
 
 
 @dataclass(frozen=True)
@@ -20,15 +21,12 @@ class RetentionPlan:
 def select_prunable(runs_base: Path, *, keep: int) -> RetentionPlan:
     if keep < 0:
         raise ValueError(f"keep must be >= 0, got {keep}")
-    if not runs_base.is_dir():
-        return RetentionPlan()
     pinned: list[Path] = []
     unpinned: list[Path] = []
-    for entry in runs_base.iterdir():
-        if not entry.is_dir() or not entry.name.startswith(_ELIGIBLE_PREFIX):
-            continue
+    for entry in RunStore(runs_base).directories():
         (pinned if (entry / PINNED_MARKER).exists() else unpinned).append(entry)
-    unpinned.sort(key=lambda p: p.stat().st_mtime, reverse=True)  # newest first
+    # Retention keeps the most recently modified evidence directories.
+    unpinned.sort(key=lambda p: p.stat().st_mtime, reverse=True)
     return RetentionPlan(
         to_delete=sorted(unpinned[keep:], key=lambda p: p.name),
         kept=unpinned[:keep],

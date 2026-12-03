@@ -17,16 +17,13 @@ from typing import Any
 from dokimos.config import DokimosConfig, load_config
 from dokimos.evidence.redact import redact
 from dokimos.evidence.store import RunStore
+from dokimos.evidence.store import runs_root as _runs_root
 from dokimos.pipeline.run import RunAborted, RunOutcome, run_assessment
 
 # finding fields exposed by list_findings/get_finding — preview and evidence
 # bytes stay in the store; only these (plus redacted evidence PATHS in
 # get_finding) leave it.
 _FIELDS = ("id", "check", "title", "severity", "status", "masvs_refs", "mastg_refs", "notes")
-
-
-def _runs_root() -> Path:
-    return RunStore()._base  # noqa: SLF001 — same policy the store itself encodes
 
 
 def _redact_json(value: Any) -> Any:
@@ -160,7 +157,7 @@ def run_status(run_id: str) -> dict:
 
 def list_runs() -> list[dict]:
     runs = []
-    for path in sorted(_runs_root().glob("assess-*"), reverse=True)[:50]:
+    for path in RunStore(_runs_root()).directories(by_creation=True)[:50]:
         record = _REGISTRY._records.get(path.name)  # noqa: SLF001
         if record is not None:
             state = "complete" if record.outcome is not None else "failed"

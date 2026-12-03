@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-import contextlib
 import dataclasses
 import json
 from collections.abc import Callable
+from contextlib import nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -31,7 +31,7 @@ from dokimos.pipeline.drive import (
     InputChannelDead,
     load_drive_steps,
 )
-from dokimos.pipeline.install import InstallAborted
+from dokimos.pipeline.install import InstallAborted, InstallOutcome
 from dokimos.pipeline.snapshots import SnapshotError
 from dokimos.report.render import render_findings_json, render_report_md
 
@@ -119,24 +119,12 @@ def _default_controller_factory(config: DokimosConfig) -> Callable[[], Any]:
     return lambda: MitmController(f"http://127.0.0.1:{config.proxy.control_port}")
 
 
-def _default_retry_env(config: DokimosConfig, app_label: str) -> Callable[[str], tuple[str, str]]:
-    """The real fresh-clone retry: stop+delete the wedged VM, clone anew."""
+def _discard_vm(config: DokimosConfig, name: str) -> None:
+    from dokimos.env.vphone_cli import VphoneCLI
 
-    def _retry(old_name: str) -> tuple[str, str]:
-        from dokimos.env.lifecycle import clone_for_assessment
-        from dokimos.env.vphone_cli import VphoneCLI
-
-        vphone = VphoneCLI(version_pin=config.vphone_cli_version_pin)
-        vphone.vm_stop(old_name)
-        vphone.vm_delete(old_name)
-        log_dir = (
-            config.vphone_root / "logs" if config.vphone_root else Path.home() / ".vphone" / "logs"
-        )
-        log_dir.mkdir(parents=True, exist_ok=True)
-        new_name, new_ip = clone_for_assessment(vphone, config, app_label, run_logs=log_dir)
-        return new_name, new_ip
-
-    return _retry
+    vphone = VphoneCLI(version_pin=config.vphone_cli_version_pin)
+    vphone.vm_stop(name)
+    vphone.vm_delete(name)
 
 
 def _default_checks() -> Any:
@@ -164,10 +152,6 @@ class RunDeps:
     sock_factory: Callable[..., Any] | None = None
     controller_factory: Callable[[], Any] | None = None
     checks: Callable[[], Any] | None = None
-    # InputChannelDead retry seam: takes the wedged VM's name, returns a
-    # FRESH clone's (name, ip). None (default) resolves to the real
-    # stop+delete+reclone at call time.
-    retry_env: Callable[[str], tuple[str, str]] | None = None
 
 
 @dataclass(frozen=True)
@@ -302,6 +286,52 @@ def _full_run(
     reuse_template: bool,
 ) -> RunOutcome:
     install = deps.install or _default_install()
+
+    def install_vm(name: str | None, *, use_template: bool = False) -> InstallOutcome:
+        template_option = {"reuse_template": True} if use_template else {}
+        try:
+            return install(
+                ipa_path, config, vm_name=name, allow_unsigned=allow_unsigned, **template_option
+            )
+        except InstallAborted as exc:
+            raise RunAborted(str(exc), diagnosis=exc.diagnosis) from exc
+
+    outcome = install_vm(vm_name, use_template=reuse_template)
+    try:
+        return _run_installed(
+            ipa_path, config, outcome, source=source, deps=deps, retry_allowed=vm_name is None
+        )
+    except InputChannelDead as exc:
+        if vm_name is not None:
+            raise RunAborted(str(exc), diagnosis=exc.diagnosis) from exc
+        run = RunDir(outcome.run_dir)
+        try:
+            _discard_vm(config, outcome.vm_name)
+            replacement = install_vm(None)
+            run.artifact("network/drive-input-retry.txt").write_text(
+                f"Input failed on {outcome.vm_name}. Retried in {replacement.run_dir.name}.\n"
+            )
+        except RunAborted:
+            raise
+        except Exception as exc:
+            raise RunAborted(
+                "could not replace the assessment VM", diagnosis=_diagnosis_of(exc)
+            ) from exc
+
+    return _run_installed(
+        ipa_path, config, replacement, source=source, deps=deps, retry_allowed=False
+    )
+
+
+def _run_installed(
+    ipa_path: Path,
+    config: DokimosConfig,
+    outcome: InstallOutcome,
+    *,
+    source: Path | None,
+    deps: RunDeps,
+    retry_allowed: bool,
+) -> RunOutcome:
     inspect = deps.inspect or _default_inspect()
     extract = deps.extract or _default_extract()
     reconnect = deps.reconnect or _default_reconnect()
@@ -314,21 +344,11 @@ def _full_run(
     controller_factory = deps.controller_factory or _default_controller_factory(config)
     checks = deps.checks or _default_checks
 
-    try:
-        template_option = {"reuse_template": True} if reuse_template else {}
-        outcome = install(
-            ipa_path, config, vm_name=vm_name, allow_unsigned=allow_unsigned, **template_option
-        )
-    except InstallAborted as exc:
-        # The frozen spine owns its aborts (and its partial manifest): translate
-        # so `dokimos run` speaks one exception language, keeping the diagnosis.
-        raise RunAborted(str(exc), diagnosis=exc.diagnosis) from exc
-
     run = RunDir(root=outcome.run_dir)
     manifest: EnvironmentManifest | None = None
     try:
         manifest = _manifest_of(outcome.manifest_path)
-        provenance = inspect(ipa_path)
+        provenance = outcome.provenance or inspect(ipa_path)
         manifest.bundle_id = provenance.bundle_id  # attach's run-dir card reads it
         if source is not None:
             from dokimos.sast.source import record_source_commit
@@ -372,7 +392,6 @@ def _full_run(
 
             capabilities = {CAP_IPA, CAP_SSH, CAP_MITM}
             drive_flows: list[dict] | None = None
-            drive_completed = False  # aborted drives: gui_probe stays None (not run)
             sock = sock_factory(outcome.vm_name, config)
             # Use the executable name as the process-table marker for launch verification.
             bundle = extract(ipa_path, run.evidence / "app")
@@ -387,12 +406,7 @@ def _full_run(
                 else:
                     capabilities.add(CAP_FRIDA)
             # Prevent display sleep from suspending the app during the drive.
-            from contextlib import nullcontext
-
             from dokimos.env.screen import KeepAwake
-
-            retry_env = deps.retry_env or _default_retry_env(config, ipa_path.stem)
-            current_vm = outcome.vm_name
 
             def _degrade_drive(exc: DriveAborted) -> None:
                 # Preserve partial evidence when the drive aborts.
@@ -414,53 +428,30 @@ def _full_run(
                         )
 
             with KeepAwake(sock) if sock is not None else nullcontext():
-                for drive_attempt in (1, 2) if retry_env is not None else (1,):
-                    try:
-                        result = drive(
-                            ssh,
-                            sock,
-                            controller,
-                            provenance.bundle_id,
-                            load_drive_steps(config),
-                            run,
-                            ipa_path=ipa_path,
-                            process_marker=bundle.binary_path.name,
-                            frida=frida_host,
-                            sudo_password=config.ssh.password,
-                        )
-                        drive_flows = result.flows
-                        capabilities.add(CAP_APP)
-                        drive_completed = True
-                        break
-                    except InputChannelDead as exc:
-                        # Per-boot input wedge: tear down, clone fresh, rebuild the
-                        # handles, drive once more. The final attempt falls
-                        # through to the generic degrade below.
-                        if drive_attempt == 1 and retry_env is not None:
-                            run.artifact("network/drive-input-retry.txt").write_text(
-                                f"input channel wedged on {current_vm} (attempt 1) — "
-                                "re-cloning and retrying the drive once\n"
-                            )
-                            with contextlib.suppress(Exception):
-                                ssh.close()
-                            current_vm, new_ip = retry_env(current_vm)
-                            ssh = reconnect(config, current_vm, run.logs)
-                            sock = sock_factory(current_vm, config)
-                            if config.frida:
-                                frida_host = frida_factory(new_ip)
-                                if not frida_host.healthy():
-                                    frida_host = None
-                                else:
-                                    capabilities.add(CAP_FRIDA)
-                            continue
-                        _degrade_drive(exc)
-                        break
-                    except (AmbiguousParse, DriveAborted) as exc:
-                        _degrade_drive(exc)
-                        break
+                try:
+                    result = drive(
+                        ssh,
+                        sock,
+                        controller,
+                        provenance.bundle_id,
+                        load_drive_steps(config),
+                        run,
+                        ipa_path=ipa_path,
+                        process_marker=bundle.binary_path.name,
+                        frida=frida_host,
+                        sudo_password=config.ssh.password,
+                    )
+                    drive_flows = result.flows
+                    capabilities.add(CAP_APP)
+                except InputChannelDead as exc:
+                    _degrade_drive(exc)
+                    if retry_allowed:
+                        raise
+                except (AmbiguousParse, DriveAborted) as exc:
+                    _degrade_drive(exc)
 
                 # Use the app’s drive traffic to verify whether GUI TLS reached the proxy.
-                if trust_outcome is not None and drive_completed:
+                if trust_outcome is not None and CAP_APP in capabilities:
                     verdict = (
                         "pass"
                         if app_hosts_by_scheme(drive_flows or [], "https")
@@ -517,8 +508,14 @@ def _full_run(
             manifest_path=run.manifest_path,
             report_path=report_path,
             findings_path=findings_path,
-            vm_name=current_vm,
+            vm_name=outcome.vm_name,
         )
+    except InputChannelDead as exc:
+        if manifest is not None:
+            run.write_manifest(manifest)
+        if retry_allowed:
+            raise
+        raise RunAborted(str(exc), diagnosis=exc.diagnosis) from exc
     except RunAborted:
         if manifest is not None:
             run.write_manifest(manifest)

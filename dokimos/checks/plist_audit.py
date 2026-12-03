@@ -8,7 +8,6 @@ from pathlib import Path
 
 from dokimos.checks.context import CAP_IPA, CheckContext
 from dokimos.checks.registry import Check
-from dokimos.intake.strings import extract_strings
 from dokimos.report.model import Finding
 
 _NAME = "plist-audit"
@@ -130,7 +129,7 @@ def _run(ctx: CheckContext) -> list[Finding]:
             )
     # Purpose strings (MASTG-TEST-0360): indicator correlation is heuristic —
     # an absent key stays needs-manual-review; an empty VALUE is a plist fact.
-    strings = extract_strings(ctx.binary_path.read_bytes()) if ctx.binary_path.is_file() else []
+    strings = ctx.binary_strings if ctx.binary_path.is_file() else ()
     texts = [text for _off, text in strings]
     for key, needles in _PURPOSE.items():
         matched = [n for n in needles if any(n in t for t in texts)]

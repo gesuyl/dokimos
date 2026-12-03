@@ -19,6 +19,8 @@ from dokimos.config import DokimosConfig, load_config
 from dokimos.env.elements import Element, ElementBridge, classify_screen
 from dokimos.env.guest import _ps_hit, _tail_marker, launch_app
 from dokimos.env.lifecycle import foreign_running_vms, vm_image_held
+from dokimos.evidence.store import RunStore
+from dokimos.evidence.store import runs_root as _runs_root
 from dokimos.pipeline.drive import dismiss_setup_overlay
 
 
@@ -67,41 +69,8 @@ def _real_ssh(ip: str, cfg: DokimosConfig) -> Any:
     return connect(ip, replace(cfg.ssh, user="root"))
 
 
-def _runs_root() -> Path:
-    from dokimos.evidence.store import RunStore
-
-    return RunStore()._base  # noqa: SLF001 — same policy tools.py encodes
-
-
-# Run dirs are assess-<label>-<YYYYmmdd-HHMMSS> with an optional same-second
-# collision suffix (-2/-3…) — the label sorts BEFORE the stamp, so plain name
-# order would let a later-lexing label on an older run win.
-_RUN_STAMP = re.compile(r"-(\d{8}-\d{6})(?:-\d+)?$")
-
-
-def _stamp_key(run_dir: Path) -> tuple[int, str, str]:
-    """Newest-first sort key: the dir-name stamp (lexicographic == chronological
-    for the fixed format); stampless dirs sort oldest. The name breaks same-
-    stamp ties — the collision suffix -2 was created after the bare dir."""
-    m = _RUN_STAMP.search(run_dir.name)
-    return (1, m.group(1), run_dir.name) if m else (0, "", run_dir.name)
-
-
 def _recover_run_dir(vm_name: str) -> Path | None:
-    """Newest run dir whose meta.json names this VM — install() writes vm_name
-    into every run's meta (pipeline/install.py), so evidence keeps landing in
-    the same run after a rebind. Newest by the STAMP, never mtime."""
-    for run_dir in sorted(_runs_root().glob("assess-*"), key=_stamp_key, reverse=True):
-        meta_path = run_dir / "meta.json"
-        if not meta_path.is_file():
-            continue
-        try:
-            meta = json.loads(meta_path.read_text())
-        except (json.JSONDecodeError, OSError):
-            continue
-        if isinstance(meta, dict) and meta.get("vm_name") == vm_name:
-            return run_dir
-    return None
+    return RunStore(_runs_root()).latest_for_vm(vm_name)
 
 
 # Bound the display recovery presses and verify launch independently of screenshots.

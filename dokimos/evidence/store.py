@@ -18,6 +18,7 @@ _DEFAULT_LIMITATIONS = [
 ]
 
 _SLUG = re.compile(r"[^a-z0-9-]+")
+_RUN_STAMP = re.compile(r"-(\d{8}-\d{6})(?:-(\d+))?$")
 
 
 @dataclass
@@ -102,14 +103,39 @@ def worktree_root() -> Path | None:
     return Path(res.stdout.strip())
 
 
+def runs_root() -> Path:
+    root = worktree_root()
+    return root / "runs" if root is not None else Path("runs")
+
+
+def _creation_key(run_dir: Path) -> tuple[str, int, str]:
+    match = _RUN_STAMP.search(run_dir.name)
+    if match is None:
+        return "", 0, run_dir.name
+    return match[1], int(match[2] or 1), run_dir.name
+
+
 class RunStore:
     """Store assessment evidence under the checkout’s runs directory."""
 
     def __init__(self, base_dir: Path | None = None) -> None:
-        if base_dir is None:
-            root = worktree_root()
-            base_dir = (root / "runs") if root is not None else Path("runs")
-        self._base = base_dir
+        self._base = base_dir if base_dir is not None else runs_root()
+
+    def directories(self, *, by_creation: bool = False) -> list[Path]:
+        runs = [path for path in self._base.glob("assess-*") if path.is_dir()]
+        if by_creation:
+            runs.sort(key=_creation_key, reverse=True)
+        return runs
+
+    def latest_for_vm(self, vm_name: str) -> Path | None:
+        for path in self.directories(by_creation=True):
+            try:
+                meta = json.loads(RunDir(path).meta_path.read_text())
+            except (OSError, ValueError):
+                continue
+            if isinstance(meta, dict) and meta.get("vm_name") == vm_name:
+                return path
+        return None
 
     def create(self, app_label: str) -> RunDir:
         slug = _SLUG.sub("-", app_label.lower()).strip("-") or "app"

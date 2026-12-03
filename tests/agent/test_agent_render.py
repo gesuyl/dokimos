@@ -52,3 +52,20 @@ def test_append_replaces_own_section_leaves_pipeline_sections(tmp_path):
 def test_append_skips_install_only_runs(tmp_path):
     run = _run(tmp_path, records=[], report=False)
     assert append_agent_section(run) is False
+
+
+def test_missing_or_empty_budget_renders_as_object(tmp_path):
+    record = {
+        "id": "test",
+        "playbook_id": "test",
+        "outcome": "inconclusive",
+        "severity": "info",
+        "title": "Synthetic",
+        "status": "needs-manual-review",
+        "observed": "none",
+        "evidence": [],
+        "reproduction_note": "",
+    }
+    (tmp_path / "agent-findings.json").write_text(json.dumps([record, {**record, "budget": {}}]))
+
+    assert agent_section_md(tmp_path).count("budget spent: {}") == 2

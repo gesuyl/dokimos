@@ -18,6 +18,7 @@ from dokimos.env.socket import SocketError, VphoneSocket
 from dokimos.env.ssh import ReconnectingSsh
 from dokimos.evidence.store import RunDir, RunStore, fresh_manifest
 from dokimos.intake.install import registered_app_path
+from dokimos.intake.provenance import Provenance
 from dokimos.net.control import MitmController
 from dokimos.net.guest_proxy import CANARY_HOST, prepare_guest_network
 from dokimos.pipeline.steps import reconnect_ssh
@@ -49,6 +50,7 @@ class InstallOutcome:
     vm_name: str
     guest_ip: str
     traffic_verified: bool
+    provenance: Provenance | None = None
 
 
 def prepare_app_template(
@@ -260,7 +262,7 @@ def run_install(
                 "mitm_pid": getattr(mitm, "pid", None),
             }
         )
-        return InstallOutcome(run.root, run.manifest_path, vm_name, guest_ip, True)
+        return InstallOutcome(run.root, run.manifest_path, vm_name, guest_ip, True, provenance)
     except InstallAborted:
         raise
     except Exception as exc:

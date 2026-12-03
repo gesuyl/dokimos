@@ -135,19 +135,22 @@ class FakeInstall:
     """Spine stand-in for run_install: same artifacts (run dir + manifest),
     with the manifest fields only the real spine can know."""
 
+    def __init__(self, guest_ip=GUEST_IP):
+        self.guest_ip = guest_ip
+
     def __call__(self, ipa_path, config, *, vm_name=None, allow_unsigned=False):
         run = RunStore().create(ipa_path.stem)
         manifest = fresh_manifest()
         manifest.provenance_kind = "dev"
         manifest.vm_name = vm_name or VM_NAME
-        manifest.guest_ip = GUEST_IP
+        manifest.guest_ip = self.guest_ip
         manifest.ios_version = "26.1"
         manifest.mitm_mode = "adopted"
         manifest.mitm_pid = 4242
         manifest.traffic_verified = True
         run.write_manifest(manifest)
-        run.write_meta({"vm_name": manifest.vm_name, "guest_ip": GUEST_IP})
-        return InstallOutcome(run.root, run.manifest_path, manifest.vm_name, GUEST_IP, True)
+        run.write_meta({"vm_name": manifest.vm_name, "guest_ip": self.guest_ip})
+        return InstallOutcome(run.root, run.manifest_path, manifest.vm_name, self.guest_ip, True)
 
 
 def fake_snapshot(ssh, container, out):
@@ -655,31 +658,92 @@ def run_full_manifest(tmp_path, monkeypatch, deps):
     return _json.loads(outcome.manifest_path.read_text())
 
 
+REPLACEMENT_VM = "assess-replacement"
+
+
+def _prepare_retry_fixture(monkeypatch, deps):
+    from unittest.mock import Mock
+
+    installs = []
+    initial_install = FakeInstall()
+    replacement_install = FakeInstall(guest_ip="192.0.2.10")
+
+    def install(ipa_path, config, **kwargs):
+        if installs:
+            outcome = replacement_install(ipa_path, config, **{**kwargs, "vm_name": REPLACEMENT_VM})
+        else:
+            outcome = initial_install(ipa_path, config, **kwargs)
+        installs.append(outcome)
+        return outcome
+
+    vphone = Mock()
+    monkeypatch.setattr("dokimos.env.vphone_cli.VphoneCLI", lambda **kwargs: vphone)
+    deps.install = install
+    return installs, vphone
+
+
 def test_input_channel_dead_retries_on_a_fresh_clone(tmp_path, monkeypatch):
-    """First drive raises InputChannelDead (wedged-at-boot sock input):
-    run.py tears down, re-clones via the retry_env seam, rebuilds the
-    handles, and the SECOND drive succeeds — RunOutcome carries the NEW
-    VM and CAP_APP is granted."""
+    from unittest.mock import Mock
+
     from dokimos.pipeline.drive import InputChannelDead
 
-    calls = {"drive": 0, "retry": 0}
+    attempts = []
+    hosts = []
+    ssh_by_vm = {}
+    snapshots = []
+    old_container, new_container = CONTAINER, "/var/mobile/replacement/"
 
-    def flaky_drive(ssh, sock, mitm, bundle_id, steps, run, **kwargs):
-        calls["drive"] += 1
-        if calls["drive"] == 1:
+    def drive(ssh, sock, mitm, bundle_id, steps, run, **kwargs):
+        attempts.append(run)
+        if len(attempts) == 1:
             raise InputChannelDead("wedged at boot", diagnosis="retry on a fresh clone")
         return _ok_drive(ssh, sock, mitm, bundle_id, steps, run)
 
-    def retry_env(old_name):
-        calls["retry"] += 1
-        assert old_name == VM_NAME
-        return "assess-x-2", "192.168.64.99"
+    def frida_factory(guest_ip):
+        host = FakeFridaHost(healthy=not hosts)
+        host.close = Mock()
+        hosts.append(host)
+        return host
 
-    deps = build_deps(drive=flaky_drive)
-    deps.retry_env = retry_env
+    def reconnect(config, vm_name, run_logs):
+        ssh = FakeSsh()
+        ssh_by_vm[vm_name] = ssh
+        return ssh
+
+    def snapshot(ssh, container, out):
+        snapshots.append((container, out))
+        return fake_snapshot(ssh, container, out)
+
+    deps = build_deps(drive=drive)
+    deps.frida_factory = frida_factory
+    deps.reconnect = reconnect
+    deps.locate = lambda ssh, _: old_container if ssh is ssh_by_vm[VM_NAME] else new_container
+    deps.snapshot = snapshot
+    installs, vphone = _prepare_retry_fixture(monkeypatch, deps)
     outcome = run_full_with(tmp_path, monkeypatch, deps)
-    assert calls == {"drive": 2, "retry": 1}
-    assert outcome.vm_name == "assess-x-2", "the outcome tracks the NEW clone"
+
+    assert len(installs) == len(attempts) == 2
+    vphone.vm_stop.assert_called_once_with(VM_NAME)
+    vphone.vm_delete.assert_called_once_with(VM_NAME)
+    assert all(ssh.closed for ssh in ssh_by_vm.values())
+    for host in hosts:
+        host.close.assert_called_once()
+    old, new = installs
+    assert old.run_dir != new.run_dir == outcome.run_dir
+    assert "retry on a fresh clone" in json.loads(old.manifest_path.read_text())["drive_status"]
+    assert new.run_dir.name in (old.run_dir / "evidence/network/drive-input-retry.txt").read_text()
+    assert [container for container, _ in snapshots] == [
+        old_container,
+        new_container,
+        new_container,
+    ]
+    assert all(path.is_relative_to(new.run_dir) for _, path in snapshots[1:])
+    report = _findings(outcome)
+    assert outcome.vm_name == report["manifest"]["vm_name"] == REPLACEMENT_VM
+    assert report["manifest"]["guest_ip"] == new.guest_ip
+    keychain = next(row for row in report["checks"] if row["check"] == "keychain-protection")
+    assert keychain["status"] == "skipped"
+    assert "frida" in keychain["reason"]
 
 
 def test_input_channel_dead_twice_degrades(tmp_path, monkeypatch):
@@ -688,53 +752,69 @@ def test_input_channel_dead_twice_degrades(tmp_path, monkeypatch):
     def always_dead(ssh, sock, mitm, bundle_id, steps, run, **kwargs):
         raise InputChannelDead("wedged", diagnosis="wedge")
 
-    def retry_env(old_name):
-        return "assess-x-2", "192.168.64.99"
-
     deps = build_deps(drive=always_dead)
-    deps.retry_env = retry_env
+    installs, vphone = _prepare_retry_fixture(monkeypatch, deps)
     manifest = run_full_manifest(tmp_path, monkeypatch, deps)
+    assert len(installs) == 2
+    vphone.vm_delete.assert_called_once_with(VM_NAME)
+    assert manifest["vm_name"] == REPLACEMENT_VM
     assert "wedge" in (manifest.get("drive_status") or "")
 
 
 def test_non_input_abort_never_triggers_the_retry(tmp_path, monkeypatch):
     from dokimos.pipeline.drive import DriveAborted
 
-    calls = {"retry": 0}
-
     def aborting(ssh, sock, mitm, bundle_id, steps, run, **kwargs):
         raise DriveAborted("other", diagnosis="other")
 
-    def retry_env(old_name):
-        calls["retry"] += 1
-        return "assess-x-2", "192.168.64.99"
-
     deps = build_deps(drive=aborting)
-    deps.retry_env = retry_env
+    installs, vphone = _prepare_retry_fixture(monkeypatch, deps)
     run_full_manifest(tmp_path, monkeypatch, deps)
-    assert calls["retry"] == 0
+    assert len(installs) == 1
+    vphone.vm_delete.assert_not_called()
 
 
-def test_retry_engages_without_an_injected_seam(tmp_path, monkeypatch):
-    import dokimos.pipeline.run as run_mod
+def test_caller_vm_is_never_replaced_on_input_failure(tmp_path, monkeypatch):
+    from unittest.mock import Mock
+
     from dokimos.pipeline.drive import InputChannelDead
 
-    resolved = []
+    _hermetic(monkeypatch, tmp_path)
+    drive = Mock(side_effect=InputChannelDead("wedged", diagnosis="fixture input failure"))
+    discard_vm = Mock(side_effect=AssertionError("must preserve the caller VM"))
+    monkeypatch.setattr("dokimos.env.vphone_cli.VphoneCLI", discard_vm)
+    deps = build_deps(drive=drive)
 
-    def flaky_drive(ssh, sock, mitm, bundle_id, steps, run, **kwargs):
-        if not resolved:
-            raise InputChannelDead("wedged", diagnosis="retry me")
-        return _ok_drive(ssh, sock, mitm, bundle_id, steps, run)
+    result = run_assessment(make_ipa(tmp_path), DokimosConfig(), vm_name=VM_NAME, deps=deps)
 
-    def fake_default(config, label):
-        def _retry(old_name):
-            resolved.append(old_name)
-            return "assess-x-2", "192.168.64.99"
+    discard_vm.assert_not_called()
+    drive.assert_called_once()
+    assert result.vm_name == VM_NAME
+    assert "fixture input failure" in _findings(result)["manifest"]["drive_status"]
 
-        return _retry
 
-    monkeypatch.setattr(run_mod, "_default_retry_env", fake_default)
-    deps = build_deps(drive=flaky_drive)  # NO retry_env injected
+def test_full_assessment_reuses_provenance_returned_by_install(tmp_path, monkeypatch):
+    from dataclasses import replace
+    from unittest.mock import Mock
+
+    from dokimos.intake.profile import ProfileInfo
+
+    profile = ProfileInfo("Dev", "Example", None, True, False, 1, f"TEAM.{BUNDLE_ID}")
+    provenance = Provenance("dev", 0, BUNDLE_ID, profile, "")
+    deps = build_deps()
+    base_install = FakeInstall()
+    deps.install = lambda *args, **kwargs: replace(
+        base_install(*args, **kwargs),
+        provenance=provenance,
+    )
+    deps.inspect = Mock(side_effect=AssertionError("IPA was already inspected"))
+
     outcome = run_full_with(tmp_path, monkeypatch, deps)
-    assert resolved, "the DEFAULT retry seam engaged without injection"
-    assert outcome.vm_name == "assess-x-2"
+
+    deps.inspect.assert_not_called()
+    report = _findings(outcome)
+    entitlements = next(row for row in report["checks"] if row["check"] == "entitlements-audit")
+    assert "entitlements-inventory" in {finding["id"] for finding in entitlements["findings"]}
+    assert "entitlements-bundle-mismatch" not in {
+        finding["id"] for finding in entitlements["findings"]
+    }

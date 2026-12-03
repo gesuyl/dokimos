@@ -5,10 +5,13 @@ availability; `capabilities` is the authoritative filter the runner matches
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from functools import cached_property
 from pathlib import Path
 from typing import Any
 
 from dokimos.evidence.store import RunDir
+from dokimos.intake.provenance import Provenance
+from dokimos.intake.strings import extract_strings
 
 CAP_IPA = "ipa"
 CAP_APP = "app"
@@ -25,7 +28,7 @@ class CheckContext:
     binary_path: Path
     plist_path: Path
     bundle_id: str
-    provenance: Any
+    provenance: Provenance | None
     ssh: Any | None = None
     frida: Any | None = None
     mitm: Any | None = None
@@ -36,3 +39,11 @@ class CheckContext:
     capabilities: frozenset[str] = frozenset({CAP_IPA})
     source_root: Path | None = None
     sast_exclude: tuple[str, ...] = ()
+
+    @cached_property
+    def binary_data(self) -> bytes:
+        return self.binary_path.read_bytes()
+
+    @cached_property
+    def binary_strings(self) -> tuple[tuple[int, str], ...]:
+        return tuple(extract_strings(self.binary_data))

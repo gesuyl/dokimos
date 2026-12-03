@@ -6,6 +6,7 @@ import json
 import math
 import re
 from collections import Counter
+from collections.abc import Iterable
 from pathlib import Path
 
 from dokimos.checks.context import CAP_IPA, CheckContext
@@ -40,9 +41,13 @@ def entropy(text: str) -> float:
 
 def scan_secrets(binary: bytes) -> list[dict]:
     """Find keyword-adjacent high-entropy strings and return redacted findings."""
+    return _scan_strings(binary, extract_strings(binary))
+
+
+def _scan_strings(binary: bytes, strings: Iterable[tuple[int, str]]) -> list[dict]:
     hits: list[dict] = []
     seen: set[str] = set()
-    for offset, string in extract_strings(binary):
+    for offset, string in strings:
         # Translating a character index inside `string` back to a byte
         # offset requires the char width (ASCII 1, UTF-16LE 2); the shared
         # extractor drops it, so recover it from the bytes — UTF-16LE runs
@@ -77,7 +82,7 @@ def scan_secrets(binary: bytes) -> list[dict]:
 
 
 def _run(ctx: CheckContext) -> list[Finding]:
-    hits = scan_secrets(ctx.binary_path.read_bytes())
+    hits = _scan_strings(ctx.binary_data, ctx.binary_strings)
     if not hits:
         return []
     rows = [{key: hit[key] for key in _EVIDENCE_KEYS} for hit in hits]

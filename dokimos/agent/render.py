@@ -34,7 +34,7 @@ def agent_section_md(run_dir: Path) -> str:
                 f"  - evidence: {', '.join(record['evidence']) or 'n/a'}",
                 f"  - observed: {record['observed']}",
                 f"  - reproduction: {record['reproduction_note'] or 'n/a'}",
-                f"  - budget spent: {json.dumps(record.get('budget') or {{}})}",
+                f"  - budget spent: {json.dumps(record.get('budget') or {})}",
             ]
         lines.append("")
     return "\n".join(lines)
