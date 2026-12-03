@@ -75,7 +75,7 @@ def _runs_root() -> Path:
 
 # Run dirs are assess-<label>-<YYYYmmdd-HHMMSS> with an optional same-second
 # collision suffix (-2/-3…) — the label sorts BEFORE the stamp, so plain name
-# order would let a later-lexing label on an older run win (review F2).
+# order would let a later-lexing label on an older run win.
 _RUN_STAMP = re.compile(r"-(\d{8}-\d{6})(?:-\d+)?$")
 
 
@@ -97,7 +97,7 @@ def _recover_run_dir(vm_name: str) -> Path | None:
             continue
         try:
             meta = json.loads(meta_path.read_text())
-        except (json.JSONDecodeError, OSError):  # review F3: skip, never abort
+        except (json.JSONDecodeError, OSError):
             continue
         if isinstance(meta, dict) and meta.get("vm_name") == vm_name:
             return run_dir
@@ -407,7 +407,7 @@ class VmSession:
                     "`dokimos env clean` the strays.",
                 }
             vm_name = running[0]
-        if vm_name == cfg.golden_name:  # review F4: the explicit path re-checks
+        if vm_name == cfg.golden_name:
             return {
                 "error": f"refusing to rebind the golden VM {vm_name!r}",
                 "diagnosis": "the golden is the read-only template — rebind "
@@ -429,18 +429,13 @@ class VmSession:
         ip = GuestLocator(None, root / "VMs").resolve(vm_name, log_path, timeout=180)
         fresh_vm = self._vm != vm_name  # before _adopt overwrites it
         self._adopt(vm_name, ip)
-        # The adopted session supersedes any dead async flight: vm_status()
-        # checks these slots BEFORE session state, so a stale failed payload
-        # would shadow the rebound session forever (final review F1 — the
-        # same invariant ensure() already carries).
+        # Discard stale async results so vm_status reports the rebound VM.
         self._install_result = None
         self._vm_provision_result = None
         run_dir = _recover_run_dir(vm_name)
         self._run_dir = run_dir
         if fresh_vm:
-            # Only a NEW VM restarts usage — a live session re-binding the VM
-            # it already holds must not launder the budget (review F1; the
-            # _adopt invariant: usage is keyed to the run).
+            # Keep the existing budget when rebinding the same VM.
             self._usage = {"reads": 0, "taps": 0, "started": time.monotonic()}
         return {
             "ok": True,

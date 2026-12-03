@@ -311,8 +311,8 @@ class FridaSession:
         """
         return self._script_factory(self._session, source)
 
-    def rpc(self, js_source: str) -> RpcHandle:
-        return RpcHandle(self._session, self._script_factory, js_source)
+    def rpc(self, js_source: str, *, timeout: float = RPC_CALL_TIMEOUT) -> RpcHandle:
+        return RpcHandle(self._session, self._script_factory, js_source, timeout=timeout)
 
     def close(self) -> None:
         try:

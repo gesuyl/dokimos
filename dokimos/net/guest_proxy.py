@@ -5,6 +5,7 @@ from __future__ import annotations
 import plistlib
 import sqlite3
 import tempfile
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
@@ -22,34 +23,119 @@ _TRUST_VERIFY_HOST = "example.com"
 _KEYCHAIN_DB = "/var/Keychains/keychain-2.db"
 
 
+_SYSTEM_PROXY_JS = """
+rpc.exports = {
+  proxy: function () {
+    const native = (name, ret, args) =>
+      new NativeFunction(Module.getGlobalExportByName(name), ret, args);
+    const copy = native('CFNetworkCopySystemProxySettings', 'pointer', []);
+    const encode = native('CFPropertyListCreateData', 'pointer',
+      ['pointer', 'pointer', 'long', 'ulong', 'pointer']);
+    const bytes = native('CFDataGetBytePtr', 'pointer', ['pointer']);
+    const length = native('CFDataGetLength', 'long', ['pointer']);
+    const release = native('CFRelease', 'void', ['pointer']);
+    const nil = ptr(0);
+    const settings = copy();
+    if (settings.isNull()) return null;
+    try {
+      const data = encode(nil, settings, 100, 0, nil);
+      if (data.isNull()) return null;
+      try {
+        return bytes(data).readUtf8String(Number(length(data)));
+      } finally {
+        release(data);
+      }
+    } finally {
+      release(settings);
+    }
+  }
+};
+"""
+
+_ACTIVE_OVERRIDE_FLAGS = (
+    "ProxyAutoDiscoveryEnable",
+    "SOCKSEnable",
+)
+
+
+def _proxy_target(host: str, port: int) -> dict[str, int | str]:
+    return {
+        "HTTPEnable": 1,
+        "HTTPProxy": host,
+        "HTTPPort": port,
+        "HTTPSEnable": 1,
+        "HTTPSProxy": host,
+        "HTTPSPort": port,
+        "ProxyAutoConfigEnable": 0,
+    }
+
+
+def read_system_proxy(frida: Any) -> dict[str, Any] | None:
+    """Read published proxy settings from CFNetwork on the guest."""
+    session = frida.attach("SpringBoard")
+    try:
+        xml = session.rpc(_SYSTEM_PROXY_JS, timeout=2).call("proxy")
+    finally:
+        session.close()
+    settings = plistlib.loads(xml.encode()) if isinstance(xml, str) else None
+    return settings if isinstance(settings, dict) else None
+
+
+def _active_proxy_matches(
+    read_active_proxy: Callable[[], dict[str, Any] | None],
+    host: str,
+    port: int,
+) -> bool:
+    try:
+        settings = read_active_proxy()
+    except Exception:  # noqa: BLE001 — an unavailable probe requires a reload
+        return False
+    if not isinstance(settings, dict) or settings.get("__SUPPLEMENTAL__"):
+        return False
+    scoped = settings.get("__SCOPED__", {})
+    if not isinstance(scoped, dict):
+        return False
+    target = _proxy_target(host, port)
+    return all(
+        isinstance(entry, dict)
+        and all(entry.get(key, 0) == value for key, value in target.items())
+        and all(entry.get(key, 0) == 0 for key in _ACTIVE_OVERRIDE_FLAGS)
+        for entry in (settings, *scoped.values())
+    )
+
+
 def inject_proxy(plist_bytes: bytes, host: str, port: int) -> bytes:
     data = plistlib.loads(plist_bytes)
     changed = False
+    target = _proxy_target(host, port)
     for service in (data.get("NetworkServices") or {}).values():
         # Apply the proxy to every service because Router can be absent until DHCP completes.
         proxies = service.get("Proxies") or {}
-        target = {
-            "HTTPEnable": 1,
-            "HTTPProxy": host,
-            "HTTPPort": port,
-            "HTTPSEnable": 1,
-            "HTTPSProxy": host,
-            "HTTPSPort": port,
-            "ProxyAutoConfigEnable": 0,
-        }
         if proxies != target:
             service["Proxies"] = target
             changed = True
     return plistlib.dumps(data) if changed else plist_bytes
 
 
-def configure_guest_proxy(ssh: Any, proxy_host: str, proxy_port: int) -> None:
-    import tempfile
-
+def configure_guest_proxy(
+    ssh: Any,
+    proxy_host: str,
+    proxy_port: int,
+    *,
+    read_active_proxy: Callable[[], dict[str, Any] | None] | None = None,
+) -> None:
     with tempfile.TemporaryDirectory(prefix="dokimos-proxy-") as tmp:
         local = Path(tmp) / "preferences.plist"
         ssh.get_file(GUEST_PREFS, local)
-        local.write_bytes(inject_proxy(local.read_bytes(), proxy_host, proxy_port))
+        before = local.read_bytes()
+        updated = inject_proxy(before, proxy_host, proxy_port)
+        if (
+            updated == before
+            and read_active_proxy is not None
+            and _active_proxy_matches(read_active_proxy, proxy_host, proxy_port)
+        ):
+            return
+        local.write_bytes(updated)
         ssh.put_file(local, GUEST_PREFS)
     # Restart configd so it republishes proxy settings; a hangup leaves stale settings.
     rc, _, err = ssh.run("killall configd", timeout=15)
@@ -241,6 +327,7 @@ def prepare_guest_network(
     proxy_host: str,
     proxy_port: int,
     confdir: Path,
+    read_active_proxy: Callable[[], dict[str, Any] | None] | None = None,
 ) -> TrustOutcome:
     """Configure the proxy and CA, run the traffic canary, and record available trust evidence."""
     errors: dict[str, str] = {}
@@ -252,7 +339,10 @@ def prepare_guest_network(
     cli_verified = False
     fingerprint: str | None = None
     try:
-        configure_guest_proxy(ssh, proxy_host, proxy_port)
+        if read_active_proxy is None:
+            configure_guest_proxy(ssh, proxy_host, proxy_port)
+        else:
+            configure_guest_proxy(ssh, proxy_host, proxy_port, read_active_proxy=read_active_proxy)
     except Exception as exc:  # noqa: BLE001
         errors["proxy"] = _reason(exc)
     try:

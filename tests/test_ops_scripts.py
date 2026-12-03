@@ -4,6 +4,8 @@ repo gate covers syntax and the spec's hard structural rules)."""
 import subprocess
 from pathlib import Path
 
+import pytest
+
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "amfidont_supervisor.sh"
 
 
@@ -99,3 +101,32 @@ def test_supervisor_attach_retry_rebuilds_on_probe_lapse():
     )
     assert "re-attach" in loop, "the lapse path names its intent"
     assert 'log "probe-lapse ($outcome)' in loop, "the log line carries the observed outcome"
+
+
+@pytest.mark.parametrize("outcome", ["exact", "missing", "ambiguous", "invalid-path"])
+def test_fixture_uses_the_run_printed_by_the_cli(tmp_path, outcome):
+    expected = tmp_path / "run from CLI"
+    expected.mkdir()
+    newer = tmp_path / "unrelated newer run"
+    newer.mkdir()
+    lines = ["fixture output"]
+    if outcome == "exact":
+        lines.append(f"run complete: {expected}")
+    elif outcome == "ambiguous":
+        lines.extend([f"run complete: {expected}", f"run complete: {newer}"])
+    elif outcome == "invalid-path":
+        lines.append(f"run complete: {tmp_path / 'missing'}")
+    helper = SCRIPT.with_name("fixture_run_dir.sh")
+    result = subprocess.run(
+        ["zsh", "-ec", 'source "$1"; fixture_run_dir', "fixture-test", str(helper)],
+        input="\n".join(lines) + "\n",
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+    )
+    if outcome == "exact":
+        assert result.returncode == 0, result.stderr
+        assert Path(result.stdout.strip()) == expected.resolve()
+    else:
+        assert result.returncode != 0
+        assert "fixture run directory" in result.stderr

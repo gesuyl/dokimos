@@ -335,7 +335,7 @@ def _full_run(
 
             manifest.source_commit = record_source_commit(source)
         ssh = reconnect(config, outcome.vm_name, run.logs)
-        frida_host: Any = None  # bound after the drive; torn down in finally
+        frida_host: Any = None
         try:
             container = locate(ssh, provenance.bundle_id)
             before = _snapshot_or_none(
@@ -344,6 +344,13 @@ def _full_run(
 
             # Recheck proxy and trust after reconnecting and save the outcome.
             controller = controller_factory()
+            proxy_probe: dict[str, Any] = {}
+            if config.frida:
+                frida_host = frida_factory(outcome.guest_ip)
+                if deps.trust is None:
+                    from dokimos.net.guest_proxy import read_system_proxy
+
+                    proxy_probe["read_active_proxy"] = lambda: read_system_proxy(frida_host)
             trust_outcome: Any = None  # None = the seam failed; nothing to fill
             try:
                 trust_outcome = trust(
@@ -352,6 +359,7 @@ def _full_run(
                     confdir=mitm_confdir(config),
                     proxy_host=_nat_toward_guest(config, outcome.guest_ip),
                     proxy_port=config.proxy.listen_port,
+                    **proxy_probe,
                 )
                 run.artifact("network/trust.json").write_text(
                     json.dumps(_as_dict(trust_outcome), indent=2, default=str)
@@ -369,11 +377,12 @@ def _full_run(
             # Use the executable name as the process-table marker for launch verification.
             bundle = extract(ipa_path, run.evidence / "app")
             # Share one forwarded Frida connection across the driver and checks.
-            if config.frida:
-                frida_host = frida_factory(outcome.guest_ip)
+            if frida_host is not None:
                 # A dead frida-server degrades the capability; the keychain
                 # check then reports SKIPPED naming it — visible, never fatal.
                 if not frida_host.healthy():
+                    if hasattr(frida_host, "close"):
+                        frida_host.close()
                     frida_host = None
                 else:
                     capabilities.add(CAP_FRIDA)

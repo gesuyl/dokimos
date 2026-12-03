@@ -227,12 +227,7 @@ def run_install(
                 json.dumps(asdict(network), indent=2, default=str)
             )
             if network.errors and "proxy" in network.errors:
-                # The canary curls with an explicit -x, so it dials the proxy
-                # DIRECTLY and can PASS while the plist injection failed — GUI
-                # traffic would then bypass mitm with traffic_verified=true
-                # . A
-                # proxy-leg error aborts regardless of the canary verdict,
-                # preserving the old inline-abort contract.
+                # The explicit proxy canary can pass even when system proxy setup fails.
                 raise _abort(
                     "guest proxy config failed",
                     diagnosis=network.errors["proxy"],

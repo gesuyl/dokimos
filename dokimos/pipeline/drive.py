@@ -27,10 +27,7 @@ from dokimos.env.sense import (
     wait_until,
 )
 from dokimos.evidence.store import RunDir
-from dokimos.intake.install import TROLLSTORE_HELPER
-
-# Normalize PATH for callers using different SSH handles.
-_UIOPEN_PATH = "PATH=/var/jb/usr/bin:/var/jb/bin:$PATH"
+from dokimos.intake.install import TROLLSTORE_HELPER, registered_app_path
 
 # Allow transient empty element reads while the app starts.
 _AMBIGUOUS_RUN = 5
@@ -292,10 +289,7 @@ def run_drive(
         # If registration cannot be confirmed, reinstall before attempting launch.
         if ipa_path is None:
             return
-        rc, out, _ = ssh.run(
-            f"{_UIOPEN_PATH} uicache -l 2>/dev/null | grep -c '{bundle_id}'", timeout=15.0
-        )
-        if rc != 0 or out.strip() == "0":
+        if registered_app_path(ssh, bundle_id, best_effort=False) is None:
             remote_ipa = "/tmp/dokimos-drive-reinstall.ipa"
             ssh.put_file(ipa_path, remote_ipa)
             ssh.run(f"{TROLLSTORE_HELPER} install {remote_ipa}", timeout=300)
