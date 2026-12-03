@@ -33,9 +33,12 @@ def _wait_for_addon(
 ) -> None:
     deadline = time.monotonic() + 30
     last_error = None
+    waiting_for = "control API"
     while proc.poll() is None and time.monotonic() < deadline:
         try:
+            waiting_for = "control API"
             ctl.health()
+            waiting_for = "proxy listener"
             with socket.create_connection((LOOPBACK, listen_port), timeout=0.5):
                 return
         except OSError as exc:
@@ -44,7 +47,7 @@ def _wait_for_addon(
 
     output = log_path.read_text(errors="replace")[-8000:].strip()
     pytest.fail(
-        f"mitmdump did not become ready (exit code: {proc.poll()}, "
+        f"mitmdump did not become ready at the {waiting_for} (exit code: {proc.poll()}, "
         f"last probe: {last_error}).\n{output or 'No subprocess output.'}"
     )
 
@@ -67,6 +70,10 @@ def stack(tmp_path_factory):
                 [
                     sys.executable,
                     "-u",
+                    "-c",
+                    "import faulthandler, runpy, sys; "
+                    "faulthandler.dump_traceback_later(20); "
+                    "runpy.run_path(sys.argv.pop(1), run_name='__main__')",
                     str(Path(sys.executable).with_name("mitmdump")),
                     "-s",
                     str(ADDON),

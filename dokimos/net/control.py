@@ -6,7 +6,9 @@ import json
 import threading
 import time
 import urllib.request
+from collections.abc import Callable
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from socketserver import TCPServer
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
@@ -96,6 +98,14 @@ class _Handler(BaseHTTPRequestHandler):
             self._json(404, {"error": "not found"})
 
 
+class _ControlHTTPServer(ThreadingHTTPServer):
+    def server_bind(self) -> None:
+        # The local API has no use for a reverse DNS lookup during startup.
+        TCPServer.server_bind(self)
+        host, self.server_port = self.server_address[:2]
+        self.server_name = str(host)
+
+
 class ControlServer:
     def __init__(
         self,
@@ -108,7 +118,7 @@ class ControlServer:
         handler = type(
             "BoundHandler", (_Handler,), {"store": store, "rules": rules, "identity": identity}
         )
-        self._httpd = ThreadingHTTPServer((host, port), handler)
+        self._httpd = _ControlHTTPServer((host, port), handler)
         self.actual_port: int = self._httpd.server_address[1]
         self._thread: threading.Thread | None = None
 
@@ -147,6 +157,9 @@ class MitmController:
     def __init__(self, base_url: str = "http://127.0.0.1:8797", timeout: float = 10.0) -> None:
         self._base = base_url
         self._timeout = timeout
+        self._open: Callable[..., Any] = urllib.request.urlopen
+        if urlparse(base_url).hostname in {"127.0.0.1", "::1", "localhost"}:
+            self._open = urllib.request.build_opener(urllib.request.ProxyHandler({})).open
 
     def health(self) -> dict:
         return self._get_json("/health")
@@ -191,7 +204,7 @@ class MitmController:
         return False
 
     def _get_json(self, path: str) -> Any:
-        with urllib.request.urlopen(self._base + path, timeout=self._timeout) as resp:
+        with self._open(self._base + path, timeout=self._timeout) as resp:
             return json.loads(resp.read())
 
     def _post_json(self, path: str, payload: dict) -> Any:
@@ -201,5 +214,5 @@ class MitmController:
             headers={"Content-Type": "application/json"},
             method="POST",
         )
-        with urllib.request.urlopen(req, timeout=self._timeout) as resp:
+        with self._open(req, timeout=self._timeout) as resp:
             return json.loads(resp.read())
