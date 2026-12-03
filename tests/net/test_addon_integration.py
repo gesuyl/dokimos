@@ -18,6 +18,10 @@ ADDON = Path(__file__).resolve().parents[2] / "dokimos/net/addon_script.py"
 
 class Origin(BaseHTTPRequestHandler):
     def do_GET(self):
+        if self.path in {"/mock", "/failed"}:
+            # Close after receiving the request so the proxy sees a failed response.
+            self.close_connection = True
+            return
         body = b"origin-payload"
         self.send_response(200)
         self.send_header("Content-Length", str(len(body)))
@@ -124,22 +128,17 @@ def test_flows_and_mocks_end_to_end(stack):
     assert response == (200, b"origin-payload")
     assert any(flow["host"] == LOOPBACK and flow["path"] == "/" for flow in capture.flows())
 
-    # A bound socket without a listener is unreachable but cannot be taken by another server.
-    with socket.socket() as unreachable:
-        unreachable.bind((LOOPBACK, 0))
-        url = f"http://{LOOPBACK}:{unreachable.getsockname()[1]}/mock"
-        ctl.add_mock(pattern=url, status=418, body='{"mocked":true}')
-        with ctl.capture("mock") as capture:
-            response = _get_through_proxy(listen_port, url)
+    url = f"http://{LOOPBACK}:{origin_port}/mock"
+    ctl.add_mock(pattern=url, status=418, body='{"mocked":true}')
+    with ctl.capture("mock") as capture:
+        response = _get_through_proxy(listen_port, url)
     assert response == (418, b'{"mocked":true}')
     assert any(flow["host"] == LOOPBACK and flow["path"] == "/mock" for flow in capture.flows())
 
 
 def test_failed_flows_are_recorded(stack):
-    ctl, listen_port, _ = stack
-    with socket.socket() as unreachable, ctl.capture("failed upstream") as capture:
-        unreachable.bind((LOOPBACK, 0))
-        url = f"http://{LOOPBACK}:{unreachable.getsockname()[1]}/failed"
-        status, _ = _get_through_proxy(listen_port, url)
+    ctl, listen_port, origin_port = stack
+    with ctl.capture("failed upstream") as capture:
+        status, _ = _get_through_proxy(listen_port, f"http://{LOOPBACK}:{origin_port}/failed")
     assert status == 502
     assert any(flow["host"] == LOOPBACK and flow["path"] == "/failed" for flow in capture.flows())
