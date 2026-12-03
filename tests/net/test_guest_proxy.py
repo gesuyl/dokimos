@@ -2,6 +2,8 @@ import base64
 import plistlib
 import sqlite3
 
+import pytest
+
 from dokimos.net.ca import ca_fingerprint
 from dokimos.net.guest_proxy import (
     _summarize_system_profile,
@@ -450,3 +452,61 @@ def test_fill_gui_probe_sets_verdict_and_rederives_system_profile():
     failed = fill_gui_probe(outcome, "fail: no decrypted app https in the drive window")
     assert failed.gui_probe == "fail: no decrypted app https in the drive window"
     assert "fail: no decrypted app https in the drive window" in failed.system_profile
+
+
+@pytest.mark.parametrize(
+    ("case", "restarts", "reads"),
+    [
+        ("confirmed", 0, 1),
+        ("scoped", 0, 1),
+        ("stale", 1, 1),
+        ("scoped override", 1, 1),
+        ("pac override", 1, 1),
+        ("unknown", 1, 1),
+        ("error", 1, 1),
+        ("changed", 1, 0),
+    ],
+)
+def test_configure_guest_proxy_requires_matching_active_settings(case, restarts, reads):
+    from dokimos.net.guest_proxy import configure_guest_proxy
+
+    host, port = "192.168.64.1", 8080
+    configured = inject_proxy(base_plist(), host, port)
+    target = plistlib.loads(configured)["NetworkServices"]["svc-active"]["Proxies"]
+    writes = []
+    commands = []
+    observed = []
+
+    class FakeSsh:
+        def get_file(self, remote, local):
+            local.write_bytes(base_plist() if case == "changed" else configured)
+
+        def put_file(self, local, remote):
+            writes.append(local.read_bytes())
+
+        def run(self, cmd, timeout=None):
+            commands.append(cmd)
+            return 0, "", ""
+
+    def active_proxy():
+        observed.append(True)
+        match case:
+            case "stale":
+                return {**target, "HTTPSPort": port + 1}
+            case "scoped":
+                return {**target, "__SCOPED__": {"en0": target}}
+            case "scoped override":
+                return {**target, "__SCOPED__": {"en0": {**target, "HTTPPort": port + 1}}}
+            case "pac override":
+                return {**target, "ProxyAutoConfigEnable": 1}
+            case "unknown":
+                return None
+            case "error":
+                raise RuntimeError("guest state unavailable")
+            case _:
+                return target
+
+    configure_guest_proxy(FakeSsh(), host, port, read_active_proxy=active_proxy)
+    assert writes == [configured] * restarts
+    assert commands == ["killall configd"] * restarts
+    assert len(observed) == reads

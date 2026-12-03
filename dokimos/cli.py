@@ -16,7 +16,7 @@ from dokimos.env.provisioning import ProvisioningError
 from dokimos.env.ssh import SshError
 from dokimos.env.vphone_cli import VphoneCLI, VphoneError
 from dokimos.evidence.retention import apply_plan, select_prunable
-from dokimos.evidence.store import worktree_root
+from dokimos.evidence.store import runs_root
 from dokimos.host.preflight import run_preflight
 from dokimos.host.render import render_it_request, render_json, render_text
 from dokimos.host.runner import CommandRunner, LocalCommandRunner
@@ -189,7 +189,7 @@ def _cmd_env(args: argparse.Namespace) -> int:
         if args.env_command == "clean" and args.runs:
             # Run-dir retention: --runs
             # switches the target — NO VM stop/delete happens in this branch.
-            base = (worktree_root() or Path.cwd()) / "runs"
+            base = runs_root().absolute()
             plan = select_prunable(base, keep=args.keep)
             doomed = apply_plan(plan, dry_run=args.dry_run)
             verb = "would delete" if args.dry_run else "deleted"

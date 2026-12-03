@@ -19,6 +19,8 @@ from dokimos.config import DokimosConfig, load_config
 from dokimos.env.elements import Element, ElementBridge, classify_screen
 from dokimos.env.guest import _ps_hit, _tail_marker, launch_app
 from dokimos.env.lifecycle import foreign_running_vms, vm_image_held
+from dokimos.evidence.store import RunStore
+from dokimos.evidence.store import runs_root as _runs_root
 from dokimos.pipeline.drive import dismiss_setup_overlay
 
 
@@ -67,41 +69,8 @@ def _real_ssh(ip: str, cfg: DokimosConfig) -> Any:
     return connect(ip, replace(cfg.ssh, user="root"))
 
 
-def _runs_root() -> Path:
-    from dokimos.evidence.store import RunStore
-
-    return RunStore()._base  # noqa: SLF001 — same policy tools.py encodes
-
-
-# Run dirs are assess-<label>-<YYYYmmdd-HHMMSS> with an optional same-second
-# collision suffix (-2/-3…) — the label sorts BEFORE the stamp, so plain name
-# order would let a later-lexing label on an older run win (review F2).
-_RUN_STAMP = re.compile(r"-(\d{8}-\d{6})(?:-\d+)?$")
-
-
-def _stamp_key(run_dir: Path) -> tuple[int, str, str]:
-    """Newest-first sort key: the dir-name stamp (lexicographic == chronological
-    for the fixed format); stampless dirs sort oldest. The name breaks same-
-    stamp ties — the collision suffix -2 was created after the bare dir."""
-    m = _RUN_STAMP.search(run_dir.name)
-    return (1, m.group(1), run_dir.name) if m else (0, "", run_dir.name)
-
-
 def _recover_run_dir(vm_name: str) -> Path | None:
-    """Newest run dir whose meta.json names this VM — install() writes vm_name
-    into every run's meta (pipeline/install.py), so evidence keeps landing in
-    the same run after a rebind. Newest by the STAMP, never mtime."""
-    for run_dir in sorted(_runs_root().glob("assess-*"), key=_stamp_key, reverse=True):
-        meta_path = run_dir / "meta.json"
-        if not meta_path.is_file():
-            continue
-        try:
-            meta = json.loads(meta_path.read_text())
-        except (json.JSONDecodeError, OSError):  # review F3: skip, never abort
-            continue
-        if isinstance(meta, dict) and meta.get("vm_name") == vm_name:
-            return run_dir
-    return None
+    return RunStore(_runs_root()).latest_for_vm(vm_name)
 
 
 # Bound the display recovery presses and verify launch independently of screenshots.
@@ -407,7 +376,7 @@ class VmSession:
                     "`dokimos env clean` the strays.",
                 }
             vm_name = running[0]
-        if vm_name == cfg.golden_name:  # review F4: the explicit path re-checks
+        if vm_name == cfg.golden_name:
             return {
                 "error": f"refusing to rebind the golden VM {vm_name!r}",
                 "diagnosis": "the golden is the read-only template — rebind "
@@ -429,18 +398,13 @@ class VmSession:
         ip = GuestLocator(None, root / "VMs").resolve(vm_name, log_path, timeout=180)
         fresh_vm = self._vm != vm_name  # before _adopt overwrites it
         self._adopt(vm_name, ip)
-        # The adopted session supersedes any dead async flight: vm_status()
-        # checks these slots BEFORE session state, so a stale failed payload
-        # would shadow the rebound session forever (final review F1 — the
-        # same invariant ensure() already carries).
+        # Discard stale async results so vm_status reports the rebound VM.
         self._install_result = None
         self._vm_provision_result = None
         run_dir = _recover_run_dir(vm_name)
         self._run_dir = run_dir
         if fresh_vm:
-            # Only a NEW VM restarts usage — a live session re-binding the VM
-            # it already holds must not launder the budget (review F1; the
-            # _adopt invariant: usage is keyed to the run).
+            # Keep the existing budget when rebinding the same VM.
             self._usage = {"reads": 0, "taps": 0, "started": time.monotonic()}
         return {
             "ok": True,

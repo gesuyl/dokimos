@@ -37,11 +37,10 @@ class InstallResult:
 def verify_container(ssh: Any, bundle_id: str, timeout: float = 180.0) -> str | None:
     """Poll the guest app registry for the bundle’s installation path."""
     deadline = time.monotonic() + timeout
-    listing_cmd = f"uicache -l 2>/dev/null | grep '{bundle_id}'"
     while time.monotonic() < deadline:
-        rc, out, _ = ssh.run(listing_cmd, timeout=15)
-        if rc == 0 and bundle_id in out:
-            return out.strip().split(":", 1)[-1].strip() or f"uicache:{bundle_id}"
+        path = registered_app_path(ssh, bundle_id, best_effort=False)
+        if path is not None:
+            return path
         time.sleep(3.0)
     return None
 
@@ -177,13 +176,16 @@ def _ldid_install(ssh: Any, ipa_path: Path, bundle_id: str) -> InstallResult:
         return InstallResult(True, "ldid", f"installed + re-signed at {remote_dir}", container)
 
 
-def _registration_probe(ssh: Any, command: str) -> list[str]:
-    # Optional checks can fall back to the regular path without reconnecting.
-    try:
-        run = ssh.run_once if isinstance(ssh, ReconnectingSsh) else ssh.run
-        rc, out, _ = run(command, 5)
-    except Exception:  # noqa: BLE001 - any transport failure falls back to the normal install path
-        return []
+def _registration_probe(ssh: Any, command: str, *, best_effort: bool = True) -> list[str]:
+    if best_effort:
+        # Optional checks fall back without triggering guest rediscovery.
+        try:
+            run = ssh.run_once if isinstance(ssh, ReconnectingSsh) else ssh.run
+            rc, out, _ = run(command, 5)
+        except Exception:  # noqa: BLE001 — use the normal path if the probe fails
+            return []
+    else:
+        rc, out, _ = ssh.run(command, timeout=15)
     return out.splitlines() if rc == 0 else []
 
 
@@ -195,9 +197,10 @@ def _exact_registration(rows: list[str], bundle_id: str) -> str | None:
     return None
 
 
-def registered_app_path(ssh: Any, bundle_id: str) -> str | None:
-    """Return the exact current bundle entry from one bounded guest probe."""
-    return _exact_registration(_registration_probe(ssh, "uicache -l"), bundle_id)
+def registered_app_path(ssh: Any, bundle_id: str, *, best_effort: bool = True) -> str | None:
+    """Get the exact bundle entry. Required checks use normal SSH recovery."""
+    rows = _registration_probe(ssh, "uicache -l", best_effort=best_effort)
+    return _exact_registration(rows, bundle_id)
 
 
 def _settled_registration_confirmed(ssh: Any, bundle_id: str) -> bool:

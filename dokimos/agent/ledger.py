@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from dokimos.evidence.redact import redact
-from dokimos.evidence.store import RunStore
+from dokimos.evidence.store import runs_root as default_runs_root
 
 _SEVERITIES = {"info", "low", "medium", "high", "critical"}
 _STATUSES = {"confirmed", "needs-manual-review"}
@@ -21,7 +21,7 @@ class LedgerError(ValueError):
 
 class AgentLedger:
     def __init__(self, runs_root: Path | None = None) -> None:
-        self._root = runs_root if runs_root is not None else RunStore()._base  # noqa: SLF001
+        self._root = runs_root if runs_root is not None else default_runs_root()
 
     def _run_dir(self, run_id: str) -> Path:
         run_dir = self._root / run_id

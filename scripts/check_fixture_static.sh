@@ -6,6 +6,7 @@ export PATH="$HOME/.local/bin:/opt/homebrew/bin:$PATH"
 
 REPO_ROOT="${0:A:h:h}"
 cd "$REPO_ROOT"
+source "$REPO_ROOT/scripts/fixture_run_dir.sh"
 
 echo "== 1. build unsigned fixture =="
 (cd fixtures && ./build-fixture.sh)
@@ -14,15 +15,9 @@ IPA="${IPA:A}"
 [[ -f "$IPA" ]] || { echo "fixture ipa not found: $IPA" >&2; exit 1; }
 
 echo "== 2. dokimos run --static-only (no VM, repo root — no drive profile) =="
-NEWEST_BEFORE=$(ls -td runs/assess-* 2>/dev/null | sed -n "1p" || true)
-uv run dokimos run --static-only "$IPA"
-
-# Require a new run directory before reading the assessment results.
-RUN_DIR=$(ls -td runs/assess-* | sed -n "1p")
-if [[ -n "$NEWEST_BEFORE" && "$RUN_DIR" == "$NEWEST_BEFORE" ]]; then
-  echo "ASSERTION FAILED: no new runs/assess-* dir was created by the run" >&2
-  exit 1
-fi
+RUN_OUTPUT=$(uv run dokimos run --static-only "$IPA")
+printf '%s\n' "$RUN_OUTPUT"
+RUN_DIR=$(printf '%s\n' "$RUN_OUTPUT" | fixture_run_dir)
 
 echo "== 3. assertions on $RUN_DIR =="
 uv run python - "$RUN_DIR" <<'EOF'

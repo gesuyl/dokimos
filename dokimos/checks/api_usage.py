@@ -9,7 +9,6 @@ from pathlib import Path
 from dokimos.checks.context import CAP_IPA, CheckContext
 from dokimos.checks.registry import Check
 from dokimos.evidence.redact import fingerprint, redact
-from dokimos.intake.strings import extract_strings
 from dokimos.report.model import Finding, Severity
 
 _NAME = "api-usage-scan"
@@ -82,8 +81,7 @@ CATEGORIES: tuple[tuple[str, str, str, str, Severity, tuple[Indicator, ...]], ..
 
 
 def _run(ctx: CheckContext) -> list[Finding]:
-    binary = ctx.binary_path.read_bytes()
-    strings = extract_strings(binary)
+    strings = ctx.binary_strings
     hits: list[dict] = []
     for key, _title, _mastg, _masvs, _sev, indicators in CATEGORIES:
         for indicator in indicators:

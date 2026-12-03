@@ -18,6 +18,7 @@ from dokimos.env.socket import SocketError, VphoneSocket
 from dokimos.env.ssh import ReconnectingSsh
 from dokimos.evidence.store import RunDir, RunStore, fresh_manifest
 from dokimos.intake.install import registered_app_path
+from dokimos.intake.provenance import Provenance
 from dokimos.net.control import MitmController
 from dokimos.net.guest_proxy import CANARY_HOST, prepare_guest_network
 from dokimos.pipeline.steps import reconnect_ssh
@@ -49,6 +50,7 @@ class InstallOutcome:
     vm_name: str
     guest_ip: str
     traffic_verified: bool
+    provenance: Provenance | None = None
 
 
 def prepare_app_template(
@@ -227,12 +229,7 @@ def run_install(
                 json.dumps(asdict(network), indent=2, default=str)
             )
             if network.errors and "proxy" in network.errors:
-                # The canary curls with an explicit -x, so it dials the proxy
-                # DIRECTLY and can PASS while the plist injection failed — GUI
-                # traffic would then bypass mitm with traffic_verified=true
-                # . A
-                # proxy-leg error aborts regardless of the canary verdict,
-                # preserving the old inline-abort contract.
+                # The explicit proxy canary can pass even when system proxy setup fails.
                 raise _abort(
                     "guest proxy config failed",
                     diagnosis=network.errors["proxy"],
@@ -265,7 +262,7 @@ def run_install(
                 "mitm_pid": getattr(mitm, "pid", None),
             }
         )
-        return InstallOutcome(run.root, run.manifest_path, vm_name, guest_ip, True)
+        return InstallOutcome(run.root, run.manifest_path, vm_name, guest_ip, True, provenance)
     except InstallAborted:
         raise
     except Exception as exc:

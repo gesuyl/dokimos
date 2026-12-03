@@ -1,4 +1,5 @@
 import json
+import socket
 import threading
 import urllib.error
 import urllib.request
@@ -113,3 +114,25 @@ def test_non_integer_limit_returns_400_and_server_survives():
             urllib.request.urlopen(f"{base}/flows?limit=abc", timeout=5)
         _assert_http_400(exc.value)
         assert MitmController(base).health()["status"] == "ok"
+
+
+def test_control_server_binds_without_reverse_dns(monkeypatch):
+    def lookup(host):
+        raise AssertionError(f"unexpected reverse DNS lookup for {host}")
+
+    monkeypatch.setattr(socket, "getfqdn", lookup)
+    with running_server() as (_, _, base):
+        assert MitmController(base).health()["status"] == "ok"
+
+
+def test_control_client_uses_loopback_when_ambient_proxy_is_set(monkeypatch):
+    with socket.socket() as proxy:
+        proxy.bind(("127.0.0.1", 0))
+        monkeypatch.setenv("http_proxy", f"http://127.0.0.1:{proxy.getsockname()[1]}")
+        monkeypatch.setenv("no_proxy", "example.test")
+        monkeypatch.setattr(urllib.request, "_opener", None)
+        with running_server() as (_, _, base):
+            ctl = MitmController(base, timeout=1)
+            assert ctl.health()["status"] == "ok"
+            mock = ctl.add_mock(pattern="*example.test*", status=418, body="{}")
+            assert mock["status"] == 418

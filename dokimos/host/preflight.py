@@ -305,8 +305,6 @@ def _carried_patch_path(binary: str | None) -> Path | None:
 
 
 def _probe_vphone_patch(runner: CommandRunner, binary: str | None) -> CheckResult:
-    # Same PATH fallback as _probe_vphone_cli/_probe_gatekeeper: the CLI layer
-    # passes no explicit binary, so the bundle is resolved from `which` here.
     path = _carried_patch_path(binary or shutil.which("vphone-cli"))
     if path is None:
         return CheckResult(

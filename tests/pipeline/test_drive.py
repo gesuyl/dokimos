@@ -595,7 +595,10 @@ def test_tap_prominent_relaunches_once_mid_poll(tmp_path):
     assert (run.root / "evidence" / "screenshots" / "drive-relaunch.txt").is_file()
 
 
-def test_launch_reinstalls_when_registration_evicted(tmp_path):
+@pytest.mark.parametrize(
+    "registered_id", [None, "com.dokimos.fixture", "com.dokimos.fixture.preview"]
+)
+def test_launch_checks_exact_registration_before_reinstall(tmp_path, registered_id):
     from dokimos.evidence.store import RunStore
     from dokimos.pipeline.drive import run_drive
 
@@ -608,7 +611,10 @@ def test_launch_reinstalls_when_registration_evicted(tmp_path):
         def run(self, cmd, timeout=None):
             self.ran.append(cmd)
             if "grep -c" in cmd:
-                return 0, "0\n", ""  # registration explicitly absent
+                return 0, "1\n" if registered_id else "0\n", ""
+            if "uicache -l" in cmd:
+                listing = f"{registered_id} : /fixture/VulnFixture.app\n" if registered_id else ""
+                return 0, listing, ""
             return super().run(cmd, timeout=timeout)
 
         def put_file(self, local, remote):
@@ -629,10 +635,11 @@ def test_launch_reinstalls_when_registration_evicted(tmp_path):
         poll_interval=0.0,
         ipa_path=ipa,
     )
-    assert any("trollstorehelper install" in c for c in ssh.ran)
-    # the verified launch succeeds on attempt 1 — one _launch, one reinstall
-    assert ssh.put == ["/tmp/dokimos-drive-reinstall.ipa"]
-    assert (run.root / "evidence" / "screenshots" / "drive-reinstall.txt").is_file()
+    needs_reinstall = registered_id != "com.dokimos.fixture"
+    assert any("trollstorehelper install" in c for c in ssh.ran) is needs_reinstall
+    assert ssh.put == (["/tmp/dokimos-drive-reinstall.ipa"] if needs_reinstall else [])
+    note = run.root / "evidence" / "screenshots" / "drive-reinstall.txt"
+    assert note.is_file() is needs_reinstall
 
 
 class ProcessSsh(FakeSsh):
@@ -1038,7 +1045,7 @@ def test_launch_path_execs_carry_timeouts(tmp_path):
         process_marker="VulnFixture",
     )
     for cmd, timeout in seen:
-        if "uiopen" in cmd or "ps ax" in cmd or "grep -c" in cmd:
+        if "uiopen" in cmd or "ps ax" in cmd or "uicache -l" in cmd:
             assert timeout is not None and timeout > 0, f"unbounded exec: {cmd}"
 
 

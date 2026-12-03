@@ -19,6 +19,17 @@ class ProfileInfo:
     provisioned_devices: int
     application_id: str | None = None  # Entitlements["application-identifier"]
 
+    def matches_bundle_id(self, bundle_id: str) -> bool | None:
+        """Compare the app's bundle ID with the profile's exact or wildcard App ID."""
+        prefix, _, pattern = (self.application_id or "").partition(".")
+        if not prefix or not pattern or bundle_id in {"", "?"}:
+            return None
+        if pattern == "*":
+            return True
+        if pattern.endswith(".*"):
+            return bundle_id.startswith(pattern[:-1])
+        return bundle_id == pattern
+
 
 def parse_profile(cms_blob: bytes, runner: CommandRunner | None = None) -> ProfileInfo | None:
     if not cms_blob:

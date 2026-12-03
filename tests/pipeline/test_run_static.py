@@ -1,3 +1,4 @@
+import json
 import plistlib
 import zipfile
 from pathlib import Path
@@ -86,3 +87,29 @@ def test_static_run_honors_deps_checks_seam(tmp_path, monkeypatch):
     )
     data = json.loads(outcome.findings_path.read_text())
     assert [c["check"] for c in data["checks"]] == ["hardcoded-secrets"]
+
+
+def test_static_checks_reuse_one_printable_strings_extraction(tmp_path, monkeypatch):
+    from unittest.mock import Mock
+
+    import dokimos.checks.context as context
+
+    calls = []
+    read_bytes = Path.read_bytes
+
+    def counted(path):
+        if path.parent.name == "app" and path.name != "Info.plist":
+            calls.append(path)
+        return read_bytes(path)
+
+    extraction = Mock(wraps=context.extract_strings)
+    monkeypatch.setattr(context, "extract_strings", extraction)
+    monkeypatch.setattr(Path, "read_bytes", counted)
+    monkeypatch.chdir(tmp_path)
+    result = run_assessment(make_fixture_like_ipa(tmp_path), DokimosConfig(), static_only=True)
+    by_name = {row["check"]: row for row in json.loads(result.findings_path.read_text())["checks"]}
+
+    for name in ("api-usage-scan", "plist-audit", "hardcoded-secrets"):
+        assert by_name[name]["status"] == "ok"
+    assert len(calls) == 1
+    extraction.assert_called_once()

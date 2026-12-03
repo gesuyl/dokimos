@@ -5,14 +5,12 @@ bar); odd signing variants degrade via ERRORED, never silently."""
 from __future__ import annotations
 
 import json
-import zipfile
 from datetime import datetime
 from pathlib import Path
 
 from dokimos.checks.context import CAP_IPA, CheckContext
 from dokimos.checks.registry import Check
 from dokimos.intake.macho import parse_entitlements, parse_linked_dylibs
-from dokimos.intake.profile import ProfileInfo, parse_profile
 from dokimos.report.model import Finding
 
 _NAME = "entitlements-audit"
@@ -26,25 +24,10 @@ _SYSTEM_PREFIXES = (
 )
 
 
-def _profile_from_ipa(ipa_path: Path) -> ProfileInfo | None:
-    with zipfile.ZipFile(ipa_path) as zf:
-        member = next(
-            (
-                n
-                for n in zf.namelist()
-                if n.startswith("Payload/") and n.endswith(".app/embedded.mobileprovision")
-            ),
-            None,
-        )
-        if member is None:
-            return None
-        return parse_profile(zf.read(member))
-
-
 def _run(ctx: CheckContext) -> list[Finding]:
-    binary = ctx.binary_path.read_bytes()
+    binary = ctx.binary_data
     entitlements = parse_entitlements(binary)
-    profile = _profile_from_ipa(ctx.ipa_path)
+    profile = ctx.provenance.profile if ctx.provenance is not None else None
     dylibs = parse_linked_dylibs(binary)
     suspicious = [d for d in dylibs if not d.startswith(_SYSTEM_PREFIXES)]
     ctx.run.artifact("entitlements/inventory.json").write_text(
@@ -126,23 +109,21 @@ def _run(ctx: CheckContext) -> list[Finding]:
                         preview="",
                     )
                 )
-    if profile is not None and profile.application_id:
-        bundle_part = profile.application_id.rsplit(".", 1)[-1]
-        if bundle_part != ctx.bundle_id:
-            findings.append(
-                Finding(
-                    id="entitlements-bundle-mismatch",
-                    check=_NAME,
-                    title="Profile bundle identifier does not match the app",
-                    masvs_refs=("MASVS-PLATFORM-1",),
-                    mastg_refs=("MASTG-TEST-0362",),
-                    severity="medium",
-                    status="confirmed",
-                    evidence=(Path(_EVIDENCE),),
-                    notes=f"profile {profile.application_id} vs bundle {ctx.bundle_id}",
-                    preview="",
-                )
+    if profile is not None and profile.matches_bundle_id(ctx.bundle_id) is False:
+        findings.append(
+            Finding(
+                id="entitlements-bundle-mismatch",
+                check=_NAME,
+                title="Profile bundle identifier does not match the app",
+                masvs_refs=("MASVS-PLATFORM-1",),
+                mastg_refs=("MASTG-TEST-0362",),
+                severity="medium",
+                status="confirmed",
+                evidence=(Path(_EVIDENCE),),
+                notes=f"profile {profile.application_id} vs bundle {ctx.bundle_id}",
+                preview="",
             )
+        )
     return findings
 
 

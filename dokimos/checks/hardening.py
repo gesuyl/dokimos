@@ -27,7 +27,7 @@ _MASTG = {
 
 
 def _run(ctx: CheckContext) -> list[Finding]:
-    hardening = parse_hardening(ctx.binary_path.read_bytes())
+    hardening = parse_hardening(ctx.binary_data)
     ctx.run.artifact("hardening/summary.json").write_text(json.dumps(hardening, indent=2))
     return [
         Finding(

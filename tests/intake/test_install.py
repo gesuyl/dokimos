@@ -22,7 +22,7 @@ class FakeSsh:
             return 127, "", "bash: No such file or directory"
         if "uiopen" in cmd and self.fail_uiopen:
             return 127, "", "uiopen: command not found"
-        if "uicache -l" in cmd and "grep" in cmd:
+        if "uicache -l" in cmd:
             hits = [c for c in self.containers]
             if hits:
                 return 0, "\n".join(f"{c} : /path/{c}.app" for c in hits) + "\n", ""
@@ -51,7 +51,17 @@ def _write_demo_ipa(ipa_path, executable: bytes = b"MH\x00") -> None:
 def test_verify_container_polls_until_present():
     ssh = FakeSsh(containers=["other.app", "com.example.demo"])
     path = verify_container(ssh, "com.example.demo", timeout=5)
-    assert path is not None and "com.example.demo" in path
+    assert path == "/path/com.example.demo.app"
+
+
+def test_verify_container_rejects_similar_bundle_ids(monkeypatch):
+    import dokimos.intake.install as install_mod
+
+    ssh = FakeSsh(containers=["com.example.demo.preview"])
+    timestamps = iter((0.0, 0.1, 1.1))
+    monkeypatch.setattr(install_mod.time, "monotonic", lambda: next(timestamps))
+    monkeypatch.setattr(install_mod.time, "sleep", lambda _: None)
+    assert verify_container(ssh, "com.example.demo", timeout=1) is None
 
 
 def test_auto_route_falls_back_to_ldid_when_trollstore_unavailable(tmp_path):

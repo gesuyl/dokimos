@@ -160,3 +160,17 @@ def test_redaction_gate_replaces_canaries_in_exposed_fields(hermetic):
         tools.get_finding(run_id, "canary-1")
     )
     assert hex_canary not in blob and bearer_canary not in blob
+
+
+def test_list_runs_sorts_by_creation_stamp_and_numeric_suffix(hermetic):
+    runs = hermetic / "runs"
+    names = (
+        "assess-zeta-20261202-120000",
+        "assess-alpha-20261202-120001-9",
+        "assess-alpha-20261202-120001-10",
+    )
+    for name in names:
+        (runs / name).mkdir(parents=True)
+    (runs / "assess-unrelated-file").touch()
+
+    assert [row["run_id"] for row in tools.list_runs()] == [names[2], names[1], names[0]]
