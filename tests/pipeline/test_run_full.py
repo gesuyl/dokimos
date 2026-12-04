@@ -18,12 +18,11 @@ GUEST_IP = "192.168.64.23"
 BUNDLE_ID = "com.example.demo"
 CONTAINER = "/var/mobile/Containers/Data/Application/11111111-2222-3333-4444-555555555555/"
 
-# Fixture drive window: two https flows to one app host (pinning evidence), one
-# http flow to another (cleartext evidence), plus harness traffic that every
-# network check must exclude.
+# Two HTTPS requests, one HTTP request, and the proxy canary.
 DRIVE_FLOWS = [
-    {"host": "api.example.demo", "scheme": "https"},
-    {"host": "api.example.demo", "scheme": "https"},
+    {"host": "api.example.demo", "scheme": "https", "id": "request-a", "status": None},
+    {"host": "api.example.demo", "scheme": "https", "id": "request-a", "status": 200},
+    {"host": "api.example.demo", "scheme": "https", "id": "request-b", "status": None},
     {"host": "legacy.example.demo", "scheme": "http"},
     {"host": CANARY_HOST, "scheme": "http"},
 ]
@@ -244,6 +243,7 @@ def _hermetic(monkeypatch, tmp_path):
 
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(store_mod, "worktree_root", lambda: None)  # CWD fallback in tests
+    monkeypatch.setattr("dokimos.pipeline.run._nat_toward_guest", lambda *_: "192.168.64.1")
 
 
 def _findings(outcome):
@@ -274,11 +274,16 @@ def test_full_run_confirms_dynamic_checks_over_real_check_modules(tmp_path, monk
 
     pinning = by_check["cert-pinning"]
     assert pinning["status"] == "ok"
-    assert any("api.example.demo" in f["title"] for f in pinning["findings"])
+    assert len(pinning["findings"]) == 1
+    assert "api.example.demo" in pinning["findings"][0]["title"]
+    assert pinning["findings"][0]["status"] == "needs-manual-review"
+    assert "HTTPS requests during VM drive: 2" in pinning["findings"][0]["preview"]
 
     cleartext = by_check["cleartext-traffic"]
     assert cleartext["status"] == "ok"
-    assert any("legacy.example.demo" in f["title"] for f in cleartext["findings"])
+    assert len(cleartext["findings"]) == 1
+    assert "legacy.example.demo" in cleartext["findings"][0]["title"]
+    assert cleartext["findings"][0]["status"] == "needs-manual-review"
 
     # --source not passed: source-scan must be SKIPPED (never absent) in the full run too.
     scan = by_check["source-scan"]
@@ -291,7 +296,8 @@ def test_full_run_confirms_dynamic_checks_over_real_check_modules(tmp_path, monk
     root = outcome.run_dir
     assert (root / "evidence" / "storage" / "diff.json").is_file()
     assert (root / "evidence" / "keychain" / "items.json").is_file()
-    assert (root / "evidence" / "network" / "drive-flows.json").is_file()
+    requests = json.loads((root / "evidence" / "network" / "drive-flows.json").read_text())
+    assert requests == DRIVE_FLOWS[1:]
 
 
 def test_drive_abort_skips_dynamic_checks_and_records_inspection_guidance(tmp_path, monkeypatch):
@@ -445,8 +451,8 @@ def test_trust_seam_runs_between_install_and_drive_and_records_outcome(tmp_path,
     assert order == ["install", "drive"]
     assert trust.calls == 1
     recorded = json.loads((outcome.run_dir / "evidence" / "network" / "trust.json").read_text())
-    assert recorded["gui_probe"] == "pass"
-    assert "GUI trust probe: pass" in recorded["system_profile"]
+    assert recorded["gui_probe"] == "HTTPS observed during VM drive; app attribution unavailable"
+    assert "VM HTTPS observation: HTTPS observed during VM drive" in recorded["system_profile"]
     assert recorded["cli_trust"] is True
     assert recorded["canary"] is True
     assert recorded["ca_fingerprint"] == "sha256:stub"
@@ -456,7 +462,7 @@ def test_trust_seam_runs_between_install_and_drive_and_records_outcome(tmp_path,
     assert outcome.report_path.is_file()
 
 
-def test_gui_probe_filled_post_drive_pass_and_fail_arms(tmp_path, monkeypatch):
+def test_gui_probe_records_vm_https_observation(tmp_path, monkeypatch):
     _hermetic(monkeypatch, tmp_path)
 
     def drive_with(flows):
@@ -465,7 +471,6 @@ def test_gui_probe_filled_post_drive_pass_and_fail_arms(tmp_path, monkeypatch):
 
         return _drive
 
-    # fail arm: app http + canary only — nothing decrypted, verdict is fail
     http_only = [
         {"host": "legacy.example.demo", "scheme": "http"},
         {"host": CANARY_HOST, "scheme": "http"},
@@ -474,17 +479,16 @@ def test_gui_probe_filled_post_drive_pass_and_fail_arms(tmp_path, monkeypatch):
         make_ipa(tmp_path), DokimosConfig(), deps=build_deps(drive=drive_with(http_only))
     )
     recorded = json.loads((outcome.run_dir / "evidence" / "network" / "trust.json").read_text())
-    assert recorded["gui_probe"] == "fail: no decrypted app https in the drive window"
-    assert "GUI trust probe: fail" in recorded["system_profile"]
+    assert recorded["gui_probe"] == "no HTTPS observed during VM drive"
+    assert "VM HTTPS observation: no HTTPS observed during VM drive" in recorded["system_profile"]
 
-    # pass arm: one app https flow (decrypted path) flips the verdict
-    with_https = http_only + [{"host": "api.example.demo", "scheme": "https"}]
+    with_https = http_only + [{"host": "background.example.demo", "scheme": "https"}]
     outcome = run_assessment(
         make_ipa(tmp_path), DokimosConfig(), deps=build_deps(drive=drive_with(with_https))
     )
     recorded = json.loads((outcome.run_dir / "evidence" / "network" / "trust.json").read_text())
-    assert recorded["gui_probe"] == "pass"
-    assert "GUI trust probe: pass" in recorded["system_profile"]
+    assert recorded["gui_probe"] == "HTTPS observed during VM drive; app attribution unavailable"
+    assert "VM HTTPS observation: HTTPS observed during VM drive" in recorded["system_profile"]
 
 
 def test_gui_probe_stays_not_run_when_the_drive_aborted(tmp_path, monkeypatch):

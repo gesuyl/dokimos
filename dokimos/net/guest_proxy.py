@@ -210,24 +210,20 @@ def _summarize_system_profile(
         f"served CA {ca_fingerprint}" if ca_fingerprint else "served CA fingerprint unread"
     )
     parts.append(
-        f"GUI trust probe: {gui_probe}"
+        f"VM HTTPS observation: {gui_probe}"
         if gui_probe is not None
-        else "GUI trust probe: not run — the behavioral oracle carries the CA-match verdict"
+        else "VM HTTPS observation: not run"
     )
     return "; ".join(parts)
 
 
-def fill_gui_probe(outcome: TrustOutcome, verdict: str) -> TrustOutcome:
-    """Set the behavioral oracle's verdict, re-deriving `system_profile` so
-    the one-line summary never contradicts the structured field it folds in.
-    The DRIVE consumer (the pipeline run's post-drive section) owns the
-    pass/fail decision — it reads the drive flow window; the install path
-    (no drive) never calls this, so its outcomes keep gui_probe None."""
+def fill_gui_probe(outcome: TrustOutcome, observation: str) -> TrustOutcome:
+    """Record the VM HTTPS observation using the existing trust evidence field."""
     return replace(
         outcome,
-        gui_probe=verdict,
+        gui_probe=observation,
         system_profile=_summarize_system_profile(
-            outcome.profile_state, outcome.ca_fingerprint, verdict
+            outcome.profile_state, outcome.ca_fingerprint, observation
         ),
     )
 
@@ -302,8 +298,7 @@ def read_profile_state(ssh: Any) -> dict[str, str]:
     )
     state["ca_identity"] = (
         "unread: keychain cert rows are encrypted (cenc=3) — the installed "
-        "DER is not statically extractable; the gui_probe behavioral oracle "
-        "carries the CA-match verdict"
+        "DER is not statically extractable"
     )
     return state
 

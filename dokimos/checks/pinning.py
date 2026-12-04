@@ -1,116 +1,63 @@
-"""Assess TLS interception from the app’s captured HTTPS flows."""
+"""Report HTTPS intercepted during the VM drive."""
 
 from __future__ import annotations
 
-import json
-from pathlib import Path
-
 from dokimos.checks.context import CAP_APP, CAP_MITM, CheckContext
 from dokimos.checks.registry import Check
-from dokimos.net.guest_proxy import CANARY_HOST
+from dokimos.checks.traffic import EVIDENCE_REL, vm_hosts_by_scheme, write_drive_evidence
 from dokimos.report.model import Finding
 
-INFRA_HOSTS = {CANARY_HOST, "127.0.0.1", "localhost"}
-
-# Shared with cleartext: both checks analyze the SAME capture window and
-# write the SAME evidence artifact (idempotent double write).
 _NAME = "cert-pinning"
-EVIDENCE_REL = Path("evidence/network/drive-flows.json")
-ARTIFACT = "network/drive-flows.json"
-
-
-def is_app_flow(flow: dict, infra: set[str]) -> bool:
-    """True when the flow's host is the app's: not equal to AND not ending
-    with any infra entry (suffix match drops infra subdomains and the run's
-    NAT-side addressing). A hostless flow is not app traffic."""
-    host = flow.get("host")
-    if not isinstance(host, str):
-        return False
-    return not any(host == entry or host.endswith(entry) for entry in infra)
-
-
-def app_hosts_by_scheme(flows: list[dict], scheme: str) -> dict[str, int]:
-    """Distinct app hosts using `scheme` (first-seen order) → request count."""
-    hosts: dict[str, int] = {}
-    for flow in flows:
-        host = flow.get("host")
-        if (
-            flow.get("scheme") == scheme
-            and isinstance(host, str)
-            and is_app_flow(flow, INFRA_HOSTS)
-        ):
-            hosts[host] = hosts.get(host, 0) + 1
-    return hosts
 
 
 def _run(ctx: CheckContext) -> list[Finding]:
-    flows = ctx.drive_flows or []
-    https_hosts = app_hosts_by_scheme(flows, "https")
-    http_hosts = app_hosts_by_scheme(flows, "http")
+    flows = ctx.drive_requests
+    https_hosts = vm_hosts_by_scheme(flows, "https")
+    http_hosts = vm_hosts_by_scheme(flows, "http")
+    has_observations = bool(https_hosts or http_hosts)
+    if has_observations:
+        write_drive_evidence(ctx.run, flows)
 
     if https_hosts:
-        ctx.run.artifact(ARTIFACT).write_text(json.dumps(flows, indent=2))
         hosts = ", ".join(https_hosts)
         total = sum(https_hosts.values())
-        return [
-            Finding(
-                id="pinning-1",
-                check=_NAME,
-                title=f"No certificate pinning observed on {hosts}",
-                masvs_refs=("MASVS-NETWORK-2",),
-                severity="medium",
-                status="confirmed",
-                evidence=(EVIDENCE_REL,),
-                notes=(
-                    f"{total} https request(s) to {hosts} cleared the mitmproxy request "
-                    "hook during the drive — each flow record exists only after the "
-                    "client completed TLS with the intercepting CA, so no certificate "
-                    "pinning blocked the proxy for these hosts"
-                ),
-                preview=f"https app flows: {total} across {len(https_hosts)} host(s)",
-                mastg_refs=("MASTG-TEST-0385",),
-            )
-        ]
-
-    if http_hosts:
-        ctx.run.artifact(ARTIFACT).write_text(json.dumps(flows, indent=2))
-        return [
-            Finding(
-                id="pinning-https",
-                check=_NAME,
-                title="No interceptable HTTPS observed — CA trust or pinning unproven",
-                masvs_refs=("MASVS-NETWORK-2",),
-                severity="info",
-                status="needs-manual-review",
-                evidence=(EVIDENCE_REL,),
-                notes=(
-                    f"the drive window holds app http flows only (hosts: "
-                    f"{', '.join(http_hosts)}) — no https request reached the proxy's "
-                    "request hook, so custom-CA trust and pinning remain unproven; "
-                    "this is not a clean result. "
-                    "Run the bypass probe (TrustBypassDriver): refusal plus "
-                    "bypass-confirmed traffic is the `pinned` evidence bar."
-                ),
-                preview=f"http-only app hosts: {len(http_hosts)}",
-                mastg_refs=("MASTG-TEST-0385",),
-            )
-        ]
+        finding_id = "pinning-1"
+        title = f"Proxy intercepted HTTPS on {hosts} during VM drive"
+        notes = (
+            f"The proxy observed {total} HTTPS request(s) to {hosts} during the VM drive. "
+            "The capture has no client or process identity. App certificate pinning "
+            "remains unverified."
+        )
+        preview = f"HTTPS requests during VM drive: {total} across {len(https_hosts)} host(s)"
+    elif http_hosts:
+        hosts = ", ".join(http_hosts)
+        finding_id = "pinning-https"
+        title = "No interceptable HTTPS observed during VM drive"
+        notes = (
+            f"The proxy observed HTTP requests to {hosts} during the VM drive. "
+            "App CA trust and certificate pinning remain unverified."
+        )
+        preview = f"HTTP-only hosts during VM drive: {len(http_hosts)}"
+    else:
+        finding_id = "pinning-traffic"
+        title = "No requests observed beyond proxy infrastructure during VM drive"
+        notes = (
+            "The drive window was empty or contained only proxy infrastructure traffic. "
+            "App CA trust and certificate pinning remain unverified."
+        )
+        preview = ""
 
     return [
         Finding(
-            id="pinning-traffic",
+            id=finding_id,
             check=_NAME,
-            title="Drive captured no app traffic",
+            title=title,
             masvs_refs=("MASVS-NETWORK-2",),
             severity="info",
             status="needs-manual-review",
-            evidence=(),
-            notes=(
-                "drive_flows is empty or infrastructure-only — no app request was "
-                "observed, so TLS behavior (CA trust or pinning) was not exercised; "
-                "retry the drive or inspect the app's network usage manually"
-            ),
-            preview="",
+            evidence=(EVIDENCE_REL,) if has_observations else (),
+            notes=notes,
+            preview=preview,
             mastg_refs=("MASTG-TEST-0385",),
         )
     ]
@@ -118,7 +65,7 @@ def _run(ctx: CheckContext) -> list[Finding]:
 
 CHECK = Check(
     name=_NAME,
-    description="Drive-window flow analysis: app https flows through mitm prove no pinning",
+    description="Report intercepted VM HTTPS and leave app certificate pinning for review",
     masvs_refs=("MASVS-NETWORK-2",),
     requires=frozenset({CAP_APP, CAP_MITM}),
     run=_run,

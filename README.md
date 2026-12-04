@@ -52,6 +52,9 @@ uv run dokimos run app.ipa
 uv run dokimos attach <run-dir> --no-shell
 ```
 
+The proxy records HTTP and HTTPS observations during the VM drive. Reports count
+each request once and flag app attribution for manual review.
+
 Use `dokimos env ensure --export` to back up the golden VM. Use
 `dokimos env list` to list VMs and `dokimos env clean` to remove assessment
 clones. Use `dokimos env clean --dry-run` to preview them. Add `--clean` to

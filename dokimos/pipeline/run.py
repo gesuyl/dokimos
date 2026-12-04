@@ -20,12 +20,13 @@ from dokimos.checks.context import (
     CAP_SSH,
     CheckContext,
 )
-from dokimos.checks.pinning import app_hosts_by_scheme
 from dokimos.checks.registry import CHECKS
 from dokimos.checks.runner import run_checks
+from dokimos.checks.traffic import vm_hosts_by_scheme
 from dokimos.config import DokimosConfig, mitm_confdir
 from dokimos.evidence.store import EnvironmentManifest, RunDir, RunStore, fresh_manifest
 from dokimos.net.guest_proxy import fill_gui_probe
+from dokimos.net.store import unique_flows
 from dokimos.pipeline.drive import (
     AmbiguousParse,
     DriveAborted,
@@ -453,16 +454,17 @@ def _run_installed(
                 except (AmbiguousParse, DriveAborted) as exc:
                     _degrade_drive(exc)
 
-                # Use the app’s drive traffic to verify whether GUI TLS reached the proxy.
+                # The capture window has no client or process identity.
                 if trust_outcome is not None and CAP_APP in capabilities:
-                    verdict = (
-                        "pass"
-                        if app_hosts_by_scheme(drive_flows or [], "https")
-                        else "fail: no decrypted app https in the drive window"
+                    observed = vm_hosts_by_scheme(unique_flows(drive_flows or []), "https")
+                    observation = (
+                        "HTTPS observed during VM drive; app attribution unavailable"
+                        if observed
+                        else "no HTTPS observed during VM drive"
                     )
                     run.artifact("network/trust.json").write_text(
                         json.dumps(
-                            _as_dict(fill_gui_probe(trust_outcome, verdict)),
+                            _as_dict(fill_gui_probe(trust_outcome, observation)),
                             indent=2,
                             default=str,
                         )

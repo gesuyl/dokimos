@@ -1,37 +1,35 @@
-"""Report observed HTTP traffic from the app during the drive."""
+"""Report HTTP requests intercepted during the VM drive."""
 
 from __future__ import annotations
 
-import json
-
 from dokimos.checks.context import CAP_APP, CAP_MITM, CheckContext
-from dokimos.checks.pinning import ARTIFACT, EVIDENCE_REL, app_hosts_by_scheme
 from dokimos.checks.registry import Check
+from dokimos.checks.traffic import EVIDENCE_REL, vm_hosts_by_scheme, write_drive_evidence
 from dokimos.report.model import Finding
 
 _NAME = "cleartext-traffic"
 
 
 def _run(ctx: CheckContext) -> list[Finding]:
-    flows = ctx.drive_flows or []
-    hosts = app_hosts_by_scheme(flows, "http")
+    flows = ctx.drive_requests
+    hosts = vm_hosts_by_scheme(flows, "http")
     if not hosts:
         return []
 
-    ctx.run.artifact(ARTIFACT).write_text(json.dumps(flows, indent=2))
+    write_drive_evidence(ctx.run, flows)
     return [
         Finding(
             id=f"cleartext-{n}",
             check=_NAME,
-            title=f"Cleartext HTTP traffic to {host}",
+            title=f"Cleartext HTTP to {host} observed during VM drive",
             masvs_refs=("MASVS-NETWORK-1",),
-            severity="medium",
-            status="confirmed",
+            severity="info",
+            status="needs-manual-review",
             evidence=(EVIDENCE_REL,),
             notes=(
-                f"{count} http request(s) to {host} crossed the network unencrypted "
-                "during the drive — request line, headers, and any body were readable "
-                "at the intercepting proxy"
+                f"The proxy observed {count} cleartext HTTP request(s) to {host} during "
+                "the VM drive. The capture has no client or process identity. App attribution "
+                "requires review."
             ),
             preview=f"http host: {host} requests={count}",
             mastg_refs=("MASTG-TEST-0348",),
@@ -42,7 +40,7 @@ def _run(ctx: CheckContext) -> list[Finding]:
 
 CHECK = Check(
     name=_NAME,
-    description="Drive-window flow analysis: distinct app hosts contacted over plaintext http",
+    description="Report VM cleartext HTTP requests with app attribution left for review",
     masvs_refs=("MASVS-NETWORK-1",),
     requires=frozenset({CAP_APP, CAP_MITM}),
     run=_run,

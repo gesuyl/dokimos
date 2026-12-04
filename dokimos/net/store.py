@@ -4,12 +4,15 @@ from __future__ import annotations
 
 import fnmatch
 import itertools
+import re
 import threading
 import time
 import uuid
 from collections import deque
 from dataclasses import dataclass
 from typing import Any, Protocol
+
+_LEGACY_FLOW_ID = re.compile(r"[0-9a-f]{8,16}")
 
 
 @dataclass(frozen=True)
@@ -60,6 +63,34 @@ class FlowStore:
         return list(window["flows"]) if window else []
 
 
+def unique_flows(flows: list[dict]) -> list[dict]:
+    """Keep the best observation of each identified flow in first-seen order."""
+    unique: list[dict] = []
+    positions: dict[tuple[str | None, ...], int] = {}
+    for flow in flows:
+        flow_id = flow.get("id")
+        if not isinstance(flow_id, str) or not flow_id:
+            unique.append(flow)
+            continue
+
+        # Older captures used a hex memory address, which can be reused after a flow ends.
+        legacy = _LEGACY_FLOW_ID.fullmatch(flow_id) is not None
+        key: tuple[str | None, ...] = (flow_id,)
+        if legacy:
+            key += (flow.get("scheme"), flow.get("host"), flow.get("method"), flow.get("path"))
+
+        position = positions.get(key)
+        has_response = flow.get("status") is not None
+        if position is not None and has_response and unique[position].get("status") is None:
+            unique[position] = flow
+        elif position is None or legacy:
+            # The old addon recorded one request and at most one response per flow.
+            positions[key] = len(unique)
+            unique.append(flow)
+
+    return unique
+
+
 class RuleBook:
     def __init__(self) -> None:
         self._lock = threading.Lock()
@@ -105,7 +136,7 @@ def summarize(flow: _HTTPFlowLike) -> dict:
     request = flow.request
     response = flow.response
     return {
-        "id": f"{id(flow):x}",
+        "id": getattr(flow, "id", None),
         "ts": time.time(),
         "host": request.host,
         "path": request.path,

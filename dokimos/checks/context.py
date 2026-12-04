@@ -12,6 +12,7 @@ from typing import Any
 from dokimos.evidence.store import RunDir
 from dokimos.intake.provenance import Provenance
 from dokimos.intake.strings import extract_strings
+from dokimos.net.store import unique_flows
 
 CAP_IPA = "ipa"
 CAP_APP = "app"
@@ -39,6 +40,10 @@ class CheckContext:
     capabilities: frozenset[str] = frozenset({CAP_IPA})
     source_root: Path | None = None
     sast_exclude: tuple[str, ...] = ()
+
+    @cached_property
+    def drive_requests(self) -> list[dict]:
+        return unique_flows(self.drive_flows or [])
 
     @cached_property
     def binary_data(self) -> bytes:

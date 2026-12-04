@@ -1,4 +1,4 @@
-from dokimos.net.store import FlowStore, RuleBook, summarize
+from dokimos.net.store import FlowStore, RuleBook, summarize, unique_flows
 
 
 def flow(host="api.example.com", path="/v1/x", status=200):
@@ -31,6 +31,51 @@ def test_capture_window_labels_only_flows_inside():
     assert all(f.get("capture") == "login" for f in inside)
 
 
+def test_unique_flows_prefers_responses_and_keeps_first_observation_order():
+    pending = {**flow(status=None), "id": "first"}
+    failed = {**pending, "id": "failed"}
+    response = {**pending, "status": 204, "bytes": 0}
+    another = {**response, "id": "another"}
+    rows = [pending, failed, response, pending, response, another]
+
+    store = FlowStore()
+    token = store.capture_start("report")
+    for row in rows:
+        store.add(row)
+
+    assert store.query() == rows
+    assert store.capture_stop(token) == [{**row, "capture": "report"} for row in rows]
+    assert unique_flows(rows) == [response, failed, another]
+
+
+def test_unique_flows_keeps_rows_with_no_string_id():
+    missing = {key: value for key, value in flow().items() if key != "id"}
+    unknown_ids = [missing, {**missing, "id": ""}, {**missing, "id": None}, {**missing, "id": 1}]
+
+    assert unique_flows(unknown_ids * 2) == unknown_ids * 2
+
+
+def test_unique_flows_preserves_reused_legacy_memory_ids():
+    request = {**flow(status=None), "id": "1066aab00"}
+    first = {**request, "status": 200}
+    other_path = {**request, "path": "/v1/y"}
+    second = {**request, "status": 404}
+
+    assert unique_flows([request, other_path, first, request, second]) == [
+        first,
+        other_path,
+        second,
+    ]
+
+
+def test_unique_flows_retains_unanswered_request_before_legacy_id_reuse():
+    failed = {**flow(status=None), "id": "1066aab00"}
+    request = {**failed, "ts": 2.0}
+    response = {**request, "status": 200, "ts": 3.0}
+
+    assert unique_flows([failed, request, response]) == [failed, response]
+
+
 def test_rulebook_once_rules_fire_once():
     rules = RuleBook()
     rule = rules.add_mock("*attest*", status=200, body='{"ok":true}', once=True)
@@ -47,9 +92,12 @@ def test_summarize_includes_scheme():
         status_code, content = 502, b""
 
     class Flow:
+        id = "d747602f-d5d0-41a6-a469-8a6215611b88"
         request, response = Req(), Resp()
 
-    assert summarize(Flow())["scheme"] == "https"
+    summary = summarize(Flow())
+    assert summary["scheme"] == "https"
+    assert summary["id"] == Flow.id
 
 
 def test_summarize_defaults_scheme_to_http_when_absent():

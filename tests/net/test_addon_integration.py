@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 from dokimos.net.control import MitmController
+from dokimos.net.store import unique_flows
 
 LOOPBACK = "127.0.0.1"
 ADDON = Path(__file__).resolve().parents[2] / "dokimos/net/addon_script.py"
@@ -127,6 +128,10 @@ def test_flows_and_mocks_end_to_end(stack):
         response = _get_through_proxy(listen_port, f"http://{LOOPBACK}:{origin_port}/")
     assert response == (200, b"origin-payload")
     assert any(flow["host"] == LOOPBACK and flow["path"] == "/" for flow in capture.flows())
+    requests = unique_flows(capture.flows())
+    assert len(requests) == 1
+    assert requests[0]["status"] == 200
+    assert requests[0]["bytes"] == len(response[1])
 
     url = f"http://{LOOPBACK}:{origin_port}/mock"
     ctl.add_mock(pattern=url, status=418, body='{"mocked":true}')
@@ -142,3 +147,4 @@ def test_failed_flows_are_recorded(stack):
         status, _ = _get_through_proxy(listen_port, f"http://{LOOPBACK}:{origin_port}/failed")
     assert status == 502
     assert any(flow["host"] == LOOPBACK and flow["path"] == "/failed" for flow in capture.flows())
+    assert len(unique_flows(capture.flows())) == 1
