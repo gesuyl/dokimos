@@ -41,19 +41,50 @@ class Hit:
     matched_text: str  # the original (unblanked) line, stripped
 
 
+_LITERAL_START = re.compile(r'(#+)?("""|")')
+
+
+@dataclass(frozen=True)
+class _StringLiteral:
+    end: str
+    escape: str
+
+
 def blank_swift_comments(text: str) -> str:
-    """Replace // and (nested) /* */ comments with spaces; keep newlines so
-    offsets map 1:1 to the original. A // preceded by ':' is NOT a comment
-    (URL scheme separator — http:// literals must survive). String literals
-    are otherwise NOT tracked (accepted limitation; rules know)."""
+    """Blank comments while preserving line positions and string literals."""
     out: list[str] = []
     i, n = 0, len(text)
-    depth = 0  # block-comment nesting (Swift block comments nest)
+    depth = 0
+    # Interpolations use the code lexer again until their parentheses close.
+    frames: list[_StringLiteral | int] = []
     while i < n:
         ch = text[i]
         nxt = text[i + 1] if i + 1 < n else ""
-        prev = text[i - 1] if i > 0 else ""
-        if depth == 0 and ch == "/" and nxt == "/" and prev != ":":
+        frame = frames[-1] if frames else None
+        if isinstance(frame, _StringLiteral):
+            if text.startswith(frame.escape, i):
+                end = i + len(frame.escape) + 1
+                out.append(text[i:end])
+                if text[end - 1 : end] == "(":
+                    frames.append(1)
+                i = end
+            elif text.startswith(frame.end, i):
+                out.append(frame.end)
+                i += len(frame.end)
+                frames.pop()
+            else:
+                out.append(ch)
+                i += 1
+            continue
+        if depth == 0 and (ch == '"' or (ch == "#" and (i == 0 or text[i - 1] != "#"))):
+            opener = _LITERAL_START.match(text, i)
+            if opener is not None:
+                hashes = opener[1] or ""
+                frames.append(_StringLiteral(opener[2] + hashes, "\\" + hashes))
+                out.append(opener[0])
+                i = opener.end()
+                continue
+        if depth == 0 and ch == "/" and nxt == "/":
             while i < n and text[i] != "\n":
                 out.append(" ")
                 i += 1
@@ -73,6 +104,14 @@ def blank_swift_comments(text: str) -> str:
             out.append("\n" if ch == "\n" else " ")
             i += 1
         else:
+            if isinstance(frame, int):
+                if ch == "(":
+                    frames[-1] = frame + 1
+                elif ch == ")":
+                    if frame == 1:
+                        frames.pop()
+                    else:
+                        frames[-1] = frame - 1
             out.append(ch)
             i += 1
     return "".join(out)
@@ -82,7 +121,13 @@ def _compile(patterns: tuple[str, ...]) -> list[re.Pattern[str]]:
     return [re.compile(p) for p in patterns]
 
 
-def scan(root: Path, files: Sequence[Path], rules: Sequence[Rule]) -> list[Hit]:
+def scan(
+    root: Path,
+    files: Sequence[Path],
+    rules: Sequence[Rule],
+    *,
+    unreadable: list[Path] | None = None,
+) -> list[Hit]:
     compiled = [
         (rule, _compile(rule.any_of), _compile(rule.all_of), _compile(rule.unless_any))
         for rule in rules
@@ -92,7 +137,9 @@ def scan(root: Path, files: Sequence[Path], rules: Sequence[Rule]) -> list[Hit]:
         try:
             original = path.read_text(encoding="utf-8", errors="replace")
         except OSError:
-            continue  # counted by the caller's inventory; engine is pure
+            if unreadable is not None:
+                unreadable.append(path)
+            continue
         source_lines = original.splitlines()
         blanked = blank_swift_comments(original)
         blanked_lines = blanked.splitlines()

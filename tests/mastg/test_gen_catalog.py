@@ -56,7 +56,7 @@ def _write_repo(root: Path) -> Path:
     return root
 
 
-def test_build_catalog_extracts_fields_and_canonical_urls(tmp_path):
+def test_build_catalog_extracts_fields_and_revision_pinned_urls(tmp_path):
     repo = _write_repo(tmp_path / "mastg")
     cat = build_catalog(
         repo, source_commit="deadbeefcafe", generated_utc="2026-09-01T00:00:00+00:00"
@@ -70,7 +70,7 @@ def test_build_catalog_extracts_fields_and_canonical_urls(tmp_path):
     ]
     first = cat["tests"][0]
     assert first["category"] == "MASVS-STORAGE"
-    assert first["url"].startswith("https://github.com/OWASP/mastg/blob/master/")
+    assert first["url"].startswith("https://github.com/OWASP/mastg/blob/deadbeefcafe/")
     assert first["url"].endswith("tests-beta/ios/MASVS-STORAGE/MASTG-TEST-0215.md")
     assert "prose" not in str(first)  # license rule: no MASTG prose leaves the repo
 

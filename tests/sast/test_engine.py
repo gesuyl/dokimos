@@ -27,16 +27,33 @@ def test_block_comments_nest_swift_style():
     assert "outer" not in out and "still comment" not in out and "let a = 1" in out
 
 
-def test_slash_inside_string_is_blanked_except_url_schemes():
-    # Documented limitation: string literals are not tracked — a bare // inside
-    # one is blanked — EXCEPT the :// URL separator, which must survive or the
-    # hardcoded-http-urls rule could never fire on its exact target.
+def test_comments_inside_literals_are_preserved():
     out = blank_swift_comments('let s = "a//b"')
-    assert "a//b" not in out
+    assert "a//b" in out
     out = blank_swift_comments('let u = "http://api.test/x"')
     assert "http://api.test/x" in out
     out = blank_swift_comments("// comment http://api.test/x")
     assert "api.test" not in out  # a REAL comment still blanks entirely
+
+
+@pytest.mark.parametrize("literal", ['"/*"', '#"/* "#', '"""\n/*\n"""', r'"escaped \" /*"'])
+def test_literal_comment_marker_does_not_hide_later_code(literal):
+    source = f"let example = {literal}\nlet visible = 1 // actual comment"
+    cleaned = blank_swift_comments(source)
+
+    assert len(cleaned) == len(source)
+    assert cleaned.count("\n") == source.count("\n")
+    assert "let visible = 1" in cleaned
+    assert "actual comment" not in cleaned
+
+
+def test_nested_literal_in_interpolation_does_not_hide_later_code():
+    source = r'let example = "result \("/*")"' + "\nlet visible = 1 // actual comment"
+    cleaned = blank_swift_comments(source)
+
+    assert len(cleaned) == len(source)
+    assert "let visible = 1" in cleaned
+    assert "actual comment" not in cleaned
 
 
 def test_rule_requires_any_of_or_all_of():

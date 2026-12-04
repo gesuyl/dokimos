@@ -1,9 +1,8 @@
 # Dokimos
 
-Dokimos assesses iOS app packages and produces evidence-backed findings mapped
-to OWASP MASVS and MASTG. Static checks run without a VM. Full assessments use
-a fresh clone of a pinned vphone-cli VM. An MCP server exposes the same
-assessment and evidence tools to clients.
+Dokimos assesses iOS apps and produces evidence-backed findings mapped to
+OWASP MASVS and MASTG. Run static checks from an IPA, use vphone-cli for VM
+assessments, or connect through MCP.
 
 ## Static quickstart
 
@@ -17,20 +16,17 @@ uv sync --locked
 uv run dokimos run app.ipa --static-only
 ```
 
-Replace `app.ipa` with the path to your app package. The command prints
-the paths to the Markdown report and JSON findings. See an
-[example finding](examples/static-report.md) from the synthetic fixture.
-On a Mac with Xcode and XcodeGen, `make fixture-static` builds and
-assesses that fixture.
+- Add `--source ./app-source` to scan Swift source.
+- Run `uv run dokimos intake app.ipa` to check package provenance.
+- Run `uv run dokimos coverage` to see the configured MASTG mappings.
 
-Use `uv run dokimos intake app.ipa` to check package provenance. Add
-`--source ./app-source` to the static assessment to include source checks.
-Run `uv run dokimos coverage` to see the MASTG coverage matrix.
+The report shows which checks ran and what they inspected. Static scans exit
+with status `2` when the scan is incomplete and still save the report. See the
+[example finding](examples/static-report.md).
 
-Reports and evidence are written under `runs/`. Evidence may contain
-credentials, personal information, or app binaries. Keep it local and redact
-any excerpts before sharing them. App Store packages with FairPlay-encrypted
-executables are currently unsupported.
+Reports, JSON findings, and evidence are saved under `runs/`. Keep evidence
+local and redact it before sharing. FairPlay-encrypted executables are
+unsupported.
 
 ## VM requirements
 
@@ -40,9 +36,8 @@ executables are currently unsupported.
   iPhone17,3, and the `jb` variant.
 - One running VM at a time.
 
-Run `uv run dokimos preflight` to validate the host. If preflight flags
-amfidont, run `sudo -b scripts/amfidont_supervisor.sh` from the checkout
-and rerun preflight.
+Run `uv run dokimos preflight` first. If it flags amfidont, run
+`sudo -b scripts/amfidont_supervisor.sh` from the checkout and rerun preflight.
 
 ## Run with a VM
 
@@ -52,64 +47,38 @@ uv run dokimos run app.ipa
 uv run dokimos attach <run-dir> --no-shell
 ```
 
-The proxy records HTTP and HTTPS observations during the VM drive. Reports count
-each request once and flag app attribution for manual review.
+Proxy observations cover the VM drive window. App attribution requires review.
 
-Use `dokimos env ensure --export` to back up the golden VM. Use
-`dokimos env list` to list VMs and `dokimos env clean` to remove assessment
-clones. Use `dokimos env clean --dry-run` to preview them. Add `--clean` to
-a run to remove its clone after success.
+- Use `dokimos env list` to list VMs and `dokimos env ensure --export` to back
+  up the golden VM.
+- Add `--clean` to a run to remove its clone after success. Use
+  `dokimos env clean` for existing clones and add `--dry-run` to preview.
+- Use `dokimos env clean --runs --keep 30` to prune older run directories.
+  Add `--dry-run` to preview or put a `PINNED` file in a run directory to keep it.
 
-`dokimos env clean --runs --keep 30` prunes older evidence directories.
-Add `--dry-run` to preview the removals, or place a `PINNED` file in a run
-directory to keep it. Pruning can run when the store is idle.
-
-For repeated assessments of the same IPA, prepare a local VM template once:
-
-```sh
-uv run dokimos env prepare-app app.ipa
-uv run dokimos run app.ipa --reuse-template
-```
-
-Use `dokimos install app.ipa --reuse-template` for install and traffic
-verification only. Add `--allow-unsigned` for unsigned fixtures. The
-template is a stopped VM bundle in the local vphone library, keyed by the IPA's
-SHA-256. A match with a registered app records `template` as the install
-route in the run manifest. A missing template or registration uses the
-regular install path. Each run gets its own clone, so `--clean` can remove
-that clone and the template remains available for later runs. Use
-`vphone-cli vm list` to find template names for local removal.
-
-To install onto an already running assessment VM, use
-`dokimos install app.ipa --vm <name>`. TrollStore installs on guests with
-at least eight minutes of uptime can skip the post-install wait if
-registration is confirmed.
+For repeated assessments of the same IPA, run `dokimos env prepare-app app.ipa`
+once. Add `--reuse-template` to `run` or `install` to clone the saved template.
+If the template is unavailable, Dokimos uses the regular install path.
+Use `dokimos install app.ipa --vm <name>` to install on a running VM, and
+`--allow-unsigned` for unsigned fixtures.
 
 ## MCP
 
-Use `uv run dokimos mcp` as a stdio server from the checkout. The tools expose
-assessment status, findings, VM interaction, and playbook lookup. Poll an
-asynchronous run or install using its status tool. Use `vm_rebind` to reconnect
-to an existing session.
+Start the stdio server with `uv run dokimos mcp`. Use the status tools to
+poll an asynchronous run or install, and `vm_rebind` to reconnect.
 
-`vm_capture(collector, name)` replaces the `command` argument with two
-choices. Use `os_arch` for the guest OS and architecture or `disk_capacity`
-for root filesystem capacity. The tool returns an exit status and a run-relative
-evidence path. For app-specific evidence, review existing run artifacts with
-the operator. Cite relevant artifacts for a `needs-manual-review` finding or
-use `agent_notes` to hand off a review when no relevant artifacts are available.
+`vm_capture(collector, name)` accepts `os_arch` or `disk_capacity` and returns
+a run-relative evidence path. Use existing run artifacts for app-specific
+evidence and `agent_notes` to hand off manual review.
 
 ## Develop and verify
 
-- `make test` runs the automated test suite.
-- `make lint` checks lint, formatting, and types.
-- `make fixture-static` builds the [synthetic fixture](fixtures/README.md)
-  and checks its static findings. It requires Xcode and XcodeGen.
-- `make fixture-run` exercises the fixture on the configured VM host and
-  verifies its findings and evidence.
+- `make test` and `make lint` run the CI checks.
+- `make fixture-static` builds and scans the [synthetic fixture](fixtures/README.md).
+  It requires Xcode and XcodeGen.
+- `make fixture-run` verifies the fixture on the configured VM host.
 
-See the [contributor instructions](AGENTS.md). To regenerate the
-OWASP index from a local MASTG checkout, run
+See the [contributor instructions](AGENTS.md). Regenerate the OWASP index with
 `uv run python scripts/gen_mastg_catalog.py --repo /path/to/mastg`.
 
 Dokimos code is available under the [MIT License](LICENSE).

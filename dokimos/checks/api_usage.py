@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Sequence
 from dataclasses import dataclass
+from itertools import chain
 from pathlib import Path
 
 from dokimos.checks.context import CAP_IPA, CheckContext
 from dokimos.checks.registry import Check
 from dokimos.evidence.redact import fingerprint, redact
+from dokimos.intake.strings import extract_strings
 from dokimos.report.model import Finding, Severity
 
 _NAME = "api-usage-scan"
@@ -80,8 +83,7 @@ CATEGORIES: tuple[tuple[str, str, str, str, Severity, tuple[Indicator, ...]], ..
 )
 
 
-def _run(ctx: CheckContext) -> list[Finding]:
-    strings = ctx.binary_strings
+def _scan_strings(strings: Sequence[tuple[int, str]]) -> list[dict]:
     hits: list[dict] = []
     for key, _title, _mastg, _masvs, _sev, indicators in CATEGORIES:
         for indicator in indicators:
@@ -97,27 +99,45 @@ def _run(ctx: CheckContext) -> list[Finding]:
                         }
                     )
                     break  # first occurrence per needle is enough as a lead
-    ctx.run.artifact("api-usage/hits.json").write_text(json.dumps(hits, indent=2))
+    return hits
+
+
+def _run(ctx: CheckContext) -> list[Finding]:
+    bundled_strings = (
+        (component.archive_path, extract_strings(component.binary_path.read_bytes()))
+        for component in ctx.bundle_components
+    )
+    sources = chain(((None, ctx.binary_strings),), bundled_strings)
+    all_hits = []
     findings: list[Finding] = []
-    for key, title, mastg_ref, masvs_ref, severity, _indicators in CATEGORIES:
-        rows = [h for h in hits if h["category"] == key]
-        if not rows:
-            continue
-        notes = "; ".join(f"{h['needle']} @ {h['offset']:#x}" for h in rows)
-        findings.append(
-            Finding(
-                id=f"api-usage-{key}-1",
-                check=_NAME,
-                title=f"{title.capitalize()}: {len(rows)} indicator(s) in the binary",
-                masvs_refs=(masvs_ref,),
-                mastg_refs=(mastg_ref,),
-                severity=severity,
-                status="needs-manual-review",
-                evidence=(Path(_EVIDENCE),),
-                notes=f"heuristic lead, triage manually: {notes}",
-                preview="",
+    for index, (archive_path, strings) in enumerate(sources):
+        hits = _scan_strings(strings)
+        if archive_path is not None:
+            for hit in hits:
+                hit["archive_path"] = archive_path
+        all_hits.extend(hits)
+        for key, title, mastg_ref, masvs_ref, severity, _indicators in CATEGORIES:
+            rows = [h for h in hits if h["category"] == key]
+            if not rows:
+                continue
+            notes = ", ".join(f"{h['needle']} @ {h['offset']:#x}" for h in rows)
+            source = f"Archive member {archive_path}. " if archive_path is not None else ""
+            suffix = f"component-{index}" if archive_path is not None else "1"
+            findings.append(
+                Finding(
+                    id=f"api-usage-{key}-{suffix}",
+                    check=_NAME,
+                    title=f"{title.capitalize()} ({len(rows)} indicator(s) in the binary)",
+                    masvs_refs=(masvs_ref,),
+                    mastg_refs=(mastg_ref,),
+                    severity=severity,
+                    status="needs-manual-review",
+                    evidence=(Path(_EVIDENCE),),
+                    notes=f"{source}Heuristic indicators for manual review include {notes}.",
+                    preview="",
+                )
             )
-        )
+    ctx.run.artifact("api-usage/hits.json").write_text(json.dumps(all_hits, indent=2))
     return findings
 
 

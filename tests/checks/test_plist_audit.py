@@ -2,6 +2,8 @@
 import json
 import plistlib
 
+import pytest
+
 from dokimos.checks.context import CAP_IPA, CheckContext
 from dokimos.checks.plist_audit import CHECK
 from dokimos.evidence.store import RunStore
@@ -53,6 +55,8 @@ def test_ats_arbitrary_loads_is_medium_confirmed(tmp_path):
     assert len(findings) == 1
     assert findings[0].severity == "medium" and findings[0].status == "confirmed"
     assert "ATS" in findings[0].title
+    assert findings[0].mastg_refs == ("MASTG-TEST-0322", "MASTG-TEST-0342")
+    assert "outside NSExceptionDomains" in findings[0].notes
 
 
 # plistlib.dumps sorts dict keys, so a dict-built plist cannot exercise
@@ -105,8 +109,9 @@ def test_ats_exception_domains_sorted_per_domain_findings(tmp_path):
     assert all(f.severity == "medium" and f.status == "confirmed" for f in findings)
     assert "alpha.example.com" in findings[0].title
     assert "zulu.example.com" in findings[1].title
-    assert findings[0].notes == "NSExceptionDomains['alpha.example.com']"
-    assert findings[1].notes == "NSExceptionDomains['zulu.example.com']"
+    assert "NSExceptionDomains['alpha.example.com']" in findings[0].notes
+    assert "NSExceptionDomains['zulu.example.com']" in findings[1].notes
+    assert all(f.mastg_refs == ("MASTG-TEST-0322",) for f in findings)
     assert "clean.example.com" not in findings[0].title + findings[1].title
 
 
@@ -232,3 +237,88 @@ def test_url_type_roles_in_inventory(tmp_path):
     inv = next(f for f in findings if f.id == "plist-inventory")
     assert "vulnfixture" in inv.notes and "Editor" in inv.notes
     assert "universal links" in inv.notes
+
+
+def test_fine_grained_key_overrides_the_global_ats_setting_even_when_false(tmp_path):
+    ats = {"NSAllowsArbitraryLoads": True, "NSAllowsArbitraryLoadsInWebContent": False}
+    assert CHECK.run(_ctx(tmp_path, {"NSAppTransportSecurity": ats})) == []
+
+
+def test_scoped_ats_cleartext_findings_cover_web_media_and_local(tmp_path):
+    ats = {
+        "NSAllowsArbitraryLoads": True,
+        "NSAllowsArbitraryLoadsInWebContent": True,
+        "NSAllowsArbitraryLoadsForMedia": True,
+        "NSAllowsLocalNetworking": True,
+    }
+    findings = CHECK.run(_ctx(tmp_path, {"NSAppTransportSecurity": ats}))
+    assert len(findings) == 3
+    assert all(f.mastg_refs == ("MASTG-TEST-0322",) for f in findings)
+    assert any("WebViews" in f.title for f in findings)
+    assert any("AVFoundation" in f.title for f in findings)
+    assert any("local networking" in f.title for f in findings)
+
+
+def test_ats_minimum_tls_and_forward_secrecy_are_separate_from_cleartext(tmp_path):
+    ats = {
+        "NSExceptionDomains": {
+            "legacy.example.test": {
+                "NSExceptionMinimumTLSVersion": "TLSv1.1",
+                "NSExceptionRequiresForwardSecrecy": False,
+                "NSIncludesSubdomains": True,
+            },
+            "modern.example.test": {
+                "NSExceptionMinimumTLSVersion": "TLSv1.2",
+                "NSExceptionRequiresForwardSecrecy": True,
+            },
+        },
+    }
+    findings = CHECK.run(_ctx(tmp_path, {"NSAppTransportSecurity": ats}))
+    assert len(findings) == 1
+    assert findings[0].mastg_refs == ("MASTG-TEST-0342",)
+    assert "TLSv1.1" in findings[0].notes and "forward secrecy" in findings[0].notes
+    assert "subdomains" in findings[0].notes
+
+
+@pytest.mark.parametrize(
+    ("ats", "setting"),
+    [
+        (["NSAllowsArbitraryLoads"], "NSAppTransportSecurity"),
+        ({"NSAllowsArbitraryLoads": 1}, "NSAllowsArbitraryLoads"),
+        ({"NSAllowsArbitraryLoadsInWebContent": "YES"}, "NSAllowsArbitraryLoadsInWebContent"),
+        ({"NSExceptionDomains": "wrong shape"}, "NSExceptionDomains"),
+        ({"NSExceptionDomains": {"example.test": "wrong shape"}}, "example.test"),
+        (
+            {"NSExceptionDomains": {"example.test": {"NSExceptionRequiresForwardSecrecy": 0}}},
+            "NSExceptionRequiresForwardSecrecy",
+        ),
+    ],
+)
+def test_ats_surfaces_malformed_values(tmp_path, ats, setting):
+    from dokimos.checks.runner import run_checks
+
+    [outcome] = run_checks((CHECK,), _ctx(tmp_path, {"NSAppTransportSecurity": ats}))
+    assert outcome.status == "errored"
+    assert outcome.reason is not None and setting in outcome.reason
+
+
+def test_extension_ats_finding_has_distinct_evidence(tmp_path):
+    from dataclasses import replace
+
+    from dokimos.intake.extract import BundleComponent
+
+    ctx = _ctx(tmp_path, {"NSAppTransportSecurity": {"NSAllowsArbitraryLoads": True}})
+    extension = ctx.plist_path.with_name("Share.plist")
+    extension.write_bytes(
+        plistlib.dumps({"NSAppTransportSecurity": {"NSAllowsArbitraryLoads": True}})
+    )
+    binary = extension.with_name("Share")
+    binary.write_bytes(b"synthetic extension strings")
+    member = "Payload/App.app/PlugIns/Share.appex/Share"
+    ctx = replace(ctx, bundle_components=(BundleComponent("extension", member, binary, extension),))
+
+    main, scoped = CHECK.run(ctx)
+    assert main.id == "plist-ats-1"
+    assert scoped.id == "plist-ats-1-extension-1" and member in scoped.title
+    assert scoped.evidence != main.evidence
+    assert (ctx.run.root / scoped.evidence[0]).is_file()

@@ -38,3 +38,32 @@ def test_fat_binary_scans_all_slices():
 def test_no_encryption_info_returns_minus_one():
     header = struct.pack("<IIIIIIII", MH_MAGIC_64, 0x0100000C, 0, 0, 0, 0, 0, 0)
     assert parse_cryptid(header) == -1
+
+
+def test_validate_macho_rejects_malformed_and_unsupported_input():
+    import pytest
+
+    from dokimos.intake.macho import validate_macho
+
+    thin = build_thin(1)
+    validate_macho(thin)
+    for binary in (
+        b"not Mach-O",
+        thin[:30],
+        thin[:50],
+        thin[:4] + struct.pack("<I", 0x01000007) + thin[8:],
+        thin[:36] + struct.pack("<I", 0) + thin[40:],
+        struct.pack(">II", 0xCAFEBABE, 2),
+        struct.pack(">IIIIIII", 0xCAFEBABE, 1, 0x0100000C, 0, 28, len(thin), 0) + thin[:-1],
+    ):
+        with pytest.raises(ValueError):
+            validate_macho(binary)
+
+
+def test_validate_macho_accepts_fat64_and_reads_encryption():
+    from dokimos.intake.macho import validate_macho
+
+    thin = build_thin(2)
+    fat = struct.pack(">IIIIQQII", 0xCAFEBABF, 1, 0x0100000C, 0, 40, len(thin), 0, 0) + thin
+    validate_macho(fat)
+    assert parse_cryptid(fat) == 2

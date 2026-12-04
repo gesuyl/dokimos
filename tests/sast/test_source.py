@@ -75,6 +75,39 @@ def test_source_commit_none_outside_git(tmp_path):
     assert record_source_commit(tmp_path) is None
 
 
+def test_source_symlink_outside_checkout_is_skipped(tmp_path):
+    root = tmp_path / "source"
+    root.mkdir()
+    outside = tmp_path / "Outside.swift"
+    outside.write_text("let hidden = 1")
+    (root / "Linked.swift").symlink_to(outside)
+
+    inventory = enumerate_sources(root)
+    assert inventory.files == ()
+    assert inventory.unreadable_skipped == 1
+
+
+def test_unreadable_directory_is_counted_even_with_readable_source(tmp_path):
+    plain = tmp_path / "Plain.swift"
+    plain.write_text("let x = 1")
+    locked = tmp_path / "Locked"
+    locked.mkdir()
+    (locked / "Nested.swift").write_text("let y = 2")
+    locked.chmod(0)
+    try:
+        try:
+            list(locked.iterdir())
+        except PermissionError:
+            pass
+        else:
+            pytest.skip("mode-000 directory is still readable")
+        inventory = enumerate_sources(tmp_path)
+        assert inventory.files == (plain,)
+        assert inventory.unreadable_dirs_skipped == 1
+    finally:
+        locked.chmod(0o755)
+
+
 def test_source_commit_in_git_repo(tmp_path):
     for cmd in (
         ["git", "init", "-q"],

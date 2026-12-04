@@ -1,6 +1,7 @@
 import json
 
 from dokimos.checks.context import CAP_IPA, CAP_SOURCE, CheckContext
+from dokimos.checks.runner import run_checks
 from dokimos.checks.source_scan import CHECK
 from dokimos.evidence.store import RunStore
 
@@ -71,11 +72,26 @@ def test_low_entropy_secret_candidate_filtered_out(tmp_path):
 
 
 def test_empty_source_records_zero_files_visible(tmp_path):
-    ctx = _ctx(tmp_path, {})
-    findings = CHECK.run(ctx)
-    assert findings == []
+    ctx = _ctx(tmp_path, {"App/OnlyObjectiveC.m": "#import <Foundation/Foundation.h>"})
+    [outcome] = run_checks((CHECK,), ctx)
+    assert outcome.status == "skipped"
+    assert "No Swift files" in outcome.reason
+    assert outcome.findings == ()
     data = json.loads((ctx.run.root / "evidence/source-scan/hits.json").read_text())
     assert data["files_scanned"] == 0
+
+
+def test_safari_controller_and_normal_navigation_are_not_misclassified(tmp_path):
+    ctx = _ctx(
+        tmp_path,
+        {
+            "App/Browser.swift": """
+        let view = SFSafariViewController(url: url)
+        func decidePolicyFor() { handler(.allow) }
+    """
+        },
+    )
+    assert CHECK.run(ctx) == []
 
 
 def test_excluded_dirs_not_scanned(tmp_path):

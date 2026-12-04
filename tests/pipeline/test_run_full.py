@@ -12,6 +12,7 @@ from dokimos.net.guest_proxy import CANARY_HOST
 from dokimos.pipeline.drive import AmbiguousParse, DriveResult
 from dokimos.pipeline.install import InstallAborted, InstallOutcome
 from dokimos.pipeline.run import RunAborted, RunDeps, run_assessment
+from tests.intake.test_macho import build_thin
 
 VM_NAME = "assess-demo-1"
 GUEST_IP = "192.168.64.23"
@@ -42,7 +43,7 @@ def make_ipa(tmp_path: Path) -> Path:
             "Payload/Demo.app/Info.plist",
             plistlib.dumps({"CFBundleIdentifier": BUNDLE_ID, "CFBundleExecutable": "DemoApp"}),
         )
-        zf.writestr("Payload/Demo.app/DemoApp", b"\xcf\xfa\xed\xfe" + b"\x00" * 28)
+        zf.writestr("Payload/Demo.app/DemoApp", build_thin(0))
     return ipa
 
 

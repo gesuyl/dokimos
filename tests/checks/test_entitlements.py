@@ -72,6 +72,8 @@ def test_profile_expiry_and_bundle_mismatch(tmp_path):
     assert by_id["entitlements-profile-expired"].status == "confirmed"
     assert by_id["entitlements-bundle-mismatch"].status == "confirmed"
     assert "com.other.bundle" in by_id["entitlements-bundle-mismatch"].notes
+    assert by_id["entitlements-profile-expired"].mastg_refs == ()
+    assert by_id["entitlements-bundle-mismatch"].mastg_refs == ()
 
 
 def test_profile_expiry_with_tz_aware_date_confirms(tmp_path):
@@ -119,3 +121,70 @@ def test_profile_app_id_matches_the_complete_bundle_id(tmp_path, app_id, mismatc
     findings = CHECK.run(ctx)
     assert ("entitlements-bundle-mismatch" in {f.id for f in findings}) == mismatch
     assert "entitlements-inventory" in {f.id for f in findings}
+
+
+def test_profile_only_debug_allowance_requires_manual_review(tmp_path):
+    from tests.intake.test_macho_signed import _signed_macho
+
+    profile = ProfileInfo("Dev", "Example", None, True, False, 1)
+    findings = CHECK.run(_ctx(tmp_path, _signed_macho(None), profile=profile))
+    debug = next(f for f in findings if f.id == "entitlements-debuggable")
+    assert debug.status == "needs-manual-review"
+    assert "profile" in debug.notes and "signed" in debug.notes
+    assert debug.mastg_refs == ("MASTG-TEST-0261",)
+    assert not any("MASTG-TEST-0362" in f.mastg_refs for f in findings)
+
+
+def test_capability_justification_requires_manual_review(tmp_path):
+    from tests.intake.test_macho_signed import _signed_macho
+
+    binary = _signed_macho({"com.apple.security.application-groups": ["group.example.app"]})
+    findings = CHECK.run(_ctx(tmp_path, binary))
+    capability = next(f for f in findings if "MASTG-TEST-0362" in f.mastg_refs)
+    assert capability.status == "needs-manual-review"
+    assert "com.apple.security.application-groups" in capability.notes
+    inventory = next(f for f in findings if f.id == "entitlements-inventory")
+    assert inventory.status == "confirmed" and inventory.mastg_refs == ()
+
+
+def test_debug_flag_requires_a_true_signed_boolean(tmp_path):
+    from tests.intake.test_macho_signed import _signed_macho
+
+    binary = _signed_macho({"get-task-allow": "false"})
+    findings = CHECK.run(_ctx(tmp_path, binary))
+    assert not any(f.id == "entitlements-debuggable" for f in findings)
+
+
+def test_der_only_entitlements_are_reported_as_unreviewed(tmp_path):
+    from tests.intake.test_macho_signed import _signed_macho
+
+    ctx = _ctx(tmp_path, _signed_macho(None, der_only=True))
+    findings = CHECK.run(ctx)
+    unreviewed = next(f for f in findings if f.id == "entitlements-unreviewed")
+    assert unreviewed.status == "needs-manual-review"
+    assert "DER" in unreviewed.notes
+    evidence = json.loads((ctx.run.root / "evidence/entitlements/inventory.json").read_text())
+    assert "DER" in evidence["entitlements_issue"]
+
+
+def test_extension_entitlements_have_independent_evidence_and_no_main_profile(tmp_path):
+    from dataclasses import replace
+
+    from dokimos.intake.extract import BundleComponent
+    from tests.intake.test_macho_signed import _signed_macho
+
+    profile = ProfileInfo("Dev", "Example", None, True, False, 1)
+    ctx = _ctx(tmp_path, _signed_macho(None), profile=profile)
+    extension = ctx.binary_path.with_name("Share")
+    extension.write_bytes(_signed_binary())
+    member = "Payload/App.app/PlugIns/Share.appex/Share"
+    ctx = replace(ctx, bundle_components=(BundleComponent("extension", member, extension, None),))
+
+    findings = {f.id: f for f in CHECK.run(ctx)}
+    assert findings["entitlements-debuggable"].status == "needs-manual-review"
+    debug = findings["entitlements-debuggable-extension-1"]
+    assert debug.status == "confirmed" and member in debug.title
+    assert debug.evidence != findings["entitlements-debuggable"].evidence
+    inventory = json.loads((ctx.run.root / debug.evidence[0]).read_text())
+    assert inventory["profile"] is None
+    assert inventory["entitlements"]["get-task-allow"] is True

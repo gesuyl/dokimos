@@ -32,7 +32,9 @@ def test_committed_catalog_entries_are_wellformed():
     assert len(set(ids)) == len(ids), "duplicate test ids in catalog"
     for t in cat.tests:
         assert _ID.match(t.id), t.id
-        assert t.title and t.url.startswith("https://github.com/OWASP/mastg/")
+        assert t.title and t.url.startswith(
+            f"https://github.com/OWASP/mastg/blob/{cat.source_commit}/"
+        )
         assert t.category.startswith("MASVS-"), t.category
         assert t.type and all(isinstance(x, str) for x in t.type)
         assert isinstance(t.profiles, tuple)

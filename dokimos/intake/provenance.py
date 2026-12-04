@@ -1,18 +1,18 @@
-"""IPA provenance: dev vs TestFlight vs App Store (FairPlay)."""
+"""IPA provenance from Mach-O metadata and the embedded provisioning profile."""
 
 from __future__ import annotations
 
-import plistlib
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
 from dokimos.host.runner import CommandRunner, LocalCommandRunner
-from dokimos.intake.macho import parse_cryptid
+from dokimos.intake.extract import read_main_bundle
+from dokimos.intake.macho import has_code_signature, parse_cryptid, validate_macho
 from dokimos.intake.profile import ProfileInfo, parse_profile
 
-Kind = Literal["dev", "testflight", "appstore", "unsigned"]
+Kind = Literal["dev", "testflight", "appstore", "distribution", "unsigned"]
 
 
 @dataclass(frozen=True)
@@ -25,37 +25,51 @@ class Provenance:
 
     @property
     def supported(self) -> bool:
-        return self.kind in {"dev", "testflight"}
+        return self.cryptid <= 0 and self.kind in {"dev", "testflight"}
 
 
 def inspect_ipa(ipa_path: Path, runner: CommandRunner | None = None) -> Provenance:
     runner = runner or LocalCommandRunner()
-    with zipfile.ZipFile(ipa_path) as zf:
-        app_dirs = sorted(
-            n.split("/")[1] for n in zf.namelist() if n.startswith("Payload/") and n.count("/") >= 2
-        )
-        if not app_dirs:
-            raise ValueError(f"{ipa_path}: no Payload/*.app bundle found")
-        app = f"Payload/{app_dirs[0]}"
-        info = plistlib.loads(zf.read(f"{app}/Info.plist"))
-        executable = info.get("CFBundleExecutable")
-        if not executable:
-            raise ValueError(f"{ipa_path}: Info.plist has no CFBundleExecutable")
-        binary = zf.read(f"{app}/{executable}")
+    with zipfile.ZipFile(ipa_path) as archive:
+        main = read_main_bundle(archive)
+        binary = main.binary_bytes
         try:
-            profile_bytes = zf.read(f"{app}/embedded.mobileprovision")
-        except KeyError:
-            profile_bytes = b""
+            validate_macho(binary)
+        except ValueError as exc:
+            raise ValueError(f"{ipa_path}: invalid executable {main.executable!r}: {exc}") from exc
+        profile_path = f"{main.archive_app_path}/embedded.mobileprovision"
+        profiles = [entry for entry in archive.infolist() if entry.filename == profile_path]
+        if len(profiles) > 1:
+            raise ValueError(f"{ipa_path}: duplicate archive member {profile_path}")
+        profile_bytes = archive.read(profiles[0]) if profiles else b""
     profile = parse_profile(profile_bytes, runner)
     cryptid = parse_cryptid(binary)
-    bundle_id = str(info.get("CFBundleIdentifier", "?"))
-    return _classify(cryptid, bundle_id, profile)
+    bundle_id = str(main.info.get("CFBundleIdentifier", "?"))
+    return _classify(cryptid, bundle_id, profile, bool(profiles), has_code_signature(binary))
 
 
-def _classify(cryptid: int, bundle_id: str, profile: ProfileInfo | None) -> Provenance:
+def _classify(
+    cryptid: int,
+    bundle_id: str,
+    profile: ProfileInfo | None,
+    has_profile: bool,
+    has_signature: bool,
+) -> Provenance:
+    if cryptid > 0:
+        return Provenance(
+            "appstore",
+            cryptid,
+            bundle_id,
+            profile,
+            f"FairPlay-encrypted executable (cryptid={cryptid})",
+        )
     if profile is not None and profile.get_task_allow:
         return Provenance(
-            "dev", cryptid, bundle_id, profile, "get-task-allow profile; debuggable dev build"
+            "dev",
+            cryptid,
+            bundle_id,
+            profile,
+            "Development provisioning profile allows get-task-allow.",
         )
     if profile is not None and profile.beta:
         return Provenance(
@@ -63,28 +77,23 @@ def _classify(cryptid: int, bundle_id: str, profile: ProfileInfo | None) -> Prov
             cryptid,
             bundle_id,
             profile,
-            "beta-reports-active profile; TestFlight build",
+            "Provisioning profile with the TestFlight beta-reports-active marker.",
         )
-    if cryptid >= 1:
+    if has_profile or has_signature:
+        observed = (
+            "an embedded provisioning profile" if has_profile else "a Mach-O code signature command"
+        )
         return Provenance(
-            "appstore",
+            "distribution",
             cryptid,
             bundle_id,
             profile,
-            "FairPlay-encrypted executable (cryptid=1)",
-        )
-    if profile is None:
-        return Provenance(
-            "unsigned",
-            cryptid,
-            bundle_id,
-            profile,
-            "Unsigned IPA. Pass --allow-unsigned to install it.",
+            f"Unencrypted executable with {observed}. Distribution channel unverified.",
         )
     return Provenance(
-        "appstore",
+        "unsigned",
         cryptid,
         bundle_id,
         profile,
-        "Distribution profile without developer or TestFlight markers.",
+        "Unsigned IPA. Pass --allow-unsigned to install it.",
     )

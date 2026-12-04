@@ -136,6 +136,7 @@ def run_static(
         "findings_path": str(outcome.findings_path),
         "report_path": str(outcome.report_path),
         "checks": _checks_summary(outcome),
+        "incomplete_reasons": list(outcome.incomplete_reasons),
     }
 
 
@@ -201,16 +202,10 @@ def _load_findings(run_id: str) -> list[dict]:
     return json.loads(path.read_text()).get("checks", [])
 
 
-def coverage_summary() -> dict:
-    from dokimos.agent.coverage import agent_refs
-    from dokimos.checks.registry import CHECKS  # lazy: registry's PEP 562 tuple
-    from dokimos.mastg.catalog import load_catalog
-    from dokimos.mastg.matrix import build_rows, load_overlay, registry_refs
+def coverage_summary() -> dict[str, int]:
+    from collections import Counter
 
-    refs = {**registry_refs(CHECKS), **agent_refs()}
-    rows = build_rows(load_catalog(), refs, load_overlay())
-    counts: dict[str, int] = {}
-    for row in rows:
-        counts[row.status] = counts.get(row.status, 0) + 1
-    counts["total"] = len(rows)
-    return counts
+    from dokimos.mastg.matrix import coverage_from_registry
+
+    _, rows = coverage_from_registry()
+    return {**Counter(row.status for row in rows), "total": len(rows)}

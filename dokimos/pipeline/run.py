@@ -7,7 +7,7 @@ import json
 from collections.abc import Callable
 from contextlib import nullcontext
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 from dokimos.agent.render import write_base_report
@@ -25,6 +25,7 @@ from dokimos.checks.runner import run_checks
 from dokimos.checks.traffic import vm_hosts_by_scheme
 from dokimos.config import DokimosConfig, mitm_confdir
 from dokimos.evidence.store import EnvironmentManifest, RunDir, RunStore, fresh_manifest
+from dokimos.intake.extract import ExtractedBundle
 from dokimos.net.guest_proxy import fill_gui_probe
 from dokimos.net.store import unique_flows
 from dokimos.pipeline.drive import (
@@ -35,6 +36,7 @@ from dokimos.pipeline.drive import (
 )
 from dokimos.pipeline.install import InstallAborted, InstallOutcome
 from dokimos.pipeline.snapshots import SnapshotError
+from dokimos.report.model import CheckOutcome
 from dokimos.report.render import render_findings_json, render_report_md
 
 
@@ -163,6 +165,90 @@ class RunOutcome:
     report_path: Path
     findings_path: Path
     vm_name: str | None
+    incomplete_reasons: tuple[str, ...] = ()
+
+
+def _write_assessment(
+    run: RunDir,
+    manifest: EnvironmentManifest,
+    app_label: str,
+    bundle: ExtractedBundle,
+    source: Path | None,
+    outcomes: list[CheckOutcome],
+    *,
+    vm_name: str | None = None,
+) -> RunOutcome:
+    source_scope: dict[str, int | bool | None] = {
+        "requested": source is not None,
+        "files_scanned": None,
+        "oversize_skipped": 0,
+        "unreadable_skipped": 0,
+        "unreadable_dirs_skipped": 0,
+    }
+    incomplete = [f"{result.check} errored" for result in outcomes if result.status == "errored"]
+    if source is not None:
+        source_result = next((result for result in outcomes if result.check == "source-scan"), None)
+        counters = (
+            "files_scanned",
+            "oversize_skipped",
+            "unreadable_skipped",
+            "unreadable_dirs_skipped",
+        )
+        if source_result is not None and source_result.status != "errored":
+            path = run.evidence / "source-scan" / "hits.json"
+            try:
+                data = json.loads(path.read_text())
+            except (OSError, ValueError):
+                data = None
+            if isinstance(data, dict):
+                for key in counters:
+                    value = data.get(key)
+                    if type(value) is int and value >= 0:
+                        source_scope[key] = value
+        if source_result is None or source_result.status != "ok":
+            incomplete.append("Requested Swift source scan did not complete")
+        elif source_scope["files_scanned"] is None:
+            incomplete.append("Swift scan inventory unavailable")
+        if any(source_scope[key] for key in counters[1:]):
+            incomplete.append("Some source files or directories could not be scanned")
+
+    if bundle.skipped_components:
+        incomplete.append(f"{len(bundle.skipped_components)} packaged component(s) skipped")
+    scope = {
+        "binaries": [
+            {"path": bundle.archive_binary_path or bundle.binary_path.name, "kind": "main"},
+            *(
+                {"path": component.archive_path, "kind": component.kind}
+                for component in bundle.components
+            ),
+        ],
+        "info_plists": [
+            bundle.archive_plist_path or bundle.plist_path.name,
+            *(
+                str(PurePosixPath(component.archive_path).with_name("Info.plist"))
+                for component in bundle.components
+                if component.kind == "extension" and component.plist_path is not None
+            ),
+        ],
+        "skipped_artifacts": [
+            {"path": path, "reason": reason} for path, reason in bundle.skipped_components
+        ],
+        "source": source_scope,
+        "incomplete_reasons": incomplete,
+    }
+    report_path = run.root / "report.md"
+    findings_path = run.root / "findings.json"
+    write_base_report(run.root, render_report_md(outcomes, manifest, app_label, scope=scope))
+    findings_path.write_text(render_findings_json(outcomes, manifest, scope=scope))
+    run.write_manifest(manifest)
+    return RunOutcome(
+        run_dir=run.root,
+        manifest_path=run.manifest_path,
+        report_path=report_path,
+        findings_path=findings_path,
+        vm_name=vm_name,
+        incomplete_reasons=tuple(incomplete),
+    )
 
 
 def run_assessment(
@@ -231,12 +317,12 @@ def _static_run(
     try:
         provenance = inspect(ipa_path)
         manifest.provenance_kind = provenance.kind
-        if provenance.kind == "appstore":
+        if provenance.cryptid > 0:
             raise _abort(
                 f"{ipa_path.name} is appstore — FairPlay-encrypted; decryption deferred",
                 diagnosis=(
-                    "cryptid=1: the binary in the IPA is ciphertext and static checks "
-                    "cannot inspect a FairPlay-encrypted executable. Use a developer "
+                    f"cryptid={provenance.cryptid}: the binary in the IPA is ciphertext. "
+                    "Static checks cannot inspect a FairPlay-encrypted executable. Use a developer "
                     "or TestFlight build."
                 ),
             )
@@ -259,20 +345,10 @@ def _static_run(
             capabilities=frozenset({CAP_IPA} | ({CAP_SOURCE} if source is not None else set())),
             source_root=source,
             sast_exclude=config.sast_exclude,
+            bundle_components=bundle.components,
         )
         outcomes = run_checks(checks(), ctx)
-        report_path = run.root / "report.md"
-        findings_path = run.root / "findings.json"
-        write_base_report(run.root, render_report_md(outcomes, manifest, ipa_path.stem))
-        findings_path.write_text(render_findings_json(outcomes, manifest))
-        run.write_manifest(manifest)
-        return RunOutcome(
-            run_dir=run.root,
-            manifest_path=run.manifest_path,
-            report_path=report_path,
-            findings_path=findings_path,
-            vm_name=None,
-        )
+        return _write_assessment(run, manifest, ipa_path.stem, bundle, source, outcomes)
     except RunAborted:
         raise
     except Exception as exc:  # noqa: BLE001 — policy: abort after partial manifest
@@ -495,6 +571,7 @@ def _run_installed(
                     capabilities=frozenset(capabilities),
                     source_root=source,
                     sast_exclude=config.sast_exclude,
+                    bundle_components=bundle.components,
                 )
                 outcomes = run_checks(checks(), ctx)
         finally:
@@ -503,17 +580,8 @@ def _run_installed(
                 frida_host.close()
             ssh.close()
 
-        report_path = run.root / "report.md"
-        findings_path = run.root / "findings.json"
-        write_base_report(run.root, render_report_md(outcomes, manifest, ipa_path.stem))
-        findings_path.write_text(render_findings_json(outcomes, manifest))
-        run.write_manifest(manifest)
-        return RunOutcome(
-            run_dir=run.root,
-            manifest_path=run.manifest_path,
-            report_path=report_path,
-            findings_path=findings_path,
-            vm_name=outcome.vm_name,
+        return _write_assessment(
+            run, manifest, ipa_path.stem, bundle, source, outcomes, vm_name=outcome.vm_name
         )
     except InputChannelDead as exc:
         if manifest is not None:

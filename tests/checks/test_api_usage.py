@@ -1,8 +1,11 @@
 import json
+from dataclasses import replace
+from pathlib import Path
 
 from dokimos.checks.api_usage import CATEGORIES, CHECK
 from dokimos.checks.context import CAP_IPA, CheckContext
 from dokimos.evidence.store import RunStore
+from dokimos.intake.extract import BundleComponent
 
 # Needles must sit inside extracted (>=8 char) runs — the extractor's regexes
 # drop shorter standalone runs, so "CC_MD5" is planted as "call_CC_MD5".
@@ -55,6 +58,23 @@ def test_evidence_records_hits_with_redacted_context(tmp_path):
 
 def test_clean_binary_yields_no_findings(tmp_path):
     assert CHECK.run(_ctx(tmp_path, b"plain words, nothing curated here")) == []
+
+
+def test_component_api_hits_identify_the_archive_binary(tmp_path: Path) -> None:
+    ctx = _ctx(tmp_path, b"\x00call_CC_MD5\x00")
+    binary = ctx.run.artifact("library")
+    binary.write_bytes(b"\x00call_CC_MD5\x00")
+    archive_path = "Payload/Demo.app/Frameworks/libExample.dylib"
+    ctx = replace(ctx, bundle_components=(BundleComponent("dylib", archive_path, binary, None),))
+
+    main, bundled = CHECK.run(ctx)
+    assert main.id == "api-usage-weak-crypto-1"
+    assert bundled.id != main.id
+    assert bundled.status == "needs-manual-review"
+    assert archive_path in bundled.notes
+    data = json.loads((ctx.run.root / bundled.evidence[0]).read_text())
+    assert [row.get("archive_path") for row in data] == [None, archive_path]
+    assert [row["needle"] for row in data] == ["CC_MD5", "CC_MD5"]
 
 
 def test_category_tables_are_curated_constants():

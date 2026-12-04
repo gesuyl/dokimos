@@ -8,13 +8,12 @@ from dokimos.sast.swift_rules import RULES
 BY_ID = {r.id: r for r in RULES}
 
 
-def test_fourteen_families_with_pinned_ids():
+def test_families_with_pinned_ids():
     assert [r.id for r in RULES] == [
         "webview-deprecated",
         "webview-file-origin",
         "webview-js-bridge",
         "urlsession-cert-bypass",
-        "wknav-cert-bypass",
         "urlsession-tls-min",
         "network-framework-tls",
         "insecure-random",

@@ -10,6 +10,7 @@ from pathlib import Path
 
 from dokimos.checks.context import CAP_SOURCE, CheckContext
 from dokimos.checks.registry import Check
+from dokimos.checks.runner import CheckSkipped
 from dokimos.checks.secrets import MIN_ENTROPY, entropy
 from dokimos.evidence.redact import fingerprint, redact, redact_cross_family
 from dokimos.report.model import Finding
@@ -25,7 +26,9 @@ _QUOTED = re.compile(r'"([^"\n]{12,})"')
 def _run(ctx: CheckContext) -> list[Finding]:
     assert ctx.source_root is not None  # runner gate: CAP_SOURCE implies a root
     inventory = enumerate_sources(ctx.source_root, extra_excludes=ctx.sast_exclude)
-    hits = scan(ctx.source_root, inventory.files, RULES)
+    unreadable: list[Path] = []
+    hits = scan(ctx.source_root, inventory.files, RULES, unreadable=unreadable)
+    files_scanned = len(inventory.files) - len(unreadable)
     rows: list[dict] = []
     for hit in hits:
         rule = next(r for r in RULES if r.id == hit.rule_id)
@@ -50,15 +53,18 @@ def _run(ctx: CheckContext) -> list[Finding]:
     ctx.run.artifact("source-scan/hits.json").write_text(
         json.dumps(
             {
-                "files_scanned": len(inventory.files),
+                "files_scanned": files_scanned,
                 "oversize_skipped": inventory.oversize_skipped,
-                "unreadable_skipped": inventory.unreadable_skipped,
+                "unreadable_skipped": inventory.unreadable_skipped + len(unreadable),
+                "unreadable_dirs_skipped": inventory.unreadable_dirs_skipped,
                 "excludes": list(ctx.sast_exclude),
                 "hits": rows,
             },
             indent=2,
         )
     )
+    if not files_scanned:
+        raise CheckSkipped("No Swift files were readable and in scope.")
     findings: list[Finding] = []
     for rule in RULES:
         family_rows = [r for r in rows if r["family"] == rule.id]
@@ -94,22 +100,7 @@ CHECK = Check(
         "MASVS-CRYPTO-1",
         "MASVS-CODE-1",
     ),
-    mastg_refs=(
-        "MASTG-TEST-0214",
-        "MASTG-TEST-0297",
-        "MASTG-TEST-0300",
-        "MASTG-TEST-0311",
-        "MASTG-TEST-0321",
-        "MASTG-TEST-0331",
-        "MASTG-TEST-0335",
-        "MASTG-TEST-0343",
-        "MASTG-TEST-0344",
-        "MASTG-TEST-0379",
-        "MASTG-TEST-0380",
-        "MASTG-TEST-0386",
-        "MASTG-TEST-0396",
-        "MASTG-TEST-0397",
-    ),
+    mastg_refs=tuple(sorted({ref for rule in RULES for ref in rule.mastg_refs})),
     requires=frozenset({CAP_SOURCE}),
     run=_run,
 )

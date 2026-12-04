@@ -48,8 +48,8 @@ def parse_profile(cms_blob: bytes, runner: CommandRunner | None = None) -> Profi
         name=str(data.get("Name", "?")),
         team=str(data.get("TeamName", "?")),
         expires_iso=expires.isoformat() if hasattr(expires, "isoformat") else None,
-        get_task_allow=bool(entitlements.get("get-task-allow", False)),
-        beta=bool(entitlements.get("beta-reports-active", False)),
+        get_task_allow=entitlements.get("get-task-allow") is True,
+        beta=entitlements.get("beta-reports-active") is True,
         provisioned_devices=len(data.get("ProvisionedDevices", []) or []),
         application_id=str(entitlements.get("application-identifier", "")) or None,
     )

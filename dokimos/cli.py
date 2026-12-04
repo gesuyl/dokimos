@@ -48,7 +48,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_intake = sub.add_parser(
         "intake",
-        help="Inspect an IPA's provenance (dev|testflight|appstore)",
+        help="Inspect an IPA's signing provenance and encryption",
     )
     p_intake.add_argument("ipa", type=Path)
     p_env = sub.add_parser("env", help="Golden-VM lifecycle")
@@ -279,12 +279,16 @@ def _cmd_run(args: argparse.Namespace) -> int:
     except RunAborted as exc:
         print(f"ABORTED: {exc}\n  diagnosis: {exc.diagnosis}", file=sys.stderr)
         return 1
-    print(f"run complete: {outcome.run_dir}")
+    incomplete = outcome.vm_name is None and bool(outcome.incomplete_reasons)
+    completion = "incomplete" if incomplete else "complete"
+    print(f"run {completion}: {outcome.run_dir}")
     print(f"  report:    {outcome.report_path}")
     print(f"  findings:  {outcome.findings_path}")
+    for reason in outcome.incomplete_reasons:
+        print(f"  incomplete: {reason}", file=sys.stderr)
     if outcome.vm_name is None:
         print("  vm:        none (static-only)")
-        return 0
+        return 2 if incomplete else 0
     if args.clean:
         if not _clean_vm(outcome.vm_name, cfg):
             return 1

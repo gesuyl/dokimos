@@ -8,6 +8,7 @@ from pathlib import Path
 
 # Update the pinned count when regenerating the catalog.
 PINNED_TEST_COUNT = 88
+_BLOB_URL = "https://github.com/OWASP/mastg/blob/"
 
 
 @dataclass(frozen=True)
@@ -37,6 +38,7 @@ class MastgCatalog:
 def load_catalog(path: Path | None = None) -> MastgCatalog:
     path = path or Path(__file__).parent / "catalog.json"
     data = json.loads(path.read_text(encoding="utf-8"))
+    source_commit = data["source_commit"]
     tests = tuple(
         MastgTest(
             id=t["id"],
@@ -45,8 +47,8 @@ def load_catalog(path: Path | None = None) -> MastgCatalog:
             type=tuple(t["type"]),
             weakness=t.get("weakness", ""),
             profiles=tuple(t.get("profiles", [])),
-            url=t["url"],
+            url=t["url"].replace(f"{_BLOB_URL}master/", f"{_BLOB_URL}{source_commit}/", 1),
         )
         for t in data["tests"]
     )
-    return MastgCatalog(source_commit=data["source_commit"], tests=tests)
+    return MastgCatalog(source_commit=source_commit, tests=tests)

@@ -10,6 +10,18 @@ from dokimos.checks.registry import Check
 from dokimos.report.model import CheckOutcome, CheckStatus, Finding
 
 
+class CheckSkipped(Exception):
+    """A check discovered that it has no usable inputs."""
+
+
+class CheckIncomplete(Exception):
+    """A check found evidence and also encountered unreadable inputs."""
+
+    def __init__(self, reason: str, findings: Sequence[Finding]) -> None:
+        super().__init__(reason)
+        self.findings = tuple(findings)
+
+
 def _outcome(
     check: Check,
     status: CheckStatus,
@@ -62,6 +74,12 @@ def run_checks(
             else:
                 reason = f"{type(body_exc).__name__}: {body_exc}"[:300]
             outcomes.append(_outcome(check, "errored", reason))
+            continue
+        except CheckSkipped as exc:
+            outcomes.append(_outcome(check, "skipped", str(exc)))
+            continue
+        except CheckIncomplete as exc:
+            outcomes.append(_outcome(check, "errored", str(exc)[:300], exc.findings))
             continue
         except Exception as exc:  # noqa: BLE001 — policy: errored and continue
             outcomes.append(_outcome(check, "errored", f"{type(exc).__name__}: {exc}"[:300]))

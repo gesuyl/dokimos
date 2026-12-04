@@ -64,8 +64,6 @@ def test_markdown_counts_severities():
 
 
 def test_json_roundtrips_outcomes():
-    import json
-
     data = json.loads(render_findings_json(_outcomes(), _manifest()))
     assert data["manifest"]["dokimos_version"] == "0.1.0"
     assert data["checks"][0]["findings"][0]["severity"] == "high"
@@ -146,9 +144,90 @@ def test_coverage_integrity_error_propagates_out_of_render(monkeypatch):
     import dokimos.mastg.matrix as matrix_mod
     from dokimos.mastg.matrix import CoverageIntegrityError
 
-    def boom() -> str:
+    def boom() -> None:
         raise CoverageIntegrityError("registry/overlay disagree")
 
-    monkeypatch.setattr(matrix_mod, "coverage_md_from_registry", boom)
+    monkeypatch.setattr(matrix_mod, "load_catalog", boom)
     with pytest.raises(CoverageIntegrityError):
         render_report_md(_outcomes(), _manifest(), "App")
+
+
+def test_run_coverage_uses_declared_outcomes_in_both_formats(monkeypatch):
+    from dokimos.mastg import matrix
+    from dokimos.mastg.catalog import MastgCatalog, MastgTest
+
+    mapped, manual = "MASTG-TEST-0001", "MASTG-TEST-0002"
+    catalog = MastgCatalog(
+        "a" * 40,
+        tuple(
+            MastgTest(test_id, "Title", "MASVS-STORAGE", ("static",), "", (), "https://example")
+            for test_id in (mapped, manual)
+        ),
+    )
+    rows = matrix.build_rows(
+        catalog,
+        {mapped: ("configured-skipped", "configured-missing", "configured-ran")},
+        matrix.Overlay(
+            statuses={manual: ("needs-source", "source review")},
+            partials={mapped: "manual review remains"},
+        ),
+    )
+    monkeypatch.setattr(matrix, "coverage_from_registry", lambda: (catalog, rows), raising=False)
+    outcomes = [
+        CheckOutcome("configured-ran", "", (), "ok", None, (), (mapped,)),
+        CheckOutcome("configured-skipped", "", (), "skipped", "no capability", (), (mapped,)),
+        CheckOutcome("injected", "", (), "errored", "bad | data\nsecond line", (), (mapped,)),
+        CheckOutcome("configured-missing", "", (), "ok", None, (), (manual,)),
+    ]
+
+    md = render_report_md(outcomes, _manifest(), "App")
+    assert "| Run execution |" in md
+    mapped_line = next(line for line in md.splitlines() if f"[{mapped}]" in line)
+    assert "| partial |" in mapped_line
+    assert "configured-ran: ran" in mapped_line
+    assert "configured-skipped: skipped (no capability)" in mapped_line
+    assert "configured-missing: not-run" in mapped_line
+    assert r"injected: errored (bad \| data second line)" in mapped_line
+    assert "manual review remains" in mapped_line
+    manual_line = next(line for line in md.splitlines() if f"[{manual}]" in line)
+    assert "| needs-source |" in manual_line
+    assert "configured-missing: ran" in manual_line
+
+    coverage = json.loads(render_findings_json(outcomes, _manifest()))["coverage"]
+    assert coverage["source_commit"] == catalog.source_commit
+    assert coverage["test_count"] == 2
+    reported = {row["id"]: row for row in coverage["tests"]}
+    assert reported[mapped]["status"] == "partial"
+    assert reported[mapped]["covered_by"] == list(rows[0].covered_by)
+    assert reported[mapped]["execution"] == [
+        {"check": "configured-missing", "status": "not-run", "reason": None},
+        {"check": "configured-ran", "status": "ran", "reason": None},
+        {"check": "configured-skipped", "status": "skipped", "reason": "no capability"},
+        {"check": "injected", "status": "errored", "reason": "bad | data\nsecond line"},
+    ]
+    assert reported[manual]["covered_by"] == []
+    assert reported[manual]["execution"] == [
+        {"check": "configured-missing", "status": "ran", "reason": None},
+    ]
+
+
+def test_renderers_show_supplied_artifact_and_source_scope():
+    scope = {
+        "binaries": [{"path": "Payload/Sample.app/Sample", "kind": "main"}],
+        "info_plists": ["Payload/Sample.app/Info.plist"],
+        "skipped_artifacts": [{"path": "Payload/Sample.app/Broken", "reason": "invalid header"}],
+        "source": {
+            "requested": True,
+            "files_scanned": 2,
+            "oversize_skipped": 1,
+            "unreadable_skipped": 3,
+        },
+    }
+
+    md = render_report_md([], _manifest(), "App", scope=scope)
+    assert "## Assessment scope" in md
+    assert "Payload/Sample.app/Sample" in md and "(main)" in md
+    assert "Payload/Sample.app/Info.plist" in md
+    assert "Payload/Sample.app/Broken" in md and "invalid header" in md
+    assert "2 files scanned, 1 oversized, 3 unreadable" in md
+    assert json.loads(render_findings_json([], _manifest(), scope=scope))["scope"] == scope
