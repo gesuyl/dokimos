@@ -5,11 +5,14 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import json
+import math
 import plistlib
 import shlex
 import string
+from datetime import datetime
 from pathlib import Path
 from typing import Any
+from xml.parsers.expat import ExpatError
 
 MCMM_KEY = ".com.apple.mobile_container_manager.metadata.plist"
 
@@ -23,6 +26,8 @@ _HEX_DIGITS = set(string.hexdigits)
 _DIR_MARKER = "DIR:"
 _PREFERENCES_PREFIX = "Library/Preferences/"
 _FIND_RC_PREFIX = "FIND_RC:"
+PLIST_ENCODING = "tagged-v1"
+_PLIST_TAG = "$plist"
 
 
 class SnapshotError(Exception):
@@ -69,6 +74,9 @@ def snapshot_container(ssh: Any, container: str, out: Path, *, max_text_bytes: i
     plists: dict[str, dict[str, Any]] = {}
     skipped: list[dict[str, str]] = []
     for path, size in listing:
+        if size is None:
+            skipped.append({"path": path, "error": "guest file size unavailable"})
+            continue
         rel = _relpath(path, container)
         if size > MAX_PULL_BYTES:
             # Oversized: record the listing entry (size still visible) and
@@ -84,14 +92,17 @@ def snapshot_container(ssh: Any, container: str, out: Path, *, max_text_bytes: i
             skipped.append({"path": path, "error": f"{type(exc).__name__}: {exc}"[:200]})
             continue
         files.append({"path": path, "size": size, "sha256": hashlib.sha256(data).hexdigest()})
+        if rel.startswith(_PREFERENCES_PREFIX) and rel.endswith(".plist"):
+            # Malformed XML can raise ExpatError or errors from plistlib's element handlers.
+            with contextlib.suppress(ValueError, ExpatError, AttributeError, IndexError):
+                plist = plistlib.loads(data)
+                if isinstance(plist, dict):
+                    plists[rel] = encode_plist_values(plist)
+                    continue
         if len(data) <= max_text_bytes:
             # Binary body: still inventoried above, just not inlined as text.
             with contextlib.suppress(UnicodeDecodeError):
                 texts[rel] = data.decode("utf-8")
-        if rel.startswith(_PREFERENCES_PREFIX) and rel.endswith(".plist"):
-            # ValueError covers plistlib.InvalidFileException — not a plist.
-            with contextlib.suppress(ValueError):
-                plists[rel] = plistlib.loads(data)
 
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(
@@ -101,13 +112,59 @@ def snapshot_container(ssh: Any, container: str, out: Path, *, max_text_bytes: i
                 "files": files,
                 "texts": texts,
                 "plists": plists,
+                "plist_encoding": PLIST_ENCODING,
                 "skipped": skipped,
             },
             indent=2,
             sort_keys=True,
+            allow_nan=False,
         )
     )
     return out
+
+
+def encode_plist_values(plist: dict[str, Any]) -> dict[str, Any]:
+    """Keep preference keys as strings and tag values that JSON cannot represent."""
+    return {key: _plist_value(value) for key, value in plist.items()}
+
+
+def _plist_value(value: Any) -> Any:
+    if isinstance(value, dict):
+        encoded = encode_plist_values(value)
+        if _PLIST_TAG in encoded:
+            return {_PLIST_TAG: ["dict", encoded]}
+        return encoded
+    if isinstance(value, list):
+        return [_plist_value(item) for item in value]
+    if isinstance(value, datetime):
+        return {_PLIST_TAG: ["date", value.isoformat()]}
+    if isinstance(value, bytes):
+        # Hex keeps the bytes reversible without generating text-token matches.
+        return {_PLIST_TAG: ["data", value.hex()]}
+    if isinstance(value, plistlib.UID):
+        return {_PLIST_TAG: ["uid", value.data]}
+    if isinstance(value, float) and not math.isfinite(value):
+        return {_PLIST_TAG: ["real", repr(value)]}
+    return value
+
+
+def plist_report_value(value: Any) -> Any:
+    """Project encoded values onto their plaintext fields for scanning and preview."""
+    if isinstance(value, list):
+        return [plist_report_value(item) for item in value]
+    if not isinstance(value, dict):
+        return value
+    if _PLIST_TAG in value:
+        tag = value[_PLIST_TAG]
+        if not isinstance(tag, list) or len(tag) != 2:
+            return "<typed plist value>"
+        kind, payload = tag
+        if kind == "data":
+            return "<plist data>"
+        if kind != "dict" or not isinstance(payload, dict):
+            return "<typed plist value>"
+        value = payload
+    return {key: plist_report_value(item) for key, item in value.items()}
 
 
 def _container_if_match(directory: str, hex_parts: list[str], bundle_id: str) -> str | None:
@@ -124,7 +181,7 @@ def _container_if_match(directory: str, hex_parts: list[str], bundle_id: str) ->
     return None
 
 
-def _list_files(ssh: Any, container: str) -> list[tuple[str, int]]:
+def _list_files(ssh: Any, container: str) -> list[tuple[str, int | None]]:
     # Use wc for byte counts because the guest uses GNU stat.
     # Preserve find's exit status separately from the listing loop.
     cmd = (
@@ -146,7 +203,8 @@ def _list_files(ssh: Any, container: str) -> list[tuple[str, int]]:
             f"container listing command failed (rc={rc}): {container}",
             diagnosis=f"guest exec failed: {stderr.strip()[:200]}",
         )
-    entries: list[tuple[str, int]] = []
+    entries: list[tuple[str, int | None]] = []
+    prefix = container.rstrip("/") + "/"
     find_rc: int | None = None
     for line in stdout.splitlines():
         suffix = line.removeprefix(_FIND_RC_PREFIX)
@@ -156,6 +214,10 @@ def _list_files(ssh: Any, container: str) -> list[tuple[str, int]]:
         path, _, size_part = line.rpartition("|")
         if not path:
             continue  # blank or path-less junk (e.g. a bare "28") — never get_file("")
+        if path.startswith(prefix) and not size_part.strip():
+            # find saw the path, but wc could not open it. Preserve its presence.
+            entries.append((path, None))
+            continue
         try:
             entries.append((path, int(size_part)))
         except ValueError:
@@ -170,7 +232,7 @@ def _list_files(ssh: Any, container: str) -> list[tuple[str, int]]:
             f"container listing failed (find rc={find_rc}): {container}",
             diagnosis=f"guest find failed: {stderr.strip()[:200]}",
         )
-    entries.sort()
+    entries.sort(key=lambda entry: entry[0])
     return entries
 
 

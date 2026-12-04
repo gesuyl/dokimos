@@ -1,17 +1,24 @@
 import base64
 import plistlib
 import sqlite3
+from urllib.parse import urlsplit
+from uuid import UUID
 
 import pytest
 
+import dokimos.net.guest_proxy as guest_proxy
 from dokimos.net.ca import ca_fingerprint
+from dokimos.net.control import MitmController
 from dokimos.net.guest_proxy import (
+    CANARY_HOST,
     _summarize_system_profile,
     configure_guest_trust,
     inject_proxy,
     prepare_guest_network,
     read_profile_state,
+    verify_traffic_canary,
 )
+from dokimos.net.store import FlowStore
 
 KEYCHAIN_DB = "/var/Keychains/keychain-2.db"
 
@@ -53,7 +60,7 @@ def test_inject_proxy_is_idempotent():
     assert once == twice
 
 
-def test_configure_roundtrip_with_fake_ssh(tmp_path, monkeypatch):
+def test_configure_roundtrip_with_fake_ssh():
     import dokimos.net.guest_proxy as gp
 
     remote_blob = {"plist": base_plist()}
@@ -70,20 +77,59 @@ def test_configure_roundtrip_with_fake_ssh(tmp_path, monkeypatch):
             commands.append(cmd)
             return 0, "", ""
 
-    class FakeCtl:
-        def wait_for_host(self, host, timeout):
-            return host == "canary.dokimos.test"
-
     gp.configure_guest_proxy(FakeSsh(), "192.168.64.1", 8080)
     assert any(c.strip() == "killall configd" for c in commands), commands
     out = plistlib.loads(remote_blob["plist"])
     assert out["NetworkServices"]["svc-active"]["Proxies"]["HTTPPort"] == 8080
-    assert (
-        gp.verify_traffic_canary(FakeSsh(), FakeCtl(), proxy_host="192.168.64.1", proxy_port=8080)
-        is True
+
+
+class CanaryCtl(MitmController):
+    def __init__(self):
+        self.store = FlowStore()
+
+    def _post_json(self, path, payload):
+        if path == "/captures":
+            return {"token": self.store.capture_start(payload["label"])}
+        assert path.endswith("/stop")
+        return self.store.capture_stop(path.split("/")[2])
+
+    def flows(self, host=None, limit=200):
+        return self.store.query(host=host, limit=limit)
+
+
+def canary_path(command: str) -> str | None:
+    url = next(
+        (part for part in command.split() if part.startswith(f"http://{CANARY_HOST}/")), None
     )
-    curl = next(c for c in commands if c.startswith("curl"))
-    assert "-x" in curl and "http://192.168.64.1:8080" in curl
+    return urlsplit(url).path if url else None
+
+
+@pytest.mark.parametrize(
+    ("observation", "expected"),
+    [("stale", False), ("other path", False), ("other host", False), ("current", True)],
+)
+def test_traffic_canary_requires_the_current_proxy_observation(monkeypatch, observation, expected):
+    nonce = UUID(int=42)
+    monkeypatch.setattr(guest_proxy, "uuid4", lambda: nonce)
+    ctl = CanaryCtl()
+    expected_path = f"/ping/{nonce.hex}"
+    ctl.store.add({"host": CANARY_HOST, "path": expected_path})
+
+    class FakeSsh:
+        def run(self, cmd, timeout=None):
+            assert "-x http://192.168.64.1:8080" in cmd
+            probe_path = canary_path(cmd)
+            assert probe_path == expected_path
+            if observation != "stale":
+                host = f"{CANARY_HOST}.example" if observation == "other host" else CANARY_HOST
+                path = f"{probe_path}/other" if observation == "other path" else probe_path
+                ctl.store.add({"host": host, "path": path})
+            return 28, "", ""
+
+    assert (
+        verify_traffic_canary(FakeSsh(), ctl, proxy_host="192.168.64.1", proxy_port=8080)
+        is expected
+    )
 
 
 class TrustSsh:
@@ -248,12 +294,15 @@ class PrepSsh:
     def __init__(self, *, curl_code: str = "200"):
         self.log: list[str] = []
         self._curl_code = curl_code
+        self.controller = PrepCtl()
 
     def run(self, cmd, timeout=None):
         self.log.append(f"run {cmd}")
         if "grep -c" in cmd:
             return 0, "0\n", ""  # marker not present yet
         if cmd.startswith("curl"):
+            if (path := canary_path(cmd)) is not None:
+                self.controller.store.add({"host": CANARY_HOST, "path": path})
             return 0, self._curl_code + "\n", ""
         return 0, "", ""
 
@@ -270,10 +319,7 @@ class PrepSsh:
         self.log.append(f"put {remote}")
 
 
-class PrepCtl:
-    def wait_for_host(self, host, timeout):
-        return True
-
+class PrepCtl(CanaryCtl):
     def flows(self, host=None, limit=200):
         return [{"host": "example.com", "scheme": "https", "status": 200}]
 
@@ -285,7 +331,7 @@ def test_prepare_guest_network_runs_steps_in_order_and_reports_verified_state(tm
     ssh = PrepSsh()
 
     outcome = prepare_guest_network(
-        ssh, PrepCtl(), proxy_host="192.168.64.1", proxy_port=8080, confdir=confdir
+        ssh, ssh.controller, proxy_host="192.168.64.1", proxy_port=8080, confdir=confdir
     )
 
     # order: proxy plist (+configd) -> trust bundle -> canary -> profile read
@@ -363,8 +409,9 @@ def test_prepare_guest_network_fingerprints_the_ca_once(tmp_path, monkeypatch):
         return real(pem)
 
     monkeypatch.setattr(gp, "ca_fingerprint", counting)
+    ssh = PrepSsh()
     outcome = gp.prepare_guest_network(
-        PrepSsh(), PrepCtl(), proxy_host="192.168.64.1", proxy_port=8080, confdir=confdir
+        ssh, ssh.controller, proxy_host="192.168.64.1", proxy_port=8080, confdir=confdir
     )
     assert calls["n"] == 1
     assert outcome.ca_fingerprint == real(confdir / "mitmproxy-ca-cert.pem")
@@ -376,8 +423,9 @@ def test_prepare_guest_network_missing_ca_lands_in_errors_not_a_raise(tmp_path, 
     monkeypatch.setattr("pathlib.Path.home", lambda: tmp_path)  # no ambient .mitmproxy
     confdir = tmp_path / "mitm"
 
+    ssh = PrepSsh()
     outcome = prepare_guest_network(
-        PrepSsh(), PrepCtl(), proxy_host="192.168.64.1", proxy_port=8080, confdir=confdir
+        ssh, ssh.controller, proxy_host="192.168.64.1", proxy_port=8080, confdir=confdir
     )
 
     assert outcome.ca_fingerprint is None
@@ -392,8 +440,9 @@ def test_prepare_guest_network_ensures_confdir_before_reading_the_ca(tmp_path, m
     monkeypatch.setattr("pathlib.Path.home", lambda: home)
     confdir = home / ".dokimos" / "mitm"  # empty: adopt-only machine
 
+    ssh = PrepSsh()
     outcome = prepare_guest_network(
-        PrepSsh(), PrepCtl(), proxy_host="192.168.64.1", proxy_port=8080, confdir=confdir
+        ssh, ssh.controller, proxy_host="192.168.64.1", proxy_port=8080, confdir=confdir
     )
 
     assert (confdir / "mitmproxy-ca-cert.pem").is_file(), "ambient CA migrated once"

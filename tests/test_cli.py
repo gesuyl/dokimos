@@ -50,6 +50,39 @@ def test_parser_env_clean_runs_flags():
     assert default.runs is False and default.keep == 30 and default.dry_run is False
 
 
+@pytest.mark.parametrize("include_golden", [False, True])
+def test_env_clean_dry_run_never_stops_or_deletes_vms(monkeypatch, capsys, include_golden):
+    from types import SimpleNamespace
+
+    import dokimos.cli as cli
+
+    cfg = DokimosConfig()
+    vm_names = ("assess-example", cfg.golden_name, "unrelated")
+    vphone = SimpleNamespace(vm_list=lambda: [SimpleNamespace(name=name) for name in vm_names])
+    monkeypatch.setattr(cli, "VphoneCLI", lambda **kwargs: vphone)
+    monkeypatch.setattr(cli, "load_config", lambda: cfg)
+    args = ["env", "clean", "--dry-run"]
+    expected = ["would remove assess-example"]
+    if include_golden:
+        args.append("--include-golden")
+        expected.append(f"would remove {cfg.golden_name}")
+    assert cli.main(args) == 0
+    assert capsys.readouterr().out.splitlines() == expected
+
+
+def test_env_clean_runs_reports_busy_store(monkeypatch, capsys, tmp_path):
+    import dokimos.cli as cli
+    from dokimos.evidence.store import RunStore
+
+    monkeypatch.setattr(cli, "runs_root", lambda: tmp_path)
+    store = RunStore(tmp_path)
+    with store.activity():
+        run = store.create("example")
+        assert cli.main(["env", "clean", "--runs", "--keep", "0"]) == 1
+        assert run.root.is_dir()
+    assert "Run storage is busy" in capsys.readouterr().err
+
+
 def test_unknown_command_exits_nonzero():
     assert main(["nope"]) == 2
 

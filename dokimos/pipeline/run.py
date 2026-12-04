@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from dokimos.agent.render import write_base_report
 from dokimos.checks.context import (
     CAP_APP,
     CAP_FRIDA,
@@ -185,29 +186,32 @@ def run_assessment(
                 ),
             )
     deps = deps or RunDeps()
-    if static_only:
-        if reuse_template:
-            raise RunAborted(
-                "template reuse requires a VM",
-                diagnosis="Use only one of --static-only and --reuse-template.",
-            )
-        return _static_run(
-            ipa_path, config, allow_unsigned=allow_unsigned, source=source, deps=deps
+    if static_only and reuse_template:
+        raise RunAborted(
+            "template reuse requires a VM",
+            diagnosis="Use only one of --static-only and --reuse-template.",
         )
-    return _full_run(
-        ipa_path,
-        config,
-        allow_unsigned=allow_unsigned,
-        vm_name=vm_name,
-        source=source,
-        deps=deps,
-        reuse_template=reuse_template,
-    )
+    store = RunStore()
+    with store.activity():
+        if static_only:
+            return _static_run(
+                ipa_path, config, store, allow_unsigned=allow_unsigned, source=source, deps=deps
+            )
+        return _full_run(
+            ipa_path,
+            config,
+            allow_unsigned=allow_unsigned,
+            vm_name=vm_name,
+            source=source,
+            deps=deps,
+            reuse_template=reuse_template,
+        )
 
 
 def _static_run(
     ipa_path: Path,
     config: DokimosConfig,
+    store: RunStore,
     *,
     allow_unsigned: bool,
     source: Path | None,
@@ -216,7 +220,6 @@ def _static_run(
     inspect = deps.inspect or _default_inspect()
     extract = deps.extract or _default_extract()
     checks = deps.checks or _default_checks
-    store = RunStore()
     run = store.create(ipa_path.stem)
     manifest = fresh_manifest()
 
@@ -259,7 +262,7 @@ def _static_run(
         outcomes = run_checks(checks(), ctx)
         report_path = run.root / "report.md"
         findings_path = run.root / "findings.json"
-        report_path.write_text(render_report_md(outcomes, manifest, ipa_path.stem))
+        write_base_report(run.root, render_report_md(outcomes, manifest, ipa_path.stem))
         findings_path.write_text(render_findings_json(outcomes, manifest))
         run.write_manifest(manifest)
         return RunOutcome(
@@ -500,7 +503,7 @@ def _run_installed(
 
         report_path = run.root / "report.md"
         findings_path = run.root / "findings.json"
-        report_path.write_text(render_report_md(outcomes, manifest, ipa_path.stem))
+        write_base_report(run.root, render_report_md(outcomes, manifest, ipa_path.stem))
         findings_path.write_text(render_findings_json(outcomes, manifest))
         run.write_manifest(manifest)
         return RunOutcome(

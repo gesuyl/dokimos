@@ -2,6 +2,7 @@
 import hashlib
 import json
 import plistlib
+from datetime import datetime
 from pathlib import Path
 
 import pytest
@@ -79,6 +80,57 @@ def test_snapshot_records_files_texts_plists(tmp_path):
     assert snap["plists"][next(iter(snap["plists"]))]["session-token"] == TOKEN
 
 
+@pytest.mark.parametrize("fmt", [plistlib.FMT_XML, plistlib.FMT_BINARY])
+def test_snapshot_encodes_plist_types_without_inlining_xml(tmp_path, fmt):
+    class TypedSsh(FakeSsh):
+        def get_file(self, remote, local, timeout=None):
+            if not remote.endswith(".plist"):
+                return super().get_file(remote, local, timeout)
+            settings = {
+                "nested": [datetime(2026, 9, 1, 2, 3, 4), b"\0\xff", float("inf")],
+                "literal": {"$plist": ["data", "00ff"]},
+            }
+            if fmt == plistlib.FMT_BINARY:
+                settings["uid"] = plistlib.UID(25)
+            local.write_bytes(plistlib.dumps(settings, fmt=fmt))
+
+    ssh = TypedSsh(tmp_path)
+    container = "/var/mobile/Containers/Data/Application/AAAA/"
+    out = snapshot_container(ssh, container, tmp_path / "before.json")
+    repeated = snapshot_container(ssh, container, tmp_path / "after.json")
+    assert out.read_bytes() == repeated.read_bytes()
+    snap = json.loads(out.read_text())
+    rel = f"Library/Preferences/{BUNDLE}.plist"
+    assert rel not in snap["texts"]
+    values = snap["plists"][rel]
+    assert values["nested"] == [
+        {"$plist": ["date", "2026-09-01T02:03:04"]},
+        {"$plist": ["data", "00ff"]},
+        {"$plist": ["real", "inf"]},
+    ]
+    assert values["literal"] != values["nested"][1]
+    if fmt == plistlib.FMT_BINARY:
+        assert values["uid"] == {"$plist": ["uid", 25]}
+
+
+def test_snapshot_keeps_malformed_preference_as_text(tmp_path):
+    class MalformedSsh(FakeSsh):
+        def get_file(self, remote, local, timeout=None):
+            if not remote.endswith(".plist"):
+                return super().get_file(remote, local, timeout)
+            local.write_text("<?xml version='1.0'?><plist><dict>")
+
+    out = snapshot_container(
+        MalformedSsh(tmp_path),
+        "/var/mobile/Containers/Data/Application/AAAA/",
+        tmp_path / "out.json",
+    )
+    snap = json.loads(out.read_text())
+    rel = f"Library/Preferences/{BUNDLE}.plist"
+    assert rel not in snap["plists"]
+    assert snap["texts"][rel] == "<?xml version='1.0'?><plist><dict>"
+
+
 def test_snapshot_raises_when_find_fails(tmp_path):
     class FindFailsSsh(FakeSsh):
         def run(self, cmd, timeout=None):
@@ -127,6 +179,20 @@ def test_snapshot_skips_pathless_listing_lines(tmp_path):
         ).read_text()
     )
     assert len(snap["files"]) == 2
+
+
+def test_snapshot_records_listed_path_when_size_is_unavailable(tmp_path):
+    class UnavailableSizeSsh(FakeSsh):
+        def run(self, cmd, timeout=None):
+            rc, out, err = super().run(cmd, timeout)
+            return rc, out.replace("session.txt|28", "session.txt|"), err
+
+    container = "/var/mobile/Containers/Data/Application/AAAA/"
+    out = snapshot_container(UnavailableSizeSsh(tmp_path), container, tmp_path / "out.json")
+    snap = json.loads(out.read_text())
+    assert snap["skipped"] == [
+        {"path": container + "Documents/session.txt", "error": "guest file size unavailable"}
+    ]
 
 
 def test_snapshot_records_per_file_pull_race_and_continues(tmp_path):

@@ -2,10 +2,23 @@
 
 from __future__ import annotations
 
+import fcntl
 import json
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
+from dokimos.evidence.atomic import atomic_write_text
+
 SECTION = "## Agent-executed tests"
+
+
+@contextmanager
+def agent_write_lock(run_dir: Path) -> Iterator[None]:
+    """Serialize updates to this run's agent ledger and report across processes."""
+    with (run_dir / ".agent.lock").open("a+b") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
 
 
 def agent_section_md(run_dir: Path) -> str:
@@ -40,14 +53,25 @@ def agent_section_md(run_dir: Path) -> str:
     return "\n".join(lines)
 
 
+def write_base_report(run_dir: Path, body: str) -> None:
+    """Publish the pipeline report with any findings recorded before it was ready."""
+    with agent_write_lock(run_dir):
+        if (run_dir / "agent-findings.json").is_file():
+            body += "\n" + agent_section_md(run_dir) + "\n"
+        atomic_write_text(run_dir / "report.md", body)
+
+
 def append_agent_section(run_dir: Path) -> bool:
-    """(Re)write the agent section at the END of report.md. False when the
-    run has no report.md yet (install-only runs)."""
+    """Replace the agent section while the caller holds the run's write lock.
+
+    Return False if the run has no report.md yet (install-only runs).
+    """
     report = run_dir / "report.md"
     if not report.is_file():
         return False
     body = report.read_text(encoding="utf-8")
-    if SECTION in body:
-        body = body.split(SECTION, 1)[0].rstrip("\n") + "\n"
-    report.write_text(body + "\n" + agent_section_md(run_dir) + "\n", encoding="utf-8")
+    base, heading, _ = body.partition(f"\n{SECTION}\n\n")
+    if heading:
+        body = base.rstrip("\n") + "\n"
+    atomic_write_text(report, body + "\n" + agent_section_md(run_dir) + "\n")
     return True

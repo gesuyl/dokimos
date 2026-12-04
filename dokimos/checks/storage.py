@@ -11,6 +11,7 @@ from typing import Any
 from dokimos.checks.context import CAP_APP, CAP_SSH, CheckContext
 from dokimos.checks.registry import Check
 from dokimos.evidence.redact import fingerprint, redact
+from dokimos.pipeline.snapshots import PLIST_ENCODING, encode_plist_values, plist_report_value
 from dokimos.report.model import Finding
 
 # tok_/sk_ prefixed keys, Bearer headers, JWT prefixes, each followed by a
@@ -40,14 +41,21 @@ def _load(label: str, path: Path | None) -> dict[str, Any]:
     return data
 
 
-def _digest(value: Any) -> str:
-    """Content hash deciding new-or-changed for texts/plists (not paths)."""
-    blob = value if isinstance(value, str) else json.dumps(value, sort_keys=True)
-    return hashlib.sha256(blob.encode()).hexdigest()
+def _preference_values(snapshot: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    plists = {
+        rel: value
+        for rel, value in (snapshot.get("plists") or {}).items()
+        if isinstance(value, dict)
+    }
+    if snapshot.get("plist_encoding") == PLIST_ENCODING:
+        return plists
+    # Legacy JSON used bare dictionaries, including any literal keys now used as tags.
+    return {rel: encode_plist_values(value) for rel, value in plists.items()}
 
 
-def _value_text(value: Any) -> str:
-    return value if isinstance(value, str) else json.dumps(value, sort_keys=True)
+def _inventory(snapshot: dict[str, Any], key: str, container: str) -> dict[str, dict[str, Any]]:
+    prefix = str(snapshot.get("container") or container).rstrip("/") + "/"
+    return {str(entry["path"]).removeprefix(prefix): entry for entry in snapshot.get(key) or []}
 
 
 def _preview(text: str, matches: list[str]) -> str:
@@ -70,50 +78,84 @@ def _run(ctx: CheckContext) -> list[Finding]:
     after = _load("after", ctx.snapshots.get("after"))
 
     container = str(after.get("container") or before.get("container") or "")
-    prefix = container.rstrip("/") + "/"
+    before_files = _inventory(before, "files", container)
+    before_skipped = _inventory(before, "skipped", container)
+    after_files = _inventory(after, "files", container)
+    before_texts: dict[str, Any] = before.get("texts") or {}
+    after_texts: dict[str, Any] = after.get("texts") or {}
+    before_plists = _preference_values(before)
+    after_plists = _preference_values(after)
+    has_baseline_inventory = isinstance(before.get("files"), list)
+    before_paths = (
+        before_files.keys() | before_skipped.keys() | before_texts.keys() | before_plists.keys()
+    )
+    comparisons_unavailable: list[dict[str, str]] = []
 
-    def _rel(path: str) -> str:
-        # files[].path is absolute in the guest; texts/plists are already rel.
-        return path[len(prefix) :] if path.startswith(prefix) else path
+    def _is_new(rel: str) -> bool:
+        return has_baseline_inventory and rel not in before_paths
 
-    before_files: dict[str, Any] = {str(f.get("path")): f for f in before.get("files") or []}
-
-    def _in_diff(entry: Any) -> bool:
-        # New path -> diff. Same path -> sha256 when BOTH sides have one
-        # (oversized pulls are capped in snapshots.py, so entries over the
-        # cap are hashless); when either side lacks a sha256 the diff is
-        # path+size only — never a KeyError on the hashless schema.
-        prior = before_files.get(str(entry.get("path")))
+    def _in_diff(rel: str, entry: dict[str, Any]) -> bool:
+        prior = before_files.get(rel)
         if prior is None:
-            return True
+            return _is_new(rel)
+        # Size remains comparable when either snapshot could only inventory the path.
         after_sha, before_sha = entry.get("sha256"), prior.get("sha256")
         if after_sha is not None and before_sha is not None:
             return after_sha != before_sha
         return entry.get("size") != prior.get("size")
 
+    def _needs_comparison(rel: str, representation: str, *, comparable: bool) -> bool:
+        prior = before_files.get(rel, {})
+        baseline_sha = prior.get("sha256")
+        if baseline_sha is not None and baseline_sha == after_files.get(rel, {}).get("sha256"):
+            return False
+        if comparable or _is_new(rel):
+            return True
+        if rel in before_skipped:
+            reason = "baseline file could not be read"
+        elif rel in before_files and baseline_sha is None:
+            reason = "baseline contents were not pulled"
+        elif representation == "file" and rel in before_files:
+            reason = "after snapshot contents were not pulled"
+        elif has_baseline_inventory or rel in before_paths:
+            reason = f"baseline {representation} comparison is unavailable"
+        else:
+            reason = "baseline inventory is unavailable"
+        comparisons_unavailable.append(
+            {"relpath": rel, "representation": representation, "reason": reason}
+        )
+        return False
+
     files_new = [
         {
-            "path": str(f.get("path")),
-            "relpath": _rel(str(f.get("path"))),
+            "path": str(f["path"]),
+            "relpath": rel,
             "size": f.get("size"),
             "sha256": f.get("sha256"),
         }
-        for f in after.get("files") or []
-        if _in_diff(f)
+        for rel, f in after_files.items()
+        if _in_diff(rel, f)
     ]
 
-    before_texts: dict[str, Any] = before.get("texts") or {}
-    after_texts: dict[str, Any] = after.get("texts") or {}
-    before_plists: dict[str, Any] = before.get("plists") or {}
-    after_plists: dict[str, Any] = after.get("plists") or {}
+    for rel in sorted(after_files.keys() - after_texts.keys() - after_plists.keys()):
+        baseline_sha = before_files.get(rel, {}).get("sha256")
+        after_sha = after_files[rel].get("sha256")
+        _needs_comparison(
+            rel, "file", comparable=baseline_sha is not None and after_sha is not None
+        )
 
     findings: list[Finding] = []
     texts_flagged: list[dict[str, Any]] = []
-    for rel in sorted(after_texts):
+    for rel in sorted(after_texts.keys() - after_plists.keys()):
         text = after_texts[rel]
         if not isinstance(text, str):
             continue
-        if rel in before_texts and _digest(before_texts[rel]) == _digest(text):
+        prior_text = before_texts.get(rel)
+        if not _needs_comparison(
+            rel, "text", comparable=isinstance(prior_text, str) and rel not in before_plists
+        ):
+            continue
+        if prior_text == text:
             continue  # unchanged — not part of the diff
         matches = _TOKEN.findall(text)
         if not matches:
@@ -149,20 +191,23 @@ def _run(ctx: CheckContext) -> list[Finding]:
 
     plists_flagged: list[dict[str, Any]] = []
     prefs_seen = 0
-    for rel in sorted(after_plists):
-        plist = after_plists[rel]
-        if not isinstance(plist, dict):
+    for rel, plist in sorted(after_plists.items()):
+        if not _needs_comparison(rel, "plist", comparable=rel in before_plists):
             continue
         # Per-KEY change detection: a changed sibling (theme flip, counter
         # bump) must not flag a token key whose value is byte-identical to
         # the before snapshot — findings claim only what was observed.
-        prior = before_plists.get(rel)
-        before_values: dict[str, Any] = prior if isinstance(prior, dict) else {}
+        before_values = before_plists.get(rel, {})
         keys: dict[str, Any] = {}
-        for key in sorted(plist):
-            if key in before_values and _digest(before_values[key]) == _digest(plist[key]):
+        for key, value in sorted(plist.items()):
+            encoded = json.dumps(value, sort_keys=True)
+            if key in before_values and json.dumps(before_values[key], sort_keys=True) == encoded:
                 continue  # value unchanged — not part of the diff
-            value_text = _value_text(plist[key])
+            value_text = (
+                value
+                if isinstance(value, str)
+                else json.dumps(plist_report_value(value), sort_keys=True)
+            )
             matches = _TOKEN.findall(value_text)
             if not matches:
                 continue
@@ -198,6 +243,7 @@ def _run(ctx: CheckContext) -> list[Finding]:
                 "files_new": files_new,
                 "texts_flagged": texts_flagged,
                 "plists_flagged": plists_flagged,
+                "comparisons_unavailable": comparisons_unavailable,
             },
             indent=2,
             sort_keys=True,

@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import functools
 import json
+import os
 import re
 import tempfile
 import threading
 import time
-from collections.abc import Callable
-from contextlib import suppress
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager, nullcontext, suppress
 from dataclasses import replace
 from itertools import count
 from pathlib import Path
@@ -19,6 +20,7 @@ from dokimos.config import DokimosConfig, load_config
 from dokimos.env.elements import Element, ElementBridge, classify_screen
 from dokimos.env.guest import _ps_hit, _tail_marker, launch_app
 from dokimos.env.lifecycle import foreign_running_vms, vm_image_held
+from dokimos.evidence.atomic import staging_file
 from dokimos.evidence.store import RunStore
 from dokimos.evidence.store import runs_root as _runs_root
 from dokimos.pipeline.drive import dismiss_setup_overlay
@@ -198,17 +200,38 @@ class VmSession:
                 }
         return None
 
-    def _save_evidence(self, rel: str) -> Path:
-        """Run-scoped evidence sink: artifacts land in the CURRENT run's
-        evidence tree when one is active (vm_install), else the scratch dir —
-        so every agent citation points inside a run (the §2 bar)."""
-        base = (self._run_dir / "evidence") if self._run_dir is not None else self._scratch_dir()
-        path = base / rel
-        path.parent.mkdir(parents=True, exist_ok=True)
-        return path
+    @contextmanager
+    def _evidence_activity(self) -> Iterator[Path | None]:
+        run_dir = self._run_dir
+        activity = RunStore(run_dir.parent).activity() if run_dir is not None else nullcontext()
+        with activity:
+            if run_dir is not None and not run_dir.is_dir():
+                raise RuntimeError(f"run evidence directory is no longer available: {run_dir}")
+            yield run_dir
 
-    def _evidence_ref(self, rel: str) -> str | None:
-        return f"evidence/{rel}" if self._run_dir is not None else None
+    def _save_evidence(
+        self, run_dir: Path | None, rel: str, write: Callable[[Path], object]
+    ) -> tuple[Path, str | None]:
+        base = run_dir / "evidence" if run_dir is not None else self._scratch_dir()
+        target = base / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with staging_file(target) as staged:
+            write(staged)
+            path = target
+            for suffix in count(2):
+                try:
+                    # Publish complete bytes and claim the name in one step.
+                    os.link(staged, path)
+                except FileExistsError:
+                    collision = f"-{suffix}"
+                    limit = os.pathconf(target.parent, "PC_NAME_MAX")
+                    # Artifact names contain only ASCII, so lengths are in bytes.
+                    stem_limit = limit - len(collision) - len(target.suffix)
+                    stem = target.stem[:stem_limit] if limit > 0 else target.stem
+                    path = target.with_stem(f"{stem}{collision}")
+                else:
+                    break
+        return path, path.relative_to(run_dir).as_posix() if run_dir is not None else None
 
     # -- tools --
 
@@ -469,33 +492,36 @@ class VmSession:
 
     @_tool
     def screenshot(self) -> dict:
-        rel = f"agent/screenshot-{next(self._shots)}.png"
-        path = self._save_evidence(rel)
-        self.sock().screenshot(path=str(path))
-        return {"ok": True, "path": str(path), "evidence": self._evidence_ref(rel)}
+        with self._evidence_activity() as run_dir:
+            rel = f"agent/screenshot-{next(self._shots)}.png"
+            path, evidence = self._save_evidence(
+                run_dir, rel, lambda path: self.sock().screenshot(path=str(path))
+            )
+            return {"ok": True, "path": str(path), "evidence": evidence}
 
     @_tool
     def elements(self) -> dict:
         refused = self._budget_refused()
         if refused:
             return refused
-        screen = classify_screen(self.bridge(), self.ssh())
-        found = self.bridge().elements()
-        self._last_rows = [_row(e) for e in found]
-        # Window extent in guest pixels (the sock tap space): the grounding
-        # for fractional taps — element frames already carry the scale.
-        right = max((e.frame[0] + e.frame[2] for e in found), default=0.0)
-        bottom = max((e.frame[1] + e.frame[3] for e in found), default=0.0)
-        self._bounds = (right, bottom) if found else None
-        self._usage["reads"] += 1
-        response: dict[str, Any] = {"screen": screen, "elements": self._last_rows}
-        if self._run_dir is not None:
-            rel = f"agent/elements-{next(self._reads)}.json"
-            self._save_evidence(rel).write_text(
-                json.dumps({"screen": screen, "elements": self._last_rows}, indent=2)
-            )
-            response["evidence"] = self._evidence_ref(rel)
-        return response
+        with self._evidence_activity() as run_dir:
+            screen = classify_screen(self.bridge(), self.ssh())
+            found = self.bridge().elements()
+            self._last_rows = [_row(e) for e in found]
+            # Window extent in guest pixels (the sock tap space): the grounding
+            # for fractional taps — element frames already carry the scale.
+            right = max((e.frame[0] + e.frame[2] for e in found), default=0.0)
+            bottom = max((e.frame[1] + e.frame[3] for e in found), default=0.0)
+            self._bounds = (right, bottom) if found else None
+            self._usage["reads"] += 1
+            response: dict[str, Any] = {"screen": screen, "elements": self._last_rows}
+            if run_dir is not None:
+                rel = f"agent/elements-{next(self._reads)}.json"
+                _, evidence = self._save_evidence(
+                    run_dir, rel, lambda path: path.write_text(json.dumps(response, indent=2))
+                )
+                response["evidence"] = evidence
+            return response
 
     @_tool
     def tap_element(self, label: str) -> dict:
@@ -600,13 +626,16 @@ class VmSession:
         refused = self._budget_refused()
         if refused:
             return refused
-        result = self.bridge().webview_text()
-        self._usage["reads"] += 1
-        if self._run_dir is not None:
-            rel = f"agent/webview-{next(self._reads)}.json"
-            self._save_evidence(rel).write_text(json.dumps(result, indent=2))
-            result["evidence"] = self._evidence_ref(rel)
-        return result
+        with self._evidence_activity() as run_dir:
+            result = self.bridge().webview_text()
+            self._usage["reads"] += 1
+            if run_dir is not None:
+                rel = f"agent/webview-{next(self._reads)}.json"
+                _, evidence = self._save_evidence(
+                    run_dir, rel, lambda path: path.write_text(json.dumps(result, indent=2))
+                )
+                result["evidence"] = evidence
+            return result
 
     @_tool
     def key(self, name: str) -> dict:
@@ -619,19 +648,19 @@ class VmSession:
     @_tool
     def capture(self, command: str, name: str) -> dict:
         """Run a read-only guest command and save its output as evidence."""
-        if self._run_dir is None:
-            return {
-                "error": "no run in this session — call vm_install first",
-                "diagnosis": "capture artifacts are run evidence; without a run "
-                "dir there is nowhere honest to put them.",
-            }
-        safe = re.sub(r"[^A-Za-z0-9._-]", "_", name) or "capture"
-        rc, out, err = self.ssh().run(command, timeout=20.0)
-        rel = f"agent/capture-{safe}.txt"
-        self._save_evidence(rel).write_text(
-            f"$ {command}\n[rc={rc}]\n--- stdout ---\n{out}\n--- stderr ---\n{err}\n"
-        )
-        return {"ok": rc == 0, "rc": rc, "evidence": self._evidence_ref(rel)}
+        with self._evidence_activity() as run_dir:
+            if run_dir is None:
+                return {
+                    "error": "no run in this session — call vm_install first",
+                    "diagnosis": "capture artifacts are run evidence; without a run "
+                    "dir there is nowhere honest to put them.",
+                }
+            safe = re.sub(r"[^A-Za-z0-9._-]", "_", name) or "capture"
+            rc, out, err = self.ssh().run(command, timeout=20.0)
+            rel = f"agent/capture-{safe}.txt"
+            contents = f"$ {command}\n[rc={rc}]\n--- stdout ---\n{out}\n--- stderr ---\n{err}\n"
+            _, evidence = self._save_evidence(run_dir, rel, lambda path: path.write_text(contents))
+            return {"ok": rc == 0, "rc": rc, "evidence": evidence}
 
 
 def _matches(element: Element, wanted: str) -> bool:

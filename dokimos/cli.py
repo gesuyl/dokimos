@@ -15,8 +15,8 @@ from dokimos.env.lifecycle import clean_assessments, clone_for_assessment, ensur
 from dokimos.env.provisioning import ProvisioningError
 from dokimos.env.ssh import SshError
 from dokimos.env.vphone_cli import VphoneCLI, VphoneError
-from dokimos.evidence.retention import apply_plan, select_prunable
-from dokimos.evidence.store import runs_root
+from dokimos.evidence.retention import prune_runs
+from dokimos.evidence.store import RunStoreBusy, runs_root
 from dokimos.host.preflight import run_preflight
 from dokimos.host.render import render_it_request, render_json, render_text
 from dokimos.host.runner import CommandRunner, LocalCommandRunner
@@ -70,7 +70,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_clean.add_argument("--keep", type=int, default=30, help="newest unpinned run dirs to keep")
     p_clean.add_argument(
-        "--dry-run", action="store_true", help="print the retention plan without deleting"
+        "--dry-run",
+        action="store_true",
+        help="preview which VMs or run directories would be removed",
     )
     p_install = sub.add_parser("install", help="Clone → intake → install → proxy-verify one IPA")
     p_install.add_argument("ipa", type=Path)
@@ -190,8 +192,11 @@ def _cmd_env(args: argparse.Namespace) -> int:
             # Run-dir retention: --runs
             # switches the target — NO VM stop/delete happens in this branch.
             base = runs_root().absolute()
-            plan = select_prunable(base, keep=args.keep)
-            doomed = apply_plan(plan, dry_run=args.dry_run)
+            try:
+                plan, doomed = prune_runs(base, keep=args.keep, dry_run=args.dry_run)
+            except RunStoreBusy as exc:
+                print(exc, file=sys.stderr)
+                return 1
             verb = "would delete" if args.dry_run else "deleted"
             print(
                 f"runs retention ({'dry-run' if args.dry_run else 'APPLIED'}, base {base}): "
@@ -201,10 +206,14 @@ def _cmd_env(args: argparse.Namespace) -> int:
             for path in doomed:
                 print(f"  {verb} {path.name}")
             return 0
+        verb = "would remove" if args.dry_run else "removed"
         for name in clean_assessments(
-            vphone, include_golden=args.include_golden, golden_name=cfg.golden_name
+            vphone,
+            include_golden=args.include_golden,
+            golden_name=cfg.golden_name,
+            dry_run=args.dry_run,
         ):
-            print(f"removed {name}")
+            print(f"{verb} {name}")
         return 0
     except (InstallAborted, *_ENV_ERRORS) as exc:
         print(f"ABORTED: {exc}\n  diagnosis: {exc.diagnosis}", file=sys.stderr)

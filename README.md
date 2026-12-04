@@ -54,7 +54,12 @@ uv run dokimos attach <run-dir> --no-shell
 
 Use `dokimos env ensure --export` to back up the golden VM. Use
 `dokimos env list` to list VMs and `dokimos env clean` to remove assessment
-clones. Add `--clean` to a run to remove its clone after success.
+clones. Use `dokimos env clean --dry-run` to preview them. Add `--clean` to
+a run to remove its clone after success.
+
+`dokimos env clean --runs --keep 30` prunes older evidence directories.
+Add `--dry-run` to preview the removals, or place a `PINNED` file in a run
+directory to keep it. Pruning can run when the store is idle.
 
 For repeated assessments of the same IPA, prepare a local VM template once:
 
