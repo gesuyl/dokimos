@@ -49,17 +49,17 @@ uv run dokimos attach <run-dir> --no-shell
 
 Proxy observations cover the VM drive window. App attribution requires review.
 
-- Use `dokimos env list` to list VMs and `dokimos env ensure --export` to back
-  up the golden VM.
+- Use `uv run dokimos env list` to list VMs and
+  `uv run dokimos env ensure --export` to back up the golden VM.
 - Add `--clean` to a run to remove its clone after success. Use
-  `dokimos env clean` for existing clones and add `--dry-run` to preview.
-- Use `dokimos env clean --runs --keep 30` to prune older run directories.
+  `uv run dokimos env clean` for existing clones and add `--dry-run` to preview.
+- Use `uv run dokimos env clean --runs --keep 30` to prune older run directories.
   Add `--dry-run` to preview or put a `PINNED` file in a run directory to keep it.
 
-For repeated assessments of the same IPA, run `dokimos env prepare-app app.ipa`
-once. Add `--reuse-template` to `run` or `install` to clone the saved template.
+For repeated assessments, run `uv run dokimos env prepare-app app.ipa` once.
+Add `--reuse-template` to `run` or `install` to clone the saved template.
 If the template is unavailable, Dokimos uses the regular install path.
-Use `dokimos install app.ipa --vm <name>` to install on a running VM, and
+Use `uv run dokimos install app.ipa --vm <name>` to install on a running VM, and
 `--allow-unsigned` for unsigned fixtures.
 
 ## MCP

@@ -85,8 +85,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_install.add_argument(
         "--allow-unsigned",
         action="store_true",
-        help="install unsigned/ad-hoc IPAs (no provisioning profile) explicitly; "
-        "recorded in the manifest — the default gate stays conservative",
+        help="accept unsigned IPAs for installation and record the opt-in in the manifest",
     )
     p_install.add_argument(
         "--clean",
@@ -101,7 +100,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_run.add_argument(
         "--static-only",
         action="store_true",
-        help="static checks only — no VM, no install; works on any unencrypted IPA",
+        help="run static checks on an unencrypted arm64 IPA without a VM",
     )
     p_run_vm = p_run.add_mutually_exclusive_group()
     p_run_vm.add_argument("--vm", help="reuse a running assessment VM instead of cloning")
@@ -117,9 +116,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_run.add_argument(
         "--allow-unsigned",
         action="store_true",
-        help="explicitly accept unsigned/ad-hoc IPAs; recorded in the manifest — "
-        "gates installation (full run); static-only proceeds without it "
-        "(nothing is installed)",
+        help="accept unsigned IPAs for VM installation and record the opt-in in the manifest",
     )
     p_run.add_argument(
         "--clean",
