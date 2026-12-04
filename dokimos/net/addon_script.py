@@ -44,7 +44,7 @@ class DokimosAddon:
             )
 
     def response(self, flow: http.HTTPFlow) -> None:
-        # Re-record with response metadata (status, bytes) attached.
+        # Record the same native flow ID with response metadata attached.
         _store.add(summarize(flow))
 
 

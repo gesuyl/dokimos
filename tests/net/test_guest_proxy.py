@@ -451,8 +451,7 @@ def test_prepare_guest_network_ensures_confdir_before_reading_the_ca(tmp_path, m
 
 
 def test_summarize_system_profile_is_one_derived_line():
-    """Old trust.json readers keep working: system_profile folds
-    profile_state + the CA comparison + the gui verdict into one line."""
+    """Keep the profile, CA and VM observation together in the summary."""
     state = {
         "profile": "yes",
         "trust_toggle": "unread: no static read on this build",
@@ -465,20 +464,16 @@ def test_summarize_system_profile_is_one_derived_line():
     assert "not run" in line  # gui_probe None is explicit, never silent
     assert "\n" not in line
 
-    fail = _summarize_system_profile({"profile": "no"}, None, "fail: no https flow")
-    assert "profile installed: no" in fail
-    assert "fingerprint unread" in fail
-    assert "fail: no https flow" in fail
+    no_https = _summarize_system_profile({"profile": "no"}, None, "no VM HTTPS observed")
+    assert "profile installed: no" in no_https
+    assert "fingerprint unread" in no_https
+    assert "no VM HTTPS observed" in no_https
 
-    passed = _summarize_system_profile({"profile": "yes"}, "sha256:ab", "pass")
-    assert "pass" in passed
+    observed = _summarize_system_profile({"profile": "yes"}, "sha256:ab", "VM HTTPS observed")
+    assert "VM HTTPS observed" in observed
 
 
-def test_fill_gui_probe_sets_verdict_and_rederives_system_profile():
-    """The drive consumer's update path: the structured verdict is set AND the
-    derived system_profile line is recomputed so the one-line summary never
-    contradicts the field it summarizes; the input outcome (frozen) is
-    untouched."""
+def test_fill_gui_probe_copies_observation_to_system_profile():
     from dokimos.net.guest_proxy import TrustOutcome, fill_gui_probe
 
     outcome = TrustOutcome(
@@ -490,17 +485,17 @@ def test_fill_gui_probe_sets_verdict_and_rederives_system_profile():
         profile_state={"profile": "yes"},
         gui_probe=None,
     )
-    filled = fill_gui_probe(outcome, "pass")
-    assert filled.gui_probe == "pass"
-    assert "GUI trust probe: pass" in filled.system_profile
+    filled = fill_gui_probe(outcome, "VM HTTPS observed")
+    assert filled.gui_probe == "VM HTTPS observed"
+    assert "VM HTTPS observation: VM HTTPS observed" in filled.system_profile
     assert "not run" not in filled.system_profile, "the stale pre-fill line must not survive"
     # frozen input: the original outcome is untouched
     assert outcome.gui_probe is None
     assert outcome.system_profile == "profile installed: yes; served CA sha256:ab"
 
-    failed = fill_gui_probe(outcome, "fail: no decrypted app https in the drive window")
-    assert failed.gui_probe == "fail: no decrypted app https in the drive window"
-    assert "fail: no decrypted app https in the drive window" in failed.system_profile
+    no_https = fill_gui_probe(outcome, "no VM HTTPS observed")
+    assert no_https.gui_probe == "no VM HTTPS observed"
+    assert "no VM HTTPS observed" in no_https.system_profile
 
 
 @pytest.mark.parametrize(

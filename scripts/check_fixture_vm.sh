@@ -58,7 +58,7 @@ check("findings.json exists", True)
 data = json.loads(findings_path.read_text())
 checks = {c["check"]: c for c in data["checks"]}
 
-# Require confirmed dynamic findings and a manual-review lead for the planted secret.
+# Check the planted issues and the scope of proxy evidence.
 CONFIRM_SEVERITY = {"medium", "high", "critical"}
 PLANTED = ("hardcoded-secrets", "storage-plaintext", "keychain-protection", "cert-pinning")
 planted: dict[str, list[dict]] = {}
@@ -67,14 +67,22 @@ for name in PLANTED:
     check(f"{name}: check present in findings.json", outcome is not None)
     if outcome is None:
         continue
-    want_status = "needs-manual-review" if name == "hardcoded-secrets" else "confirmed"
+    want_status = (
+        "needs-manual-review" if name in {"hardcoded-secrets", "cert-pinning"} else "confirmed"
+    )
+    want_severity = {"info"} if name == "cert-pinning" else CONFIRM_SEVERITY
     hits = [
         f
         for f in outcome.get("findings", [])
-        if f.get("status") == want_status and f.get("severity") in CONFIRM_SEVERITY
+        if f.get("status") == want_status and f.get("severity") in want_severity
     ]
+    if name == "cert-pinning":
+        hits = [
+            f for f in hits
+            if f.get("id") == "pinning-1" and "fixture.dokimos.test" in f.get("title", "")
+        ]
     planted[name] = hits
-    check(f"{name}: >=1 {want_status} finding at severity medium+", bool(hits))
+    check(f"{name}: >=1 {want_status} finding at severity {', '.join(sorted(want_severity))}", bool(hits))
 
 # (c) every planted-issue finding's evidence files exist under the run dir.
 for name, hits in planted.items():

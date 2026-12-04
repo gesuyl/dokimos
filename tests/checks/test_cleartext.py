@@ -47,7 +47,7 @@ def _evidence_file(ctx: CheckContext) -> Path:
     return ctx.run.evidence / "network" / "drive-flows.json"
 
 
-def test_http_app_host_confirms_medium(tmp_path):
+def test_http_host_is_reported_as_vm_observation(tmp_path):
     flows = [flow("api.example.com", "http"), flow("api.example.com", "http")]
     ctx = _ctx(tmp_path, flows)
     findings = CHECK.run(ctx)
@@ -56,8 +56,8 @@ def test_http_app_host_confirms_medium(tmp_path):
     assert (f.id, f.check, f.status, f.severity) == (
         "cleartext-1",
         "cleartext-traffic",
-        "confirmed",
-        "medium",
+        "needs-manual-review",
+        "info",
     )
     assert f.masvs_refs == ("MASVS-NETWORK-1",)
     assert "api.example.com" in f.title
@@ -74,12 +74,26 @@ def test_each_distinct_http_host_flagged_once_sequentially(tmp_path):
     ]
     findings = CHECK.run(_ctx(tmp_path, flows))
     assert [f.id for f in findings] == ["cleartext-1", "cleartext-2"]
-    assert all(f.status == "confirmed" and f.severity == "medium" for f in findings)
+    assert all(f.status == "needs-manual-review" and f.severity == "info" for f in findings)
     assert sum("a.example" in f.title for f in findings) == 1
     assert sum("b.example" in f.title for f in findings) == 1
 
 
-def test_https_app_flow_and_infra_http_yield_no_findings(tmp_path):
+def test_vm_http_counts_completed_and_request_only_flows_without_app_attribution(tmp_path):
+    request = {**flow("background.example", "http"), "id": "request-a", "status": None}
+    response = {**request, "status": 200, "bytes": 12}
+    unanswered = {**request, "id": "request-b", "path": "/unanswered"}
+    ctx = _ctx(tmp_path, [request, response, unanswered])
+
+    f = CHECK.run(ctx)[0]
+    assert f.status == "needs-manual-review"
+    assert f.severity == "info"
+    assert "VM" in f.title
+    assert "requests=2" in f.preview
+    assert json.loads(_evidence_file(ctx).read_text()) == [response, unanswered]
+
+
+def test_vm_https_and_infra_http_yield_no_findings(tmp_path):
     flows = [flow(APP_HOST, "https"), flow(CANARY_HOST, "http")]
     assert CHECK.run(_ctx(tmp_path, flows)) == []
     assert CHECK.run(_ctx(tmp_path, [])) == []
