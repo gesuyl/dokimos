@@ -49,6 +49,19 @@ def test_append_replaces_own_section_leaves_pipeline_sections(tmp_path):
     assert (run / "report.md").read_text().count(SECTION) == 1
 
 
+def test_append_keeps_pipeline_heading_that_contains_section_text(tmp_path):
+    run = _run(tmp_path, records=[])
+    report = run / "report.md"
+    base = f"# Security Assessment — IPA {SECTION} label\n\n## Summary\n"
+    report.write_text(base)
+
+    assert append_agent_section(run) is True
+    assert append_agent_section(run) is True
+
+    assert report.read_text().startswith(base)
+    assert report.read_text().splitlines().count(SECTION) == 1
+
+
 def test_append_skips_install_only_runs(tmp_path):
     run = _run(tmp_path, records=[], report=False)
     assert append_agent_section(run) is False

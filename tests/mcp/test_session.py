@@ -1,6 +1,10 @@
+import os
 from pathlib import Path
 
+import pytest
+
 from dokimos.env.socket import SocketError
+from dokimos.evidence.store import RunStore, RunStoreBusy
 from dokimos.mcp.session import VmSession
 
 
@@ -466,9 +470,28 @@ def test_capture_writes_run_evidence_and_returns_no_output(tmp_path):
     assert set(result) == {"ok", "rc", "evidence"}  # no raw output egresses
 
 
+def test_capture_can_repeat_a_name_at_the_filesystem_limit(tmp_path):
+    session, _ = _session(tmp_path)
+    run_dir = tmp_path / "assess-run"
+    run_dir.mkdir()
+    session._run_dir = run_dir
+    name_limit = os.pathconf(run_dir, "PC_NAME_MAX")
+    name = "x" * (name_limit - len("capture-.txt"))
+
+    first = session.capture("echo first", name)
+    second = session.capture("echo second", name)
+    third = session.capture("echo third", name)
+
+    assert first["evidence"] == f"evidence/agent/capture-{name}.txt"
+    assert len({result["evidence"] for result in (first, second, third)}) == 3
+    for result, label in ((first, "first"), (second, "second"), (third, "third")):
+        assert f"$ echo {label}\n" in (run_dir / result["evidence"]).read_text()
+
+
 def test_screenshot_lands_in_run_evidence_when_active(tmp_path):
     session, _ = _session(tmp_path)
     session._run_dir = tmp_path / "assess-run"
+    session._run_dir.mkdir()
     result = session.screenshot()
     assert result["evidence"].startswith("evidence/agent/screenshot-")
     assert (session._run_dir / result["evidence"]).exists()
@@ -519,6 +542,7 @@ def test_ensure_readopt_does_not_launder_run_usage(tmp_path):
     session, _, _ = _budgeted_session(tmp_path)
     session._adopt("vm-a", "1.2.3.4")
     session._run_dir = tmp_path / "assess-run"  # test seam: install sets this
+    session._run_dir.mkdir()
     session.elements()
     session.elements()
     assert session.usage()["reads"] == 2
@@ -877,9 +901,9 @@ def _rebind_session(tmp_path, monkeypatch, held: list[str]) -> "VmSession":
     monkeypatch.setattr(session_mod, "vm_image_held", lambda vm_dir, runner=None: True)
     monkeypatch.setattr("dokimos.env.guest.GuestLocator", _RebindLocator)
     runs = tmp_path / "runs"
-    (runs / "assess-app-0").mkdir(parents=True)
+    (runs / "assess-app-0").mkdir(parents=True, exist_ok=True)
     (runs / "assess-app-0" / "meta.json").write_text('{"vm_name": "other-vm"}')
-    (runs / "assess-app-1").mkdir()
+    (runs / "assess-app-1").mkdir(exist_ok=True)
     (runs / "assess-app-1" / "meta.json").write_text('{"vm_name": "assess-x"}')
     monkeypatch.setattr(session_mod, "_runs_root", lambda: runs)
     # Brief deviation 1: pin vphone_root to tmp_path — load_config() defaults it
@@ -908,6 +932,97 @@ def test_rebind_adopts_single_running_vm_and_recovers_run_dir(tmp_path, monkeypa
     assert cap["evidence"] == "evidence/agent/capture-probe.txt"
     artifact = tmp_path / "runs" / "assess-app-1" / "evidence" / "agent" / "capture-probe.txt"
     assert artifact.is_file()
+
+
+def test_rebind_keeps_previous_artifacts_and_returns_the_new_paths(tmp_path, monkeypatch):
+    first = _rebind_session(tmp_path, monkeypatch, held=["assess-x"])
+    second = _rebind_session(tmp_path, monkeypatch, held=["assess-x"])
+    assert first.rebind()["ok"] and second.rebind()["ok"]
+    run_dir = tmp_path / "runs" / "assess-app-1"
+
+    captured = first.capture("echo first", "probe")
+    repeated = first.capture("echo repeated", "probe")
+    rebound = second.capture("echo rebound", "probe")
+
+    assert captured["evidence"] == "evidence/agent/capture-probe.txt"
+    assert len({result["evidence"] for result in (captured, repeated, rebound)}) == 3
+    for result, label in ((captured, "first"), (repeated, "repeated"), (rebound, "rebound")):
+        assert f"$ echo {label}\n" in (run_dir / result["evidence"]).read_text()
+
+
+def test_screenshot_and_read_paths_are_unique_across_sessions(tmp_path, monkeypatch):
+    run_dir = tmp_path / "assess-run"
+    run_dir.mkdir()
+    first, first_sock = _session(tmp_path)
+    second, second_sock = _session(tmp_path)
+    first._run_dir = second._run_dir = run_dir
+    monkeypatch.setattr(first_sock, "screenshot", lambda path: Path(path).write_bytes(b"first"))
+    monkeypatch.setattr(second_sock, "screenshot", lambda path: Path(path).write_bytes(b"second"))
+    first.bridge().webview_text = lambda: {"url": "data:,first", "text": "first"}
+    second.bridge().webview_text = lambda: {"url": "data:,second", "text": "second"}
+
+    first_results = first.screenshot(), first.elements(), first.webview_text()
+    second_results = second.screenshot(), second.elements(), second.webview_text()
+
+    assert len({result["evidence"] for result in (*first_results, *second_results)}) == 6
+    for results, label in ((first_results, "first"), (second_results, "second")):
+        shot, elements, webview = results
+        assert Path(shot["path"]) == run_dir / shot["evidence"]
+        assert Path(shot["path"]).read_bytes() == label.encode()
+        assert '"label": "Login"' in (run_dir / elements["evidence"]).read_text()
+        assert f'"text": "{label}"' in (run_dir / webview["evidence"]).read_text()
+
+
+def test_pruning_defers_during_guest_evidence_reads(tmp_path, monkeypatch):
+    store = RunStore(tmp_path / "runs")
+    session, _ = _session(tmp_path)
+    session._run_dir = store.create("fixture").root
+    bridge = session.bridge()
+    rows = bridge.elements()
+
+    def observe(result):
+        with pytest.raises(RunStoreBusy), store.pruning():
+            pass
+        return result
+
+    monkeypatch.setattr(bridge, "elements", lambda: observe(rows))
+    monkeypatch.setattr(
+        bridge, "webview_text", lambda: observe({"text": "synthetic"}), raising=False
+    )
+    monkeypatch.setattr(session.ssh(), "run", lambda *a, **k: observe((0, "synthetic", "")))
+
+    for result in (
+        session.capture("echo probe", "probe"),
+        session.elements(),
+        session.webview_text(),
+    ):
+        assert (session._run_dir / result["evidence"]).is_file()
+
+
+def test_failed_screenshot_does_not_publish_partial_evidence(tmp_path, monkeypatch):
+    session, sock = _session(tmp_path)
+    session._run_dir = tmp_path / "assess-run"
+    session._run_dir.mkdir()
+
+    def fail_after_partial_write(path):
+        Path(path).write_bytes(b"partial png")
+        raise SocketError("synthetic screenshot failure")
+
+    monkeypatch.setattr(sock, "screenshot", fail_after_partial_write)
+
+    result = session.screenshot()
+
+    assert "error" in result and "evidence" not in result
+    assert not list((session._run_dir / "evidence" / "agent").iterdir())
+
+
+def test_evidence_writer_does_not_recreate_a_pruned_run(tmp_path):
+    session, _ = _session(tmp_path)
+    session._run_dir = tmp_path / "assess-pruned"
+
+    result = session.screenshot()
+
+    assert "error" in result and not session._run_dir.exists()
 
 
 def test_rebind_is_idempotent(tmp_path, monkeypatch):

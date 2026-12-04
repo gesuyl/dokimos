@@ -185,15 +185,20 @@ def clone_for_assessment(
 
 
 def clean_assessments(
-    vphone: VphoneCLI, *, include_golden: bool = False, golden_name: str = "dokimos-golden"
+    vphone: VphoneCLI,
+    *,
+    include_golden: bool = False,
+    golden_name: str = "dokimos-golden",
+    dry_run: bool = False,
 ) -> list[str]:
-    removed: list[str] = []
+    selected: list[str] = []
     for vm in vphone.vm_list():
         if vm.name.startswith("assess-") or (include_golden and vm.name == golden_name):
-            vphone.vm_stop(vm.name)
-            vphone.vm_delete(vm.name)
-            removed.append(vm.name)
-    return removed
+            if not dry_run:
+                vphone.vm_stop(vm.name)
+                vphone.vm_delete(vm.name)
+            selected.append(vm.name)
+    return selected
 
 
 def _vm_is_running(vm_dir: Path) -> bool:

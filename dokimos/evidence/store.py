@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import datetime as dt
+import fcntl
 import json
 import re
 import subprocess
+from collections.abc import Iterator
+from contextlib import AbstractContextManager, contextmanager
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
@@ -115,11 +118,33 @@ def _creation_key(run_dir: Path) -> tuple[str, int, str]:
     return match[1], int(match[2] or 1), run_dir.name
 
 
+class RunStoreBusy(RuntimeError):
+    """The store is in use by another process."""
+
+
 class RunStore:
     """Store assessment evidence under the checkout’s runs directory."""
 
     def __init__(self, base_dir: Path | None = None) -> None:
         self._base = base_dir if base_dir is not None else runs_root()
+
+    def activity(self) -> AbstractContextManager[None]:
+        return self._lock(fcntl.LOCK_SH)
+
+    def pruning(self) -> AbstractContextManager[None]:
+        return self._lock(fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+    @contextmanager
+    def _lock(self, operation: int) -> Iterator[None]:
+        self._base.mkdir(parents=True, exist_ok=True)
+        with (self._base / ".activity.lock").open("a") as lock:
+            try:
+                fcntl.flock(lock, operation)
+            except BlockingIOError as exc:
+                raise RunStoreBusy(
+                    "Run storage is busy. Retry cleanup after active work finishes."
+                ) from exc
+            yield
 
     def directories(self, *, by_creation: bool = False) -> list[Path]:
         runs = [path for path in self._base.glob("assess-*") if path.is_dir()]

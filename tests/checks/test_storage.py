@@ -1,13 +1,17 @@
 # tests/checks/test_storage.py
 import hashlib
 import json
+import plistlib
 from pathlib import Path
+
+import pytest
 
 from dokimos.checks.context import CAP_APP, CAP_IPA, CAP_SSH, CheckContext
 from dokimos.checks.registry import CHECKS
 from dokimos.checks.runner import run_checks
 from dokimos.checks.storage import CHECK
 from dokimos.evidence.store import RunStore
+from dokimos.pipeline.snapshots import PLIST_ENCODING, encode_plist_values
 
 TOKEN = "tok_0f8e7d6c-1111-2222-3333-444455556666"
 
@@ -79,6 +83,126 @@ def test_sibling_change_does_not_flag_unchanged_token_key(tmp_path):
     assert CHECK.run(_ctx(tmp_path, before, after)) == []
 
 
+@pytest.mark.parametrize("changed", [False, True])
+def test_legacy_xml_preferences_are_compared_once_per_key(tmp_path, changed):
+    before = _snapshot(tmp_path / "before.json", extra_file=False, token=None)
+    after = _snapshot(tmp_path / "after.json", extra_file=False, token=None)
+    rel = "Library/Preferences/com.dokimos.fixture.plist"
+    for snap in (before, after):
+        data = json.loads(snap.read_text())
+        values = {
+            "session-token": TOKEN + "-changed" if changed and snap == after else TOKEN,
+            "theme": "dark" if snap == before else "light",
+        }
+        data["plists"][rel] = values
+        data["texts"][rel] = plistlib.dumps(values).decode()
+        snap.write_text(json.dumps(data))
+
+    ctx = _ctx(tmp_path, before, after)
+    findings = CHECK.run(ctx)
+    diff = json.loads(ctx.run.artifact("storage/diff.json").read_text())
+    assert diff["texts_flagged"] == []
+    assert [finding.id for finding in findings] == (["storage-pref-1"] if changed else [])
+
+
+def test_tagged_preferences_compare_with_legacy_values(tmp_path):
+    before = _snapshot(tmp_path / "before.json", extra_file=False, token=None)
+    after = _snapshot(tmp_path / "after.json", extra_file=False, token=None)
+    rel = "Library/Preferences/com.dokimos.fixture.plist"
+    values = {"nested": {"$plist": ["literal", TOKEN]}}
+    baseline = json.loads(before.read_text())
+    baseline["plists"][rel] = values
+    before.write_text(json.dumps(baseline))
+    current = json.loads(after.read_text())
+    current["plist_encoding"] = PLIST_ENCODING
+    current["plists"][rel] = encode_plist_values(values)
+    after.write_text(json.dumps(current))
+
+    assert CHECK.run(_ctx(tmp_path, before, after)) == []
+
+
+def test_preference_finding_masks_nested_plist_data(tmp_path):
+    before = _snapshot(tmp_path / "before.json", extra_file=False, token=None)
+    after = _snapshot(tmp_path / "after.json", extra_file=False, token=None)
+    rel = "Library/Preferences/com.dokimos.fixture.plist"
+    payload = b"private bytes"
+    current = json.loads(after.read_text())
+    current["plist_encoding"] = PLIST_ENCODING
+    current["plists"][rel] = encode_plist_values({"session": {"blob": [payload], "token": TOKEN}})
+    after.write_text(json.dumps(current))
+
+    ctx = _ctx(tmp_path, before, after)
+    (finding,) = CHECK.run(ctx)
+    diff = json.loads(ctx.run.artifact("storage/diff.json").read_text())
+    preview = diff["plists_flagged"][0]["keys"]["session"]["preview"]
+    assert preview == finding.preview
+    assert "<plist data>" in preview and "<redacted:" in preview
+    assert payload.hex() not in preview and TOKEN not in preview
+
+
+@pytest.mark.parametrize("source", ["text", "plist"])
+@pytest.mark.parametrize(
+    ("before_inventory", "reason"),
+    [
+        ("skipped", "baseline file could not be read"),
+        ("hashless", "baseline contents were not pulled"),
+        ("unavailable", "baseline {source} comparison is unavailable"),
+    ],
+)
+def test_unavailable_baseline_content_does_not_confirm_a_change(
+    tmp_path, source, before_inventory, reason
+):
+    before = _snapshot(tmp_path / "before.json", extra_file=False, token=None)
+    after = _snapshot(tmp_path / "after.json", extra_file=False, token=None)
+    rel = (
+        "Documents/session.txt"
+        if source == "text"
+        else "Library/Preferences/com.dokimos.fixture.plist"
+    )
+    guest_path = f"/cnt/{rel}"
+    before_data = json.loads(before.read_text())
+    if before_inventory == "skipped":
+        before_data["skipped"] = [{"path": guest_path, "error": "TimeoutError: synthetic failure"}]
+    else:
+        baseline = {"path": guest_path, "size": len(TOKEN)}
+        if before_inventory == "unavailable":
+            baseline["sha256"] = "0" * 64
+        before_data["files"].append(baseline)
+    before.write_text(json.dumps(before_data))
+    after_data = json.loads(after.read_text())
+    after_data[source + "s"][rel] = TOKEN if source == "text" else {"session-token": TOKEN}
+    after_data["files"].append(
+        {
+            "path": guest_path,
+            "size": len(TOKEN),
+            "sha256": hashlib.sha256(TOKEN.encode()).hexdigest(),
+        }
+    )
+    after.write_text(json.dumps(after_data))
+
+    ctx = _ctx(tmp_path, before, after)
+    assert CHECK.run(ctx) == []
+    diff = json.loads(ctx.run.artifact("storage/diff.json").read_text())
+    assert diff["comparisons_unavailable"] == [
+        {"relpath": rel, "representation": source, "reason": reason.format(source=source)}
+    ]
+    if before_inventory == "skipped":
+        assert diff["files_new"] == []
+
+
+def test_equal_file_hashes_resolve_missing_baseline_representation(tmp_path):
+    before = _snapshot(tmp_path / "before.json", extra_file=True, token=TOKEN)
+    after = _snapshot(tmp_path / "after.json", extra_file=True, token=TOKEN)
+    baseline = json.loads(before.read_text())
+    baseline["texts"].clear()
+    before.write_text(json.dumps(baseline))
+
+    ctx = _ctx(tmp_path, before, after)
+    assert CHECK.run(ctx) == []
+    diff = json.loads(ctx.run.artifact("storage/diff.json").read_text())
+    assert diff["comparisons_unavailable"] == []
+
+
 def test_static_only_ctx_skips_via_runner(tmp_path):
     before = _snapshot(tmp_path / "before.json", extra_file=False, token=None)
     after = _snapshot(tmp_path / "after.json", extra_file=True, token=TOKEN)
@@ -125,6 +249,13 @@ def test_diff_tolerates_hashless_entries_on_both_sides(tmp_path):
     CHECK.run(ctx)
     diff = json.loads((ctx.run.artifact("storage/diff.json")).read_text())
     assert diff["files_new"] == []
+    assert diff["comparisons_unavailable"] == [
+        {
+            "relpath": "Library/Caches/big.sqlite-wal",
+            "representation": "file",
+            "reason": "baseline contents were not pulled",
+        }
+    ]
 
     tmp2 = tmp_path / "grown"
     tmp2.mkdir()
@@ -134,6 +265,26 @@ def test_diff_tolerates_hashless_entries_on_both_sides(tmp_path):
     diff = json.loads((ctx.run.artifact("storage/diff.json")).read_text())
     assert [f["relpath"] for f in diff["files_new"]] == ["Library/Caches/big.sqlite-wal"]
     assert diff["files_new"][0]["sha256"] is None  # hashless flows through, no crash
+    assert diff["comparisons_unavailable"][0]["representation"] == "file"
+
+
+def test_diff_records_missing_after_fingerprint(tmp_path):
+    before, after = _hashless_pair(tmp_path, 5 * 1024 * 1024, 5 * 1024 * 1024)
+    baseline = json.loads(before.read_text())
+    baseline["files"][0]["sha256"] = "0" * 64
+    before.write_text(json.dumps(baseline))
+
+    ctx = _ctx(tmp_path, before, after)
+    assert CHECK.run(ctx) == []
+    diff = json.loads(ctx.run.artifact("storage/diff.json").read_text())
+    assert diff["files_new"] == []
+    assert diff["comparisons_unavailable"] == [
+        {
+            "relpath": "Library/Caches/big.sqlite-wal",
+            "representation": "file",
+            "reason": "after snapshot contents were not pulled",
+        }
+    ]
 
 
 def test_bearer_prefixed_and_bare_token_share_fingerprint(tmp_path):

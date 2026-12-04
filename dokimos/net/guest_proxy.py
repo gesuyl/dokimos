@@ -9,6 +9,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 from dokimos.net.ca import ca_fingerprint, ensure_confdir
 from dokimos.net.control import MitmController
@@ -149,17 +150,19 @@ def verify_traffic_canary(
     *,
     proxy_host: str,
     proxy_port: int,
-    timeout: float = 30.0,
+    timeout: float = 20.0,
 ) -> bool:
-    rc, _, _ = ssh.run(
-        f"curl -x http://{proxy_host}:{proxy_port} -sS -m 10"
-        f" http://{CANARY_HOST}/ping >/dev/null 2>&1",
-        timeout=20,
+    """Verify the proxy observed this probe, including when its upstream fails."""
+    path = f"/ping/{uuid4().hex}"
+    with controller.capture("traffic-canary") as capture:
+        ssh.run(
+            f"curl -x http://{proxy_host}:{proxy_port} -sS -m 10"
+            f" http://{CANARY_HOST}{path} >/dev/null 2>&1",
+            timeout=timeout,
+        )
+    return any(
+        flow.get("host") == CANARY_HOST and flow.get("path") == path for flow in capture.flows()
     )
-    if rc != 0:
-        # curl absent or no route: still poll — some failures still produce flows
-        pass
-    return controller.wait_for_host(CANARY_HOST, timeout=timeout)
 
 
 @dataclass(frozen=True)

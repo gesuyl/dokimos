@@ -3,16 +3,21 @@ import json
 import plistlib
 import sqlite3
 import zipfile
+from contextlib import nullcontext
 from dataclasses import replace as dc_replace
 from pathlib import Path
+from types import SimpleNamespace
+from urllib.parse import urlsplit
 
 import pytest
 
 from dokimos.config import DokimosConfig, mitm_confdir
 from dokimos.env.socket import SocketError
-from dokimos.evidence.store import RunDir
+from dokimos.evidence.retention import apply_plan, select_prunable
+from dokimos.evidence.store import RunDir, RunStoreBusy
 from dokimos.intake.provenance import Provenance
 from dokimos.net.ca import ca_fingerprint
+from dokimos.net.guest_proxy import CANARY_HOST
 from dokimos.net.process import AdoptedMitm
 from dokimos.pipeline import install as install_pipeline
 from dokimos.pipeline.install import InstallAborted, InstallDeps, run_install
@@ -60,12 +65,17 @@ def hermetic_config(tmp_path: Path) -> DokimosConfig:
 
 
 def build_deps(tmp_path, *, provenance=None, install_ok=True, traffic=True) -> InstallDeps:
+    canary_flows: list[dict[str, str]] = []
+
     class FakeSsh:
         def __init__(self):
             self.closed = False
 
         def run(self, cmd, timeout=None):
             if cmd.startswith("curl"):
+                for arg in cmd.split():
+                    if traffic and arg.startswith(f"http://{CANARY_HOST}/"):
+                        canary_flows.append({"host": CANARY_HOST, "path": urlsplit(arg).path})
                 return 0, "200\n", ""  # trust verify + canary curls succeed
             return 0, "", ""
 
@@ -108,8 +118,9 @@ def build_deps(tmp_path, *, provenance=None, install_ok=True, traffic=True) -> I
         def health(self):
             return {"status": "ok", "mocks": []}
 
-        def wait_for_host(self, host, timeout):
-            return traffic
+        def capture(self, label):
+            start = len(canary_flows)
+            return nullcontext(SimpleNamespace(flows=lambda: canary_flows[start:]))
 
         def flows(self, host=None, limit=200):
             return [{"host": "example.com", "scheme": "https", "status": 200}]
@@ -129,6 +140,25 @@ def build_deps(tmp_path, *, provenance=None, install_ok=True, traffic=True) -> I
         ensure_mitm=lambda *a, **k: (AdoptedMitm(pid=2718), "adopted"),
         controller=lambda: FakeCtl(),
     )
+
+
+def test_install_holds_run_store_activity_during_writes(tmp_path, monkeypatch):
+    ipa = make_dev_ipa(tmp_path)
+    monkeypatch.setattr("dokimos.evidence.store.runs_root", lambda: tmp_path / "runs")
+    deps = build_deps(tmp_path)
+    install = deps.install
+
+    def install_while_pruning(*args, **kwargs):
+        plan = select_prunable(tmp_path / "runs", keep=0)
+        assert len(plan.to_delete) == 1
+        with pytest.raises(RunStoreBusy):
+            apply_plan(plan, dry_run=False)
+        return install(*args, **kwargs)
+
+    deps.install = install_while_pruning
+    outcome = run_install(ipa, hermetic_config(tmp_path), deps=deps)
+    plan = select_prunable(tmp_path / "runs", keep=0)
+    assert apply_plan(plan, dry_run=False) == [outcome.run_dir]
 
 
 def test_happy_path_writes_manifest_and_evidence(tmp_path, monkeypatch):

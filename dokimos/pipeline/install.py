@@ -99,8 +99,30 @@ def run_install(
     reuse_template: bool = False,
 ) -> InstallOutcome:
     deps = deps or _real_deps(config)
-    reused_vm = vm_name is not None
     store = RunStore()
+    with store.activity():
+        return _run_install(
+            ipa_path,
+            config,
+            store,
+            vm_name=vm_name,
+            deps=deps,
+            allow_unsigned=allow_unsigned,
+            reuse_template=reuse_template,
+        )
+
+
+def _run_install(
+    ipa_path: Path,
+    config: DokimosConfig,
+    store: RunStore,
+    *,
+    vm_name: str | None,
+    deps: InstallDeps,
+    allow_unsigned: bool,
+    reuse_template: bool,
+) -> InstallOutcome:
+    reused_vm = vm_name is not None
     run = store.create(ipa_path.stem)
     manifest = fresh_manifest()
 

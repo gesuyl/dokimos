@@ -4,12 +4,10 @@ at write and these return redacted copies — nothing raw leaves."""
 
 from __future__ import annotations
 
-from pathlib import Path
 from typing import Any
 
 from dokimos.agent.ledger import AgentLedger, LedgerError
 from dokimos.agent.playbooks import load_playbooks
-from dokimos.agent.render import append_agent_section
 from dokimos.evidence.redact import redact
 
 _LEDGER = AgentLedger()
@@ -67,14 +65,11 @@ def agent_record_finding(
             evidence_paths=evidence_paths,
             reproduction_note=reproduction_note,
             usage=usage,
+            update_report=True,
         )
     except LedgerError as exc:
         return {"error": str(exc)}
-    updated = append_agent_section(Path(_LEDGER._root) / run_id)  # noqa: SLF001 — same seam as record
-    return {
-        **{k: redact(v) if isinstance(v, str) else v for k, v in record.items()},
-        "report_updated": updated,
-    }
+    return {k: redact(v) if isinstance(v, str) else v for k, v in record.items()}
 
 
 def agent_notes(run_id: str, text: str) -> dict:

@@ -46,6 +46,18 @@ def test_evidence_must_exist_inside_the_run(root_run, tmp_path):
         _record(ledger, run_id, evidence_paths=[str(outside)])
 
 
+def test_run_path_must_stay_inside_the_configured_store(root_run, tmp_path):
+    root, _, _ = root_run
+    outside = tmp_path / "outside"
+    (outside / "evidence" / "agent").mkdir(parents=True)
+    (outside / "evidence" / "agent" / "shot.txt").write_text("synthetic evidence")
+
+    with pytest.raises(LedgerError, match="no run"):
+        _record(AgentLedger(root), "../outside")
+
+    assert not (outside / "agent-findings.json").exists()
+
+
 def test_confirmed_without_reproduction_note_downgrades_visibly(root_run):
     root, run_id, _ = root_run
     record = _record(AgentLedger(root), run_id, reproduction_note="  ")
