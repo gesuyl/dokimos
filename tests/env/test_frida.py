@@ -410,33 +410,16 @@ class FakeCfg:
 
 def test_forwarded_frida_bridges_forwards_and_closes():
     import socket
-    import time
 
     from dokimos.env.frida import ForwardedFrida
 
-    closed = {"client": False}
-    opened = []
-
-    class FakeChannel:
-        def __init__(self):
-            self.received = b""
-
-        def sendall(self, data):
-            self.received += data
-
-        def recv(self, n):
-            return b""  # nothing ever comes back; ends the reverse pump
-
-        def close(self):
-            pass
+    closed = set()
 
     class FakeTransport:
         def open_channel(self, kind, target, peer):
             assert kind == "direct-tcpip", f"wrong channel type: {kind}"
             assert target == ("127.0.0.1", 27042), f"wrong target: {target}"
-            chan = FakeChannel()
-            opened.append(chan)
-            return chan
+            return channel_end
 
     class FakeSshClient:
         def set_missing_host_key_policy(self, policy):
@@ -449,9 +432,8 @@ def test_forwarded_frida_bridges_forwards_and_closes():
             return FakeTransport()
 
         def close(self):
-            closed["client"] = True
-
-    bridge_end, client_end = socket.socketpair()
+            closed.add("client")
+            channel_end.shutdown(socket.SHUT_RDWR)
 
     class FakeListener:
         """First accept() hands the bridge the socketpair end; afterwards
@@ -470,7 +452,7 @@ def test_forwarded_frida_bridges_forwards_and_closes():
             return bridge_end, ("127.0.0.1", 51595)
 
         def close(self):
-            pass
+            closed.add("listener")
 
     inner = FridaHost("127.0.0.1:1", device_factory=lambda addr: FakeDevice([FakeProcess(1, "sb")]))
     addresses = []
@@ -479,28 +461,35 @@ def test_forwarded_frida_bridges_forwards_and_closes():
         addresses.append(addr)
         return inner
 
-    fwd = ForwardedFrida(
-        "192.168.64.9",
-        FakeCfg(),
-        host_factory=host_factory,
-        listener_factory=FakeListener,
-        ssh_client_factory=FakeSshClient,
-    )
-    assert fwd.healthy(timeout=0.5) is True
-    assert [p.name for p in fwd.processes()] == ["sb"]
-    assert addresses == ["127.0.0.1:49153"], "inner host must see the bare loopback address"
+    bridge_end, client_end = socket.socketpair()
+    channel_end, guest_end = socket.socketpair()
+    with bridge_end, client_end, channel_end, guest_end:
+        client_end.settimeout(3)
+        guest_end.settimeout(3)
+        fwd = ForwardedFrida(
+            "192.168.64.9",
+            FakeCfg(),
+            host_factory=host_factory,
+            listener_factory=FakeListener,
+            ssh_client_factory=FakeSshClient,
+        )
+        try:
+            assert fwd.healthy(timeout=0.5) is True
+            assert [p.name for p in fwd.processes()] == ["sb"]
+            assert addresses == ["127.0.0.1:49153"]
 
-    # the forwarded path: bytes from the local client reach the SSH channel
-    client_end.sendall(b"frida-proto-hello")
-    deadline = time.monotonic() + 3.0
-    while time.monotonic() < deadline and not (opened and opened[0].received):
-        time.sleep(0.02)
-    assert opened, "the accepted connection never reached open_channel"
-    assert opened[0].received == b"frida-proto-hello"
+            request = b"frida-proto-hello"
+            client_end.sendall(request)
+            with guest_end.makefile("rb") as reader:
+                assert reader.read(len(request)) == request
 
-    fwd.close()
-    assert closed["client"] is True
-    client_end.close()
+            response = b"hello-from-guest"
+            guest_end.sendall(response)
+            with client_end.makefile("rb") as reader:
+                assert reader.read(len(response)) == response
+        finally:
+            fwd.close()
+        assert closed == {"client", "listener"}
 
 
 def test_forwarded_frida_delegates_frontmost():
