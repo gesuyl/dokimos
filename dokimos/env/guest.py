@@ -1,17 +1,39 @@
-"""Discover the guest IP and launch apps by bundle ID."""
+"""Discover the guest IP, read guest metadata, and launch apps by bundle ID."""
 
 from __future__ import annotations
 
 import re
 import time
 from collections.abc import Callable
+from enum import StrEnum
 from pathlib import Path
 from typing import Any, Protocol
 
 from dokimos.env.elements import SPAWN_STOP_SETTLE, cont_pid, pid_stat
+from dokimos.env.ssh import SshClient
 from dokimos.host.runner import CommandResult, CommandRunner, LocalCommandRunner
 
 _IPV4 = re.compile(r"\b(192\.168\.\d{1,3}\.\d{1,3})\b")
+
+
+class VmMetadataCollector(StrEnum):
+    OS_ARCH = "os_arch"
+    DISK_CAPACITY = "disk_capacity"
+
+
+_METADATA_COMMANDS = {
+    VmMetadataCollector.OS_ARCH: "uname -sm",
+    VmMetadataCollector.DISK_CAPACITY: "df -k /",
+}
+
+
+def collect_vm_metadata(
+    ssh: SshClient, collector: VmMetadataCollector
+) -> tuple[str, int, str, str]:
+    """Return the fixed command, exit code, stdout, and stderr for a metadata read."""
+    command = _METADATA_COMMANDS[collector]
+    rc, out, err = ssh.run(command, timeout=20.0)
+    return command, rc, out, err
 
 
 class TcpProber(Protocol):

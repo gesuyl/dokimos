@@ -89,6 +89,13 @@ assessment status, findings, VM interaction, and playbook lookup. Poll an
 asynchronous run or install using its status tool. Use `vm_rebind` to reconnect
 to an existing session.
 
+`vm_capture(collector, name)` replaces the `command` argument with two
+choices. Use `os_arch` for the guest OS and architecture or `disk_capacity`
+for root filesystem capacity. The tool returns an exit status and a run-relative
+evidence path. For app-specific evidence, review existing run artifacts with
+the operator. Cite relevant artifacts for a `needs-manual-review` finding or
+use `agent_notes` to hand off a review when no relevant artifacts are available.
+
 ## Develop and verify
 
 - `make test` runs the automated test suite.

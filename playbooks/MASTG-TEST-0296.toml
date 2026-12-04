@@ -1,7 +1,4 @@
-# MASTG-TEST-0296 — Sensitive Data Exposure in Logs. Our curation of the
-# test's goal, authored fixture-first against VulnFixtureV2 (nothing planted
-# in os_log; guest `log` support unknown — recorded honestly either way).
-# GPL-clean; short factual quotes only.
+# MASTG-TEST-0296 — Sensitive Data Exposure in Logs.
 test_id = "MASTG-TEST-0296"
 title = "Sensitive Data Exposure in Logs"
 goal = """
@@ -10,17 +7,15 @@ credentials, session tokens) reaches the system log where other processes
 could read it.
 """
 preconditions = [
-    "vm_install + vm_launch: app installed and running",
-    "vm_elements shows a login form with typeable fields",
+    "An existing run is available for operator review",
 ]
 steps = [
-    "vm_type distinctive test credentials (recognizable marker strings) into their labeled fields; vm_tap_element Login",
-    "vm_elements the post-login state; vm_screenshot",
-    "vm_capture 'log show --last 5m --predicate `process == \"<process-name>\"` 2>&1 | head -200' (name: unified-log) — record the rc and output verbatim in the finding",
-    "read the capture honestly: credentials or tokens present → finding; failed or empty capture → record the rc and treat as an inconclusive attempt — guest `log` support is unknown, and absence of output is not proof that nothing was logged",
+    "Ask the operator to review existing log evidence for the run and identify any observed sensitive data and its source",
+    "Use existing UI evidence to establish the run context. Redact sensitive values from findings",
+    "For missing, empty, or inconclusive log evidence, record needs-manual-review with a relevant citation or use agent_notes for an uncited handoff",
 ]
 evidence = [
-    "vm_capture artifact of the log query (rc and raw output)",
-    "screenshots of the login flow that produced the candidate secrets",
+    "Run-relative citation for operator-reviewed log evidence, when available",
+    "Existing screenshots showing the relevant app state, when available",
 ]
 budget = { reads = 60, taps = 30, wall_secs = 900 }

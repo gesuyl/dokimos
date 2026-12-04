@@ -1,8 +1,4 @@
 # MASTG-TEST-0299 — Data Protection Classes for Files in Private Storage.
-# Our curation of the test's goal, authored fixture-first against
-# VulnFixtureV2 (the same container-Documents v2-token.txt as 0298; the
-# `ls -lO` flags on the DISCOVERED path are the protection-class evidence).
-# GPL-clean; short factual quotes only.
 test_id = "MASTG-TEST-0299"
 title = "Data Protection Classes for Files in Private Storage"
 goal = """
@@ -11,18 +7,15 @@ file's data-protection class from its on-disk flags: files with no
 protection class stay readable while the device is locked.
 """
 preconditions = [
-    "vm_install + vm_launch: app installed and running",
-    "vm_elements shows a file-writing action (on the fixture: the Vault tab's \"Write token file (planted: plaintext Documents)\" button)",
+    "An existing run is available for operator review",
 ]
 steps = [
-    "vm_tap_element the file-writing action; vm_elements to read the status line confirming the write",
-    "vm_capture 'find /var/mobile/Containers/Data/Application /var/mobile/Documents -type f -name v2-token.txt 2>/dev/null' (name: tokenfile) — discover the file across BOTH roots: the app container (the fixture's documentDirectory) and the system path",
-    "substitute the find result: vm_capture 'ls -lO <discovered-path>' (name: token-flags) — the flags column is the protection-class evidence",
-    "read the flags honestly: no protection flag (`-`) on a sensitive file is the finding (NSFileProtectionNone-equivalent); an explicit flag (e.g. `NSFileProtectionComplete`) is a clean pass — quote the exact ls output",
-    "an empty find across BOTH roots after a confirmed write is recorded as observed (search-depth or sandbox limit), never assumed clean — without the file there is no flags evidence",
+    "Ask the operator to review existing evidence of the file's data-protection class",
+    "Record the observed protection class and identify the affected file using redacted details",
+    "For missing or inconclusive file or protection class evidence, record needs-manual-review with a relevant citation or use agent_notes for an uncited handoff",
 ]
 evidence = [
-    "elements read of the write action and its post-action status",
-    "vm_capture of the both-roots find and the explicit `ls -lO` flags output for the discovered file",
+    "Run-relative citation for operator-reviewed evidence of the file's protection class, when available",
+    "Existing UI evidence showing the relevant app state, when available",
 ]
 budget = { reads = 60, taps = 30, wall_secs = 900 }

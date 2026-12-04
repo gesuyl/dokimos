@@ -18,7 +18,13 @@ from typing import Any
 
 from dokimos.config import DokimosConfig, load_config
 from dokimos.env.elements import Element, ElementBridge, classify_screen
-from dokimos.env.guest import _ps_hit, _tail_marker, launch_app
+from dokimos.env.guest import (
+    VmMetadataCollector,
+    _ps_hit,
+    _tail_marker,
+    collect_vm_metadata,
+    launch_app,
+)
 from dokimos.env.lifecycle import foreign_running_vms, vm_image_held
 from dokimos.evidence.atomic import staging_file
 from dokimos.evidence.store import RunStore
@@ -646,8 +652,15 @@ class VmSession:
         return {"ok": True}
 
     @_tool
-    def capture(self, command: str, name: str) -> dict:
-        """Run a read-only guest command and save its output as evidence."""
+    def capture(self, collector: str, name: str) -> dict:
+        """Save the output of an approved guest metadata collector as run evidence."""
+        try:
+            selected = VmMetadataCollector(collector)
+        except ValueError:
+            return {
+                "error": "unknown VM metadata collector",
+                "diagnosis": f"Choose {' or '.join(VmMetadataCollector)}.",
+            }
         with self._evidence_activity() as run_dir:
             if run_dir is None:
                 return {
@@ -656,7 +669,7 @@ class VmSession:
                     "dir there is nowhere honest to put them.",
                 }
             safe = re.sub(r"[^A-Za-z0-9._-]", "_", name) or "capture"
-            rc, out, err = self.ssh().run(command, timeout=20.0)
+            command, rc, out, err = collect_vm_metadata(self.ssh(), selected)
             rel = f"agent/capture-{safe}.txt"
             contents = f"$ {command}\n[rc={rc}]\n--- stdout ---\n{out}\n--- stderr ---\n{err}\n"
             _, evidence = self._save_evidence(run_dir, rel, lambda path: path.write_text(contents))

@@ -1,6 +1,5 @@
 # MASTG-TEST-0301 — Runtime Use of APIs for Storing Unencrypted Data in
-# Private Storage. Our curation of the test's goal, authored fixture-first
-# against VulnFixtureV2's known plants (GPL-clean; short factual quotes only).
+# Private Storage.
 test_id = "MASTG-TEST-0301"
 title = "Runtime Use of APIs for Storing Unencrypted Data in Private Storage"
 goal = """
@@ -9,20 +8,15 @@ session token), determine at runtime whether that data lands in unencrypted
 private storage — UserDefaults or plaintext container files.
 """
 preconditions = [
-    "vm_install + vm_launch: app installed and running",
-    "vm_elements shows a login form with typeable fields and a remember-me toggle",
+    "An existing run is available for operator review",
 ]
 steps = [
-    "vm_elements: confirm the login form (Username/Password fields, remember-me toggle)",
-    "vm_type the test username into the username field; vm_type a test password",
-    "vm_tap_element the remember-me toggle (the token-persistence plant depends on it)",
-    "vm_tap_element Login; vm_elements to read the post-login state; vm_screenshot",
-    "vm_capture 'plutil -p /var/mobile/Library/Preferences/<bundle-id>.plist' (name: prefs) — look for session-token keys holding live values",
-    "if the app has file-writing actions, drive one, then vm_capture 'find /var/mobile/Documents /var/mobile/Library -maxdepth 3 -type f -newer <marker> 2>/dev/null' and vm_capture 'ls -lO <file>' for the protection class",
+    "Ask the operator to review existing preferences and private storage evidence for the run",
+    "Use existing UI evidence to establish the app context. Redact sensitive values from findings",
+    "For missing or inconclusive storage evidence, record needs-manual-review with a relevant citation or use agent_notes for an uncited handoff",
 ]
 evidence = [
-    "elements read of the login form and the post-login state (vm_elements evidence file)",
-    "screenshot of the post-login screen",
-    "vm_capture output of the preferences plist (and any token-file listing)",
+    "Run-relative citation for operator-reviewed preferences or private storage evidence, when available",
+    "Existing UI evidence showing the relevant app state, when available",
 ]
 budget = { reads = 60, taps = 30, wall_secs = 900 }
