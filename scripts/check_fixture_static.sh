@@ -6,6 +6,8 @@ export PATH="$HOME/.local/bin:/opt/homebrew/bin:$PATH"
 
 REPO_ROOT="${0:A:h:h}"
 cd "$REPO_ROOT"
+# Import the same checkout in the CLI and the fixture assertions.
+export PYTHONPATH="$REPO_ROOT"
 source "$REPO_ROOT/scripts/fixture_run_dir.sh"
 
 echo "== 1. build unsigned fixture =="
