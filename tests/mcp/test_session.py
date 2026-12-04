@@ -1,9 +1,11 @@
 import os
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 
 from dokimos.env.socket import SocketError
+from dokimos.env.ssh import SshError
 from dokimos.evidence.store import RunStore, RunStoreBusy
 from dokimos.mcp.session import VmSession
 
@@ -459,15 +461,55 @@ def test_usage_counters_and_ceiling(tmp_path):
     assert "budget exhausted" in refused["error"] and "reads 2/2" in refused["error"]
 
 
-def test_capture_writes_run_evidence_and_returns_no_output(tmp_path):
-    session, _ = _session(tmp_path)
-    session._run_dir = tmp_path / "assess-run"  # test seam: install sets this
-    (session._run_dir / "evidence").mkdir(parents=True)
-    result = session.capture("plutil -p prefs.plist", "prefs")
-    assert result["ok"] and result["evidence"] == "evidence/agent/capture-prefs.txt"
-    blob = (session._run_dir / "evidence/agent/capture-prefs.txt").read_text()
-    assert "$ plutil -p prefs.plist" in blob and "[rc=0]" in blob
-    assert set(result) == {"ok", "rc", "evidence"}  # no raw output egresses
+@pytest.mark.parametrize(
+    ("collector", "command", "rc", "stdout", "stderr"),
+    [
+        ("os_arch", "uname -sm", 0, "Darwin arm64", ""),
+        ("disk_capacity", "df -k /", 1, "", "synthetic guest disk query failure"),
+    ],
+)
+def test_capture_writes_run_evidence_and_returns_no_output(
+    tmp_path, collector, command, rc, stdout, stderr
+):
+    ssh = Mock()
+    ssh.run.return_value = (rc, stdout, stderr)
+    session = VmSession(ssh_factory=lambda: ssh)
+    session._run_dir = tmp_path
+
+    result = session.capture(collector, "../probe;synthetic")
+
+    ssh.run.assert_called_once_with(command, timeout=20.0)
+    assert result == {
+        "ok": rc == 0,
+        "rc": rc,
+        "evidence": "evidence/agent/capture-.._probe_synthetic.txt",
+    }
+    blob = (tmp_path / result["evidence"]).read_text()
+    assert blob == (f"$ {command}\n[rc={rc}]\n--- stdout ---\n{stdout}\n--- stderr ---\n{stderr}\n")
+
+
+def test_capture_rejects_unknown_collector_before_ssh(tmp_path):
+    ssh_factory = Mock()
+    session = VmSession(ssh_factory=ssh_factory)
+    session._run_dir = tmp_path
+
+    result = session.capture("os_arch; echo synthetic", "probe")
+
+    assert "error" in result and "diagnosis" in result
+    ssh_factory.assert_not_called()
+    assert not (tmp_path / "evidence").exists()
+
+
+def test_capture_preserves_ssh_diagnosis_without_publishing_evidence(tmp_path):
+    ssh = Mock()
+    ssh.run.side_effect = SshError("SSH failed", diagnosis="synthetic transport failure")
+    session = VmSession(ssh_factory=lambda: ssh)
+    session._run_dir = tmp_path
+
+    result = session.capture("os_arch", "probe")
+
+    assert result == {"error": "SSH failed", "diagnosis": "synthetic transport failure"}
+    assert not (tmp_path / "evidence").exists()
 
 
 def test_capture_can_repeat_a_name_at_the_filesystem_limit(tmp_path):
@@ -477,15 +519,16 @@ def test_capture_can_repeat_a_name_at_the_filesystem_limit(tmp_path):
     session._run_dir = run_dir
     name_limit = os.pathconf(run_dir, "PC_NAME_MAX")
     name = "x" * (name_limit - len("capture-.txt"))
+    session.ssh().run = Mock(side_effect=[(0, label, "") for label in ("first", "second", "third")])
 
-    first = session.capture("echo first", name)
-    second = session.capture("echo second", name)
-    third = session.capture("echo third", name)
+    first = session.capture("os_arch", name)
+    second = session.capture("os_arch", name)
+    third = session.capture("os_arch", name)
 
     assert first["evidence"] == f"evidence/agent/capture-{name}.txt"
     assert len({result["evidence"] for result in (first, second, third)}) == 3
     for result, label in ((first, "first"), (second, "second"), (third, "third")):
-        assert f"$ echo {label}\n" in (run_dir / result["evidence"]).read_text()
+        assert f"--- stdout ---\n{label}\n" in (run_dir / result["evidence"]).read_text()
 
 
 def test_screenshot_lands_in_run_evidence_when_active(tmp_path):
@@ -924,7 +967,7 @@ def test_rebind_adopts_single_running_vm_and_recovers_run_dir(tmp_path, monkeypa
     assert result["run_dir_recovered"] is True
     assert result["run_dir"].endswith("assess-app-1")
     # Evidence continues landing in the recovered run, not scratch:
-    cap = session.capture("echo hi", "probe")
+    cap = session.capture("os_arch", "probe")
     assert cap["ok"] is True
     # Brief deviation 2: capture() returns a run-SCOPED ref (pinned by
     # test_capture_writes_run_evidence_and_returns_no_output), never a path
@@ -940,14 +983,16 @@ def test_rebind_keeps_previous_artifacts_and_returns_the_new_paths(tmp_path, mon
     assert first.rebind()["ok"] and second.rebind()["ok"]
     run_dir = tmp_path / "runs" / "assess-app-1"
 
-    captured = first.capture("echo first", "probe")
-    repeated = first.capture("echo repeated", "probe")
-    rebound = second.capture("echo rebound", "probe")
+    first.ssh().run = Mock(side_effect=[(0, "first", ""), (0, "repeated", "")])
+    second.ssh().run = Mock(return_value=(0, "rebound", ""))
+    captured = first.capture("os_arch", "probe")
+    repeated = first.capture("os_arch", "probe")
+    rebound = second.capture("os_arch", "probe")
 
     assert captured["evidence"] == "evidence/agent/capture-probe.txt"
     assert len({result["evidence"] for result in (captured, repeated, rebound)}) == 3
     for result, label in ((captured, "first"), (repeated, "repeated"), (rebound, "rebound")):
-        assert f"$ echo {label}\n" in (run_dir / result["evidence"]).read_text()
+        assert f"--- stdout ---\n{label}\n" in (run_dir / result["evidence"]).read_text()
 
 
 def test_screenshot_and_read_paths_are_unique_across_sessions(tmp_path, monkeypatch):
@@ -992,7 +1037,7 @@ def test_pruning_defers_during_guest_evidence_reads(tmp_path, monkeypatch):
     monkeypatch.setattr(session.ssh(), "run", lambda *a, **k: observe((0, "synthetic", "")))
 
     for result in (
-        session.capture("echo probe", "probe"),
+        session.capture("os_arch", "probe"),
         session.elements(),
         session.webview_text(),
     ):

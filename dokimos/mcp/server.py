@@ -6,6 +6,7 @@ from pathlib import Path
 
 from mcp.server.fastmcp import FastMCP
 
+from dokimos.env.guest import VmMetadataCollector
 from dokimos.mcp import agent, session, tools
 
 mcp = FastMCP("dokimos")
@@ -62,7 +63,7 @@ TOOL_SPECS: dict[str, dict] = {
     "vm_webview_text": {},
     "vm_key": {"name": {"type": "string", "required": True}},
     "vm_capture": {
-        "command": {"type": "string", "required": True},
+        "collector": {"type": "string", "enum": list(VmMetadataCollector), "required": True},
         "name": {"type": "string", "required": True},
     },
     "agent_playbooks": {"run_id": {"type": "string", "required": False}},
@@ -211,9 +212,9 @@ def vm_key(name: str) -> dict:
 
 
 @mcp.tool()
-def vm_capture(command: str, name: str) -> dict:
-    """Run a read-only SSH command on the guest; save output as run evidence."""
-    return _SESSION.capture(command, name)
+def vm_capture(collector: VmMetadataCollector, name: str) -> dict:
+    """Save guest OS and architecture or root filesystem capacity as run evidence."""
+    return _SESSION.capture(collector, name)
 
 
 @mcp.tool()
