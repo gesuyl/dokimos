@@ -107,6 +107,7 @@ class RunRegistry:
             result["run_dir"] = str(record.outcome.run_dir)
             result["findings_path"] = str(record.outcome.findings_path)
             result["report_path"] = str(record.outcome.report_path)
+            result["incomplete_reasons"] = list(record.outcome.incomplete_reasons)
         return result
 
 

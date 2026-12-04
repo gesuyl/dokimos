@@ -1,7 +1,8 @@
 # VulnFixture — the dokimos fixture app
 
 VulnFixture is a synthetic iOS app for exercising Dokimos without a real
-app package. The VM acceptance check verifies these four findings.
+app package. The VM acceptance check looks for the planted secret and
+storage issues plus an HTTPS observation flagged for manual review.
 
 | # | Planted issue | Where | Fired by |
 |---|---|---|---|
@@ -16,7 +17,8 @@ app package. The VM acceptance check verifies these four findings.
     cd fixtures && ./build-fixture.sh --team ABC123  # dev-signed (get-task-allow) ipa
 
 Builds require Xcode and XcodeGen. The unsigned IPA works with
-`dokimos run --static-only` and with `--allow-unsigned` for VM installs.
+`uv run dokimos run out/VulnFixture.ipa --static-only` from `fixtures/`, and
+with `--allow-unsigned` for VM installs.
 
 From the repo root, use `make fixture-static` to verify static findings
 or `make fixture-run` to verify the full assessment on a VM. To check the

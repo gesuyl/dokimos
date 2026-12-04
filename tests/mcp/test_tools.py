@@ -1,10 +1,12 @@
 import json
+import threading
 import time
 from pathlib import Path
 
 import pytest
 
 from dokimos.mcp import tools
+from dokimos.pipeline.run import RunOutcome
 from tests.pipeline.test_run_static import make_fixture_like_ipa
 
 
@@ -47,23 +49,39 @@ def test_get_finding_missing_is_error_not_raise(hermetic):
     assert "error" in tools.get_finding(run_id, "no-such-finding")
 
 
-def test_full_run_refuses_concurrent_and_reports_status(hermetic):
-    ipa = make_fixture_like_ipa(hermetic)
+def test_full_run_refuses_concurrent_and_reports_incomplete_results(hermetic, monkeypatch):
+    ipa = hermetic / "fixture.ipa"
+    release = threading.Event()
+    outcome = RunOutcome(
+        run_dir=hermetic / "runs" / "assess-fixture",
+        manifest_path=hermetic / "manifest.json",
+        report_path=hermetic / "report.md",
+        findings_path=hermetic / "findings.json",
+        vm_name="assess-fixture",
+        incomplete_reasons=("plist-audit errored",),
+    )
 
-    # hermetic full run: dynamic deps fail fast → registry must still resolve.
+    def run(*args, **kwargs):
+        assert release.wait(5)
+        return outcome
+
+    monkeypatch.setattr(tools, "_REGISTRY", tools.RunRegistry())
+    monkeypatch.setattr(tools, "run_assessment", run)
     started = tools.start_full_run(ipa)
-    assert started["run_id"]
-    second = tools.start_full_run(ipa)
-    assert "error" in second and second.get("active_run_id") == started["run_id"]
-    status = tools.run_status(started["run_id"])
-    assert status["status"] in {"running", "complete", "failed"}
-    # eventually resolves (RunAborted ⇒ failed with diagnosis recorded)
+    try:
+        second = tools.start_full_run(ipa)
+        assert second.get("active_run_id") == started["run_id"]
+        assert tools.run_status(started["run_id"])["status"] == "running"
+    finally:
+        release.set()
     for _ in range(200):
         status = tools.run_status(started["run_id"])
         if status["status"] != "running":
             break
         time.sleep(0.05)
-    assert status["status"] in {"complete", "failed"}
+    assert status["status"] == "complete"
+    assert status["report_path"] == str(outcome.report_path)
+    assert status["incomplete_reasons"] == ["plist-audit errored"]
 
 
 def test_run_static_error_string_is_redacted(hermetic, monkeypatch):
