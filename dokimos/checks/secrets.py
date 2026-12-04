@@ -1,4 +1,4 @@
-"""Find candidate hardcoded secrets in the app binary."""
+"""Find candidate hardcoded secrets in the app's binaries."""
 
 from __future__ import annotations
 
@@ -30,6 +30,7 @@ _EVIDENCE_KEYS = (
     "entropy",
     "fingerprint",
     "masked",
+    "archive_path",
 )
 
 
@@ -83,13 +84,20 @@ def _scan_strings(binary: bytes, strings: Iterable[tuple[int, str]]) -> list[dic
 
 def _run(ctx: CheckContext) -> list[Finding]:
     hits = _scan_strings(ctx.binary_data, ctx.binary_strings)
+    for component in ctx.bundle_components:
+        hits.extend(
+            {**hit, "archive_path": component.archive_path}
+            for hit in scan_secrets(component.binary_path.read_bytes())
+        )
     if not hits:
         return []
-    rows = [{key: hit[key] for key in _EVIDENCE_KEYS} for hit in hits]
+    rows = [{key: hit[key] for key in _EVIDENCE_KEYS if key in hit} for hit in hits]
     evidence_path = ctx.run.artifact("secrets/hits.json")
     evidence_path.write_text(json.dumps(rows, indent=2))
     findings: list[Finding] = []
     for i, hit in enumerate(hits, start=1):
+        archive_path = hit.get("archive_path")
+        source = f"Archive member {archive_path}. " if archive_path is not None else ""
         findings.append(
             Finding(
                 id=f"secrets-{i}",
@@ -100,7 +108,7 @@ def _run(ctx: CheckContext) -> list[Finding]:
                 status="needs-manual-review",
                 evidence=(Path(_EVIDENCE_REL),),
                 notes=(
-                    f"binary offset {hit['offset']:#x}, run length {hit['run_length']}, "
+                    f"{source}binary offset {hit['offset']:#x}, run length {hit['run_length']}, "
                     f"fingerprint {hit['fingerprint']} — triage impact manually"
                 ),
                 preview=hit["masked"],
@@ -112,7 +120,7 @@ def _run(ctx: CheckContext) -> list[Finding]:
 
 CHECK = Check(
     name=_NAME,
-    description="keyword-adjacent high-entropy string scan of the app binary",
+    description="keyword-adjacent high-entropy string scan of bundled binaries",
     masvs_refs=("MASVS-CRYPTO-1",),
     requires=frozenset({CAP_IPA}),
     run=_run,

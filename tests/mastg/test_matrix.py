@@ -44,15 +44,23 @@ def _overlay() -> Overlay:
     )
 
 
-def test_registry_ref_yields_automated_row_with_partial_note():
+def test_registry_ref_yields_partial_row_with_caveat():
     rows = build_rows(_catalog(), {"MASTG-TEST-0001": ("plist-audit",)}, _overlay())
     by_id = {r.test.id: r for r in rows}
-    assert by_id["MASTG-TEST-0001"].status == "automated"
+    assert by_id["MASTG-TEST-0001"].status == "partial"
     assert by_id["MASTG-TEST-0001"].covered_by == ("plist-audit",)
     assert by_id["MASTG-TEST-0001"].note == "static part only"
     assert by_id["MASTG-TEST-0002"].status == "needs-source"
     assert by_id["MASTG-TEST-0003"].status == "needs-runtime-manual"
     assert len(rows) == 3  # every catalog test exactly once
+
+
+def test_registry_ref_without_caveat_is_mapped():
+    overlay = Overlay(statuses=_overlay().statuses, partials={})
+    rows = build_rows(_catalog(), {"MASTG-TEST-0001": ("plist-audit",)}, overlay)
+
+    assert rows[0].status == "mapped"
+    assert rows[0].note == ""
 
 
 def test_unknown_registry_ref_raises():
@@ -83,8 +91,10 @@ def test_render_groups_by_category_and_totals_reconcile():
     md = render_coverage_md(rows, _catalog())
     assert "### MASVS-STORAGE (2)" in md and "### MASVS-NETWORK (1)" in md
     assert "| [MASTG-TEST-0001]" in md and "plist-audit" in md
-    assert "automated 1" in md and "needs-source 1" in md
+    assert "partial 1" in md and "needs-source 1" in md
     assert "needs-runtime-manual 1" in md and "total 3" in md
+    assert "| Mapping |" in md
+    assert "| Run execution |" not in md
     # rows render in test-id order inside a category
     assert md.index("MASTG-TEST-0001") < md.index("MASTG-TEST-0002")
 

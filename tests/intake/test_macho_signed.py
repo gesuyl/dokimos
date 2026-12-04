@@ -2,6 +2,8 @@
 import plistlib
 import struct
 
+import pytest
+
 from dokimos.intake.macho import parse_entitlements, parse_linked_dylibs
 
 MH_MAGIC_64 = 0xFEEDFACF
@@ -12,14 +14,20 @@ def _cstr(name: str) -> bytes:
     return name.encode() + b"\x00"
 
 
-def _signed_macho(entitlements: dict | None, dylibs: tuple[str, ...] = ()) -> bytes:
+def _signed_macho(
+    entitlements: dict | list | None, dylibs: tuple[str, ...] = (), *, der_only: bool = False
+) -> bytes:
     payload = plistlib.dumps(entitlements) if entitlements is not None else b""
     cmds = b""
-    if entitlements is not None:
-        blob = struct.pack(">II", 0xFADE7171, 8 + len(payload)) + payload
+    if entitlements is not None or der_only:
+        if der_only:
+            slot, magic, payload = 7, 0xFADE7172, b"\x30\x00"
+        else:
+            slot, magic = 5, 0xFADE7171
+        blob = struct.pack(">II", magic, 8 + len(payload)) + payload
         superblob = struct.pack(">III", 0xFADE0CC0, 12 + 8 + len(blob), 1)
         blob_off = len(superblob) + 8
-        superblob += struct.pack(">II", 5, blob_off) + blob
+        superblob += struct.pack(">II", slot, blob_off) + blob
         dataoff = 32 + 16  # header + one 16-byte cmd
         sig_cmd = struct.pack("<IIII", 0x1D, 16, dataoff, len(superblob))
         header = struct.pack("<IIIIIIII", MH_MAGIC_64, ARM64_CPUTYPE, 0, 1, 1, 16, 0x200000, 0)
@@ -59,3 +67,16 @@ def test_parse_linked_dylibs():
 
 def test_parse_linked_dylibs_empty():
     assert parse_linked_dylibs(_signed_macho(None)) == []
+
+
+def test_signature_slot_cannot_point_outside_declared_superblob():
+    binary = bytearray(_signed_macho({"get-task-allow": True}))
+    signature = 48
+    struct.pack_into(">I", binary, signature + 4, 20)
+    with pytest.raises(ValueError, match="slot offset"):
+        parse_entitlements(bytes(binary))
+
+
+def test_entitlement_plist_requires_a_dictionary():
+    with pytest.raises(ValueError, match="dictionary"):
+        parse_entitlements(_signed_macho(["get-task-allow"]))

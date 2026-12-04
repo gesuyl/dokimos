@@ -10,7 +10,7 @@ import sys
 from datetime import UTC, datetime
 from pathlib import Path
 
-URL_BASE = "https://github.com/OWASP/mastg/blob/master/"
+URL_BASE = "https://github.com/OWASP/mastg/blob/"
 _FRONTMATTER = re.compile(r"\A---\n(.*?)\n---\n", re.DOTALL)
 
 
@@ -54,7 +54,7 @@ def build_catalog(repo_root: Path, source_commit: str, generated_utc: str) -> di
                 "type": fm.get("type", []),
                 "weakness": fm.get("weakness", ""),
                 "profiles": fm.get("profiles", []),
-                "url": URL_BASE + md.relative_to(repo_root).as_posix(),
+                "url": f"{URL_BASE}{source_commit}/{md.relative_to(repo_root).as_posix()}",
             }
         )
     ids = [t["id"] for t in tests]

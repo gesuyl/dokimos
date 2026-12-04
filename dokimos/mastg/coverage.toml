@@ -131,9 +131,9 @@ reason = "Requires source review."
 status = "needs-source"
 reason = "Requires source review."
 
-[status.MASTG-TEST-0333]
+[status.MASTG-TEST-0335]
 status = "needs-source"
-reason = "Requires source review."
+reason = "Requires review of JavaScript file-origin settings and locally loaded content."
 
 [status.MASTG-TEST-0336]
 status = "needs-runtime-manual"
@@ -238,8 +238,8 @@ reason = "Requires manual runtime testing."
 [partial.MASTG-TEST-0360]
 note = "inventory plus missing/empty purpose strings automated; wording accuracy is manual"
 
-[partial.MASTG-TEST-0335]
-note = "reference scan automated; context assessment manual"
+[partial.MASTG-TEST-0333]
+note = "Swift file-URL references are leads; the granted read scope requires review"
 
 [partial.MASTG-TEST-0380]
 note = "reference scan automated; context assessment manual"
@@ -247,8 +247,9 @@ note = "reference scan automated; context assessment manual"
 [partial.MASTG-TEST-0396]
 note = "reference scan automated; context assessment manual"
 
-[partial.MASTG-TEST-0397]
-note = "reference scan automated; context assessment manual"
+[status.MASTG-TEST-0397]
+status = "needs-source"
+reason = "Requires review of the authentication-challenge callback and trust evaluation."
 
 [partial.MASTG-TEST-0343]
 note = "reference scan automated; context assessment manual"
@@ -260,7 +261,55 @@ note = "reference scan automated; context assessment manual"
 note = "reference scan automated; context assessment manual"
 
 [partial.MASTG-TEST-0214]
-note = "reference scan automated; context assessment manual"
+note = "Swift secret-like literals are leads; packaged key files and usage require review"
 
 [partial.MASTG-TEST-0386]
 note = "reference scan automated; context assessment manual"
+
+[partial.MASTG-TEST-0211]
+note = "A limited set of hash API strings are leads; call sites and purpose require review"
+
+[partial.MASTG-TEST-0213]
+note = "Secret-like executable strings are leads; cryptographic key usage requires review"
+
+[partial.MASTG-TEST-0215]
+note = "Backup-exclusion API references are leads; affected files and sensitivity require review"
+
+[partial.MASTG-TEST-0229]
+note = "Canary indicators are leads; binary-specific applicability and scope require review"
+
+[partial.MASTG-TEST-0230]
+note = "ARC indicators are leads; binary-specific applicability and scope require review"
+
+[partial.MASTG-TEST-0240]
+note = "Selected jailbreak-related strings are leads; application behavior requires review"
+
+[partial.MASTG-TEST-0297]
+note = "Swift logging keyword matches are leads; data sensitivity requires review"
+
+[partial.MASTG-TEST-0300]
+note = "Swift storage API matches are leads; data and protection require review"
+
+[partial.MASTG-TEST-0302]
+note = "Scans changed observations from the storage snapshots for token-like values"
+
+[partial.MASTG-TEST-0321]
+note = "Swift URL literals are leads; bundled resources and actual use require review"
+
+[partial.MASTG-TEST-0331]
+note = "Swift references are leads; usage in compiled components requires review"
+
+[partial.MASTG-TEST-0348]
+note = "Proxy observations during the drive require app attribution"
+
+[partial.MASTG-TEST-0362]
+note = "Entitlement inventory supports manual review of capability justification"
+
+[partial.MASTG-TEST-0379]
+note = "JavaScript API references are leads; content-world isolation requires review"
+
+[partial.MASTG-TEST-0385]
+note = "Proxy observations during the drive leave app certificate pinning unverified"
+
+[partial.MASTG-TEST-0401]
+note = "Selected API strings are leads; call sites and behavior require review"

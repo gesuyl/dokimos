@@ -11,14 +11,14 @@ RULES: tuple[Rule, ...] = (
         severity="medium",
         masvs_refs=("MASVS-PLATFORM-2",),
         mastg_refs=("MASTG-TEST-0331",),
-        any_of=(r"\bUIWebView\b", r"\bSFSafariViewController\b"),
+        any_of=(r"\bUIWebView\b",),
     ),
     Rule(
         id="webview-file-origin",
         title="WebView file-URL loading with read-access grant",
         severity="medium",
         masvs_refs=("MASVS-PLATFORM-2",),
-        mastg_refs=("MASTG-TEST-0335",),
+        mastg_refs=("MASTG-TEST-0333",),
         any_of=(r"\.loadFileURL\(", r"allowingReadAccessTo:"),
     ),
     Rule(
@@ -37,14 +37,6 @@ RULES: tuple[Rule, ...] = (
         mastg_refs=("MASTG-TEST-0396",),
         all_of=(r"serverTrust", r"URLCredential\(trust:"),
         unless_any=(r"SecTrustEvaluate",),
-    ),
-    Rule(
-        id="wknav-cert-bypass",
-        title="WKNavigationDelegate allow-policy present (review host decisions)",
-        severity="medium",
-        masvs_refs=("MASVS-NETWORK-2",),
-        mastg_refs=("MASTG-TEST-0397",),
-        all_of=(r"decidePolicyFor", r"\.allow\b"),
     ),
     Rule(
         id="urlsession-tls-min",

@@ -27,6 +27,12 @@ Use `uv run dokimos intake app.ipa` to check package provenance. Add
 `--source ./app-source` to the static assessment to include source checks.
 Run `uv run dokimos coverage` to see the MASTG coverage matrix.
 
+The global matrix lists configured mappings and partial support. Each report
+records which checks ran, which were skipped or errored, and the packaged
+components and Swift source included in the run. Static scans exit with status
+`2` when a check errors or part of the requested input could not be inspected.
+The report is still saved for review.
+
 Reports and evidence are written under `runs/`. Evidence may contain
 credentials, personal information, or app binaries. Keep it local and redact
 any excerpts before sharing them. App Store packages with FairPlay-encrypted

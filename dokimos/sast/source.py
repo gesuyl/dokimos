@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import stat
 import subprocess
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -23,13 +24,20 @@ class SourceInventory:
     files: tuple[Path, ...]
     oversize_skipped: int
     unreadable_skipped: int
+    unreadable_dirs_skipped: int = 0
 
 
 def enumerate_sources(root: Path, extra_excludes: Sequence[str] = ()) -> SourceInventory:
     files: list[Path] = []
     oversize = 0
     unreadable = 0
-    for dirpath, dirnames, filenames in root.walk():
+    unreadable_dirs = 0
+
+    def count_directory_error(_error: OSError) -> None:
+        nonlocal unreadable_dirs
+        unreadable_dirs += 1
+
+    for dirpath, dirnames, filenames in root.walk(on_error=count_directory_error):
         dirnames[:] = sorted(d for d in dirnames if not _excluded(d, extra_excludes))
         for name in sorted(filenames):
             # Spec: exclusions match ANY path component, files included.
@@ -37,7 +45,11 @@ def enumerate_sources(root: Path, extra_excludes: Sequence[str] = ()) -> SourceI
                 continue
             path = Path(dirpath) / name
             try:
-                if path.stat().st_size > MAX_FILE_BYTES:
+                details = path.lstat()
+                if not stat.S_ISREG(details.st_mode):
+                    unreadable += 1
+                    continue
+                if details.st_size > MAX_FILE_BYTES:
                     oversize += 1
                     continue
                 with path.open("rb"):
@@ -47,7 +59,10 @@ def enumerate_sources(root: Path, extra_excludes: Sequence[str] = ()) -> SourceI
                 continue
             files.append(path)
     return SourceInventory(
-        files=tuple(files), oversize_skipped=oversize, unreadable_skipped=unreadable
+        files=tuple(files),
+        oversize_skipped=oversize,
+        unreadable_skipped=unreadable,
+        unreadable_dirs_skipped=unreadable_dirs,
     )
 
 

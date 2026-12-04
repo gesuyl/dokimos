@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import tomllib
+from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from html import escape
 from pathlib import Path
 from typing import Any, Literal
 
 from dokimos.mastg.catalog import MastgCatalog, MastgTest, load_catalog
+from dokimos.report.model import CheckOutcome
 
 OverlayStatus = Literal["needs-source", "needs-runtime-manual", "out-of-scope"]
 _VALID_STATUS = {"needs-source", "needs-runtime-manual", "out-of-scope"}
@@ -52,7 +55,7 @@ def registry_refs(checks: Iterable[Any]) -> dict[str, tuple[str, ...]]:
 @dataclass(frozen=True)
 class CoverageRow:
     test: MastgTest
-    status: str  # automated | needs-source | needs-runtime-manual | out-of-scope
+    status: str  # mapped | partial | needs-source | needs-runtime-manual | out-of-scope
     covered_by: tuple[str, ...]
     note: str
 
@@ -79,7 +82,7 @@ def build_rows(
     if redundant:
         raise CoverageIntegrityError(
             f"coverage.toml sets a status for registry-REFERENCED test(s) {redundant}; "
-            "a referenced test is 'automated' — move the caveat to a [partial.<id>] entry"
+            "move the caveat for a mapped test to a [partial.<id>] entry"
         )
     uncovered = sorted(
         t.id for t in catalog.tests if t.id not in refs and t.id not in overlay.statuses
@@ -92,10 +95,9 @@ def build_rows(
     rows = []
     for test in catalog.tests:
         if test.id in refs:
+            status = "partial" if test.id in overlay.partials else "mapped"
             rows.append(
-                CoverageRow(
-                    test, "automated", tuple(refs[test.id]), overlay.partials.get(test.id, "")
-                )
+                CoverageRow(test, status, tuple(refs[test.id]), overlay.partials.get(test.id, ""))
             )
         else:
             status, reason = overlay.statuses[test.id]
@@ -103,32 +105,84 @@ def build_rows(
     return rows
 
 
-def render_coverage_md(rows: Sequence[CoverageRow], catalog: MastgCatalog) -> str:
+ExecutionStatus = Literal["ran", "skipped", "errored", "not-run"]
+
+
+@dataclass(frozen=True)
+class CoverageExecution:
+    check: str
+    status: ExecutionStatus
+    reason: str | None
+
+
+def run_execution(
+    rows: Sequence[CoverageRow], outcomes: Sequence[CheckOutcome]
+) -> dict[str, list[CoverageExecution]]:
+    """Record check execution only for the test IDs declared by each outcome."""
+    by_test: dict[str, list[CoverageExecution]] = {}
+    for outcome in outcomes:
+        status: ExecutionStatus = "ran" if outcome.status == "ok" else outcome.status
+        for test_id in set(outcome.mastg_refs):
+            by_test.setdefault(test_id, []).append(
+                CoverageExecution(outcome.check, status, outcome.reason)
+            )
+
+    execution: dict[str, list[CoverageExecution]] = {}
+    for row in rows:
+        entries = by_test.get(row.test.id, [])
+        recorded = {entry.check for entry in entries}
+        missing = set(row.covered_by) - recorded
+        execution[row.test.id] = sorted(
+            entries + [CoverageExecution(check, "not-run", None) for check in missing],
+            key=lambda entry: entry.check,
+        )
+    return execution
+
+
+def _md_cell(value: str) -> str:
+    return (
+        escape(" ".join(value.splitlines()), quote=False).replace("\\", "\\\\").replace("|", "\\|")
+    )
+
+
+def render_coverage_md(
+    rows: Sequence[CoverageRow],
+    catalog: MastgCatalog,
+    *,
+    execution: Mapping[str, Sequence[CoverageExecution]] | None = None,
+) -> str:
     lines = [
-        f"Catalog pin: OWASP/mastg `{catalog.source_commit[:12]}` · {catalog.test_count} iOS tests"
+        f"Catalog pin: OWASP/mastg `{catalog.source_commit[:12]}` · {catalog.test_count} iOS tests",
+        "",
+        "Mapping shows configured checks and coverage caveats.",
     ]
-    totals: dict[str, int] = {}
-    categories = []
-    for test in catalog.tests:  # preserve catalog (id-sorted) category order
-        if test.category not in categories:
-            categories.append(test.category)
+    header = "| Test | Title | Mapping | Configured checks | Note |"
+    divider = "|---|---|---|---|---|"
+    if execution is not None:
+        lines.append(
+            "Run execution reports check outcomes. MASTG verdicts require separate evidence."
+        )
+        header += " Run execution |"
+        divider += "---|"
+
+    categories = dict.fromkeys(test.category for test in catalog.tests)
     for category in categories:
         cat_rows = [r for r in rows if r.test.category == category]
-        lines += [
-            "",
-            f"### {category} ({len(cat_rows)})",
-            "",
-            "| Test | Title | Status | Covered by | Note |",
-            "|---|---|---|---|---|",
-        ]
+        lines += ["", f"### {category} ({len(cat_rows)})", "", header, divider]
         for row in sorted(cat_rows, key=lambda r: r.test.id):
-            title = row.test.title.replace("|", "\\|")
-            note = (row.note or "").replace("|", "\\|")
-            lines.append(
-                f"| [{row.test.id}]({row.test.url}) | {title} | {row.status} | "
-                f"{', '.join(row.covered_by) or '—'} | {note or '—'} |"
+            line = (
+                f"| [{row.test.id}]({row.test.url}) | {_md_cell(row.test.title)} | {row.status} | "
+                f"{_md_cell(', '.join(row.covered_by)) or '—'} | {_md_cell(row.note) or '—'} |"
             )
-            totals[row.status] = totals.get(row.status, 0) + 1
+            if execution is not None:
+                entries = [
+                    f"{entry.check}: {entry.status}"
+                    + (f" ({entry.reason})" if entry.reason else "")
+                    for entry in execution[row.test.id]
+                ]
+                line += f" {_md_cell(', '.join(entries)) or '—'} |"
+            lines.append(line)
+    totals = Counter(row.status for row in rows)
     lines += ["", "### Totals", ""]
     lines.append(
         " · ".join(f"{k} {v}" for k, v in sorted(totals.items()))
@@ -137,14 +191,18 @@ def render_coverage_md(rows: Sequence[CoverageRow], catalog: MastgCatalog) -> st
     return "\n".join(lines)
 
 
-def coverage_md_from_registry() -> str:
-    """The single entry point shared by the report section and `dokimos
-    coverage`. Raises CoverageIntegrityError on any catalog/registry/overlay
-    disagreement — runs abort loudly rather than render a wrong matrix."""
+def coverage_from_registry() -> tuple[MastgCatalog, list[CoverageRow]]:
+    """Validate the configured coverage index shared by reports, the CLI and MCP."""
     from dokimos.agent.coverage import agent_refs
     from dokimos.checks.registry import CHECKS  # lazy: registry's PEP 562 tuple
 
     catalog = load_catalog()
-    refs = {**registry_refs(CHECKS), **agent_refs()}
-    rows = build_rows(catalog, refs, load_overlay())
+    refs = registry_refs(CHECKS)
+    for test_id, checks in agent_refs().items():
+        refs[test_id] = tuple(sorted(set(refs.get(test_id, ())) | set(checks)))
+    return catalog, build_rows(catalog, refs, load_overlay())
+
+
+def coverage_md_from_registry() -> str:
+    catalog, rows = coverage_from_registry()
     return render_coverage_md(rows, catalog)

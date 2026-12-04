@@ -1,3 +1,4 @@
+from collections import Counter
 from pathlib import Path
 
 import pytest
@@ -28,7 +29,7 @@ def test_agent_refs_flip_a_cell_when_paired_with_overlay_edit(tmp_path, monkeypa
     refs = {**matrix.registry_refs(CHECKS), **agent_coverage.agent_refs()}
     rows = build_rows(load_catalog(), refs, _overlay_without(test_id, tmp_path))
     row = next(r for r in rows if r.test.id == test_id)
-    assert row.status == "automated" and row.covered_by == ("agent",)
+    assert row.status == "mapped" and row.covered_by == ("agent",)
 
 
 def test_flip_without_overlay_edit_raises(monkeypatch):
@@ -40,19 +41,15 @@ def test_flip_without_overlay_edit_raises(monkeypatch):
         build_rows(load_catalog(), agent_coverage.agent_refs(), load_overlay())
 
 
-def test_baseline_totals_unchanged_with_empty_agent_set():
+def test_baseline_totals_with_empty_agent_set_match_mapping_and_overlay():
     from dokimos.agent.coverage import agent_refs
     from dokimos.checks.registry import CHECKS
 
-    rows = build_rows(
-        load_catalog(), {**matrix.registry_refs(CHECKS), **agent_refs()}, load_overlay()
-    )
-    counts = {s: 0 for s in ("automated", "needs-source", "needs-runtime-manual", "out-of-scope")}
-    for row in rows:
-        counts[row.status] += 1
-    assert counts == {
-        "automated": 30,
-        "needs-source": 33,
-        "needs-runtime-manual": 19,
-        "out-of-scope": 6,
-    }
+    refs = matrix.registry_refs(CHECKS)
+    overlay = load_overlay()
+    assert agent_refs() == {}
+    rows = build_rows(load_catalog(), refs, overlay)
+    counts = Counter(row.status for row in rows)
+    assert counts["partial"] == len(refs.keys() & overlay.partials.keys())
+    assert counts["mapped"] + counts["partial"] == len(refs)
+    assert sum(counts.values()) == 88

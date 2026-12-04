@@ -31,7 +31,7 @@ from pathlib import Path
 
 from dokimos.checks.registry import CHECKS
 from dokimos.mastg.catalog import PINNED_TEST_COUNT, load_catalog
-from dokimos.mastg.matrix import registry_refs
+from dokimos.mastg.matrix import load_overlay, registry_refs
 
 run_dir = Path(sys.argv[1]).resolve()
 failures: list[str] = []
@@ -122,12 +122,57 @@ catalog_counts = Counter(t.category for t in catalog.tests)
 check("coverage: per-category counts match the catalog",
       heading_counts == dict(catalog_counts))
 status_counts = Counter(
-    re.findall(r"\| (automated|needs-source|needs-runtime-manual|out-of-scope) \|", section)
+    re.findall(r"\| (mapped|partial|needs-source|needs-runtime-manual|out-of-scope) \|", section)
 )
-check("coverage: all row statuses are valid",
+check("coverage: all row mappings are valid",
       sum(status_counts.values()) == catalog.test_count)
-check("coverage: automated rows == registry refs == 30",
-      status_counts["automated"] == len(registry_refs(CHECKS)) == 30)
+refs = registry_refs(CHECKS)
+partials = set(refs) & set(load_overlay().partials)
+check("coverage: configured and partial mappings match the registry and overlay",
+      status_counts["mapped"] == len(refs) - len(partials)
+      and status_counts["partial"] == len(partials))
+check("coverage: Markdown links use the catalog revision",
+      section.count(f"/blob/{catalog.source_commit}/") == catalog.test_count)
+check("coverage: Markdown shows run execution",
+      "| Run execution |" in section and "hardcoded-secrets: ran" in section
+      and "storage-plaintext: skipped" in section)
+
+# Check the machine-readable rows and compare execution with the check outcomes.
+coverage = data.get("coverage", {})
+coverage_rows = coverage.get("tests", [])
+check("coverage: JSON uses the catalog pin and contains every test once",
+      coverage.get("source_commit") == catalog.source_commit
+      and coverage.get("test_count") == catalog.test_count
+      and Counter(row["id"] for row in coverage_rows) == Counter(t.id for t in catalog.tests))
+check("coverage: JSON links use the catalog revision",
+      bool(coverage_rows) and all(f"/blob/{catalog.source_commit}/" in row["url"] for row in coverage_rows))
+
+
+def expected_execution(test_id):
+    execution = {
+        c["check"]: ({"ok": "ran"}.get(c["status"], c["status"]), c["reason"])
+        for c in checks.values()
+        if test_id in c["mastg_refs"]
+    }
+    for name in refs.get(test_id, ()):
+        execution.setdefault(name, ("not-run", None))
+    return execution
+
+
+check("coverage: JSON execution agrees with the run's check outcomes",
+      bool(coverage_rows) and all(
+          {e["check"]: (e["status"], e["reason"]) for e in row["execution"]}
+          == expected_execution(row["id"]) for row in coverage_rows
+      ))
+scope = data.get("scope", {})
+check("scope: reports name the inspected fixture executable and Info.plist",
+      "## Assessment scope" in report
+      and any(b["path"].endswith("/VulnFixture") and b["kind"] == "main"
+              and b["path"] in report for b in scope.get("binaries", []))
+      and any(p.endswith("/Info.plist") and p in report for p in scope.get("info_plists", [])))
+check("scope: bundled artifacts complete and no source supplied",
+      scope.get("skipped_artifacts") == [] and scope.get("source", {}).get("requested") is False
+      and "Source: not requested" in report)
 
 # Match the manual-review secrets lead to the fixture key’s fingerprint.
 secrets = checks.get("hardcoded-secrets")
@@ -157,6 +202,8 @@ proc = subprocess.run(
 )
 check("dokimos coverage: exit 0", proc.returncode == 0)
 check("dokimos coverage: prints '### Totals'", "### Totals" in proc.stdout)
+check("dokimos coverage: prints mappings without run execution",
+      "| Mapping |" in proc.stdout and "| Run execution |" not in proc.stdout)
 
 if failures:
     print("\nASSERTION(S) FAILED:")

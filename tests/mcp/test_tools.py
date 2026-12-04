@@ -107,7 +107,16 @@ def test_run_status_error_string_is_redacted(hermetic, monkeypatch):
 
 def test_coverage_summary_totals():
     summary = tools.coverage_summary()
-    assert summary["automated"] == 30 and summary["total"] == 88
+    from dokimos.checks.registry import CHECKS
+    from dokimos.mastg.catalog import PINNED_TEST_COUNT
+    from dokimos.mastg.matrix import load_overlay, registry_refs
+
+    configured = set(registry_refs(CHECKS))
+    partial = configured & set(load_overlay().partials)
+    assert summary["partial"] == len(partial)
+    assert summary["mapped"] == len(configured - partial)
+    assert summary["total"] == PINNED_TEST_COUNT
+    assert "automated" not in summary
 
 
 def test_redaction_gate_replaces_canaries_in_exposed_fields(hermetic):

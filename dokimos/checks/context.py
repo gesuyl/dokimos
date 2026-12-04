@@ -7,12 +7,15 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from functools import cached_property
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from dokimos.evidence.store import RunDir
 from dokimos.intake.provenance import Provenance
 from dokimos.intake.strings import extract_strings
 from dokimos.net.store import unique_flows
+
+if TYPE_CHECKING:
+    from dokimos.intake.extract import BundleComponent
 
 CAP_IPA = "ipa"
 CAP_APP = "app"
@@ -40,6 +43,7 @@ class CheckContext:
     capabilities: frozenset[str] = frozenset({CAP_IPA})
     source_root: Path | None = None
     sast_exclude: tuple[str, ...] = ()
+    bundle_components: tuple[BundleComponent, ...] = ()
 
     @cached_property
     def drive_requests(self) -> list[dict]:

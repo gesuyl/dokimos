@@ -1,20 +1,27 @@
-"""entitlements-audit: entitlements + provisioning profile + linked-libs
-inventory. Deterministic binary/plist facts confirm (plist-audit's evidence
-bar); odd signing variants degrade via ERRORED, never silently."""
+"""Inventory code-signature entitlements, the main profile, and linked libraries."""
 
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 
 from dokimos.checks.context import CAP_IPA, CheckContext
 from dokimos.checks.registry import Check
 from dokimos.intake.macho import parse_entitlements, parse_linked_dylibs
+from dokimos.intake.profile import ProfileInfo
 from dokimos.report.model import Finding
 
 _NAME = "entitlements-audit"
-_EVIDENCE = "evidence/entitlements/inventory.json"
+_DEBUGGING = "MASTG-TEST-0261"
+_CAPABILITIES = "MASTG-TEST-0362"
+_SIGNING_KEYS = {
+    "application-identifier",
+    "com.apple.developer.team-identifier",
+    "beta-reports-active",
+    "get-task-allow",
+}
 _SYSTEM_PREFIXES = (
     "/usr/lib/",
     "/System/Library/",
@@ -25,15 +32,37 @@ _SYSTEM_PREFIXES = (
 
 
 def _run(ctx: CheckContext) -> list[Finding]:
-    binary = ctx.binary_data
-    entitlements = parse_entitlements(binary)
     profile = ctx.provenance.profile if ctx.provenance is not None else None
+    findings = _audit_binary(ctx, ctx.binary_data, "entitlements/inventory.json", profile)
+    extensions = (c for c in ctx.bundle_components if c.kind == "extension")
+    for i, component in enumerate(extensions, 1):
+        scoped = _audit_binary(
+            ctx, component.binary_path.read_bytes(), f"entitlements/extensions/{i}/inventory.json"
+        )
+        findings.extend(
+            replace(f, id=f"{f.id}-extension-{i}", title=f"{f.title} ({component.archive_path})")
+            for f in scoped
+        )
+    return findings
+
+
+def _audit_binary(
+    ctx: CheckContext, binary: bytes, inventory_path: str, profile: ProfileInfo | None = None
+) -> list[Finding]:
+    evidence = Path("evidence") / inventory_path
+    issue = None
+    try:
+        entitlements = parse_entitlements(binary)
+    except ValueError as exc:
+        entitlements = None
+        issue = str(exc)
     dylibs = parse_linked_dylibs(binary)
     suspicious = [d for d in dylibs if not d.startswith(_SYSTEM_PREFIXES)]
-    ctx.run.artifact("entitlements/inventory.json").write_text(
+    ctx.run.artifact(inventory_path).write_text(
         json.dumps(
             {
                 "entitlements": entitlements,
+                "entitlements_issue": issue,
                 "profile": profile,
                 "linked_dylibs": dylibs,
                 "non_system_dylibs": suspicious,
@@ -59,29 +88,67 @@ def _run(ctx: CheckContext) -> list[Finding]:
                 check=_NAME,
                 title="Entitlements, profile & linked-library inventory",
                 masvs_refs=("MASVS-PLATFORM-1",),
-                mastg_refs=("MASTG-TEST-0362",),
                 severity="info",
                 status="confirmed",
-                evidence=(Path(_EVIDENCE),),
+                evidence=(evidence,),
                 notes=notes,
                 preview="",
             )
         )
-    debuggable = bool((entitlements or {}).get("get-task-allow")) or (
-        profile is not None and profile.get_task_allow
-    )
-    if debuggable:
+    declared = sorted(k for k, v in (entitlements or {}).items() if k not in _SIGNING_KEYS and v)
+    if declared:
+        findings.append(
+            Finding(
+                id="entitlements-capability-review",
+                check=_NAME,
+                title="Review signed capability entitlements against app functionality",
+                masvs_refs=("MASVS-PRIVACY-1",),
+                mastg_refs=(_CAPABILITIES,),
+                severity="info",
+                status="needs-manual-review",
+                evidence=(evidence,),
+                notes=f"Review {', '.join(declared)} alongside the related APIs and visible app "
+                "features to determine whether the capabilities are justified.",
+                preview="",
+            )
+        )
+    if issue is not None:
+        findings.append(
+            Finding(
+                id="entitlements-unreviewed",
+                check=_NAME,
+                title="Code-signature entitlements need manual inspection",
+                masvs_refs=("MASVS-RESILIENCE-1", "MASVS-PRIVACY-1"),
+                mastg_refs=(_DEBUGGING, _CAPABILITIES),
+                severity="info",
+                status="needs-manual-review",
+                evidence=(evidence,),
+                notes=issue,
+                preview="",
+            )
+        )
+    signed_debug = (entitlements or {}).get("get-task-allow") is True
+    if signed_debug or (profile is not None and profile.get_task_allow):
         findings.append(
             Finding(
                 id="entitlements-debuggable",
                 check=_NAME,
-                title="Debuggable build (get-task-allow entitlement present)",
+                title=(
+                    "Debuggable build (signed get-task-allow entitlement)"
+                    if signed_debug
+                    else "Provisioning profile permits get-task-allow"
+                ),
                 masvs_refs=("MASVS-RESILIENCE-1",),
-                mastg_refs=("MASTG-TEST-0261",),
+                mastg_refs=(_DEBUGGING,),
                 severity="medium",
-                status="confirmed",
-                evidence=(Path(_EVIDENCE),),
-                notes="get-task-allow observed in the signed entitlements/profile",
+                status="confirmed" if signed_debug else "needs-manual-review",
+                evidence=(evidence,),
+                notes=(
+                    "get-task-allow is true in the executable's packaged code-signature plist."
+                    if signed_debug
+                    else "The profile authorizes get-task-allow. Review the signed entitlements "
+                    "to establish whether the executable claims it."
+                ),
                 preview="",
             )
         )
@@ -101,10 +168,9 @@ def _run(ctx: CheckContext) -> list[Finding]:
                         check=_NAME,
                         title=f"Provisioning profile expired ({profile.expires_iso})",
                         masvs_refs=("MASVS-PLATFORM-1",),
-                        mastg_refs=("MASTG-TEST-0362",),
                         severity="medium",
                         status="confirmed",
-                        evidence=(Path(_EVIDENCE),),
+                        evidence=(evidence,),
                         notes=f"profile {profile.name} expired",
                         preview="",
                     )
@@ -116,10 +182,9 @@ def _run(ctx: CheckContext) -> list[Finding]:
                 check=_NAME,
                 title="Profile bundle identifier does not match the app",
                 masvs_refs=("MASVS-PLATFORM-1",),
-                mastg_refs=("MASTG-TEST-0362",),
                 severity="medium",
                 status="confirmed",
-                evidence=(Path(_EVIDENCE),),
+                evidence=(evidence,),
                 notes=f"profile {profile.application_id} vs bundle {ctx.bundle_id}",
                 preview="",
             )
@@ -130,8 +195,8 @@ def _run(ctx: CheckContext) -> list[Finding]:
 CHECK = Check(
     name=_NAME,
     description="entitlements, embedded provisioning profile and linked-library inventory",
-    masvs_refs=("MASVS-PLATFORM-1", "MASVS-RESILIENCE-1"),
-    mastg_refs=("MASTG-TEST-0261", "MASTG-TEST-0362"),
+    masvs_refs=("MASVS-PLATFORM-1", "MASVS-RESILIENCE-1", "MASVS-PRIVACY-1"),
+    mastg_refs=(_DEBUGGING, _CAPABILITIES),
     requires=frozenset({CAP_IPA}),
     run=_run,
 )
