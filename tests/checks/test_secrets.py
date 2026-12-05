@@ -1,6 +1,7 @@
 # tests/checks/test_secrets.py
 
 import json
+import zipfile
 from dataclasses import replace
 from pathlib import Path
 
@@ -11,9 +12,10 @@ from dokimos.intake.extract import BundleComponent
 
 PLANTED = b"DOKIMOS_FX_API_2f8d1c64b09a"
 NOISY = b"session-token"  # keyword + length but entropy ~2.9 — must NOT hit
+GCP_KEY = b"AIza" + b"B" * 35  # high-confidence (gcp-api-key) — pattern tier
 
 
-def _ctx(tmp_path, binary: bytes) -> CheckContext:
+def _ctx(tmp_path, binary: bytes, *, archive_app_path: str | None = None) -> CheckContext:
     run = RunStore(base_dir=tmp_path / "runs").create("t")
     (run.root / "binary").mkdir()
     binp = run.root / "binary" / "App"
@@ -26,6 +28,7 @@ def _ctx(tmp_path, binary: bytes) -> CheckContext:
         bundle_id="x",
         provenance=None,
         capabilities=frozenset({CAP_IPA}),
+        archive_app_path=archive_app_path,
     )
 
 
@@ -37,6 +40,7 @@ def test_scan_finds_planted_secret_and_skips_low_entropy():
     assert hit["keyword"] == "api"
     assert hit["entropy"] >= 3.2
     assert len(hit["fingerprint"]) == 12
+    assert hit["tier"] == "entropy"
 
 
 def test_scan_finds_utf16_secret():
@@ -56,19 +60,33 @@ def test_utf16_run_offset_points_at_run_bytes():
     assert binary[offset : offset + len(hit["run"]) * 2].decode("utf-16-le") == hit["run"]
 
 
-def test_check_emits_manual_review_finding_with_redacted_preview(tmp_path):
+def test_entropy_tier_is_one_aggregated_finding_with_redacted_evidence(tmp_path):
     ctx = _ctx(tmp_path, PLANTED)
     findings = CHECK.run(ctx)
     assert len(findings) == 1
     f = findings[0]
+    assert f.id == "secrets-entropy"
     assert f.status == "needs-manual-review" and f.severity == "high"
     assert f.check == "hardcoded-secrets" and f.masvs_refs == ("MASVS-CRYPTO-1",)
-    assert "DOKIMOS_FX_API" not in f.preview and "<redacted:" in f.preview
     assert f.evidence and (ctx.run.root / f.evidence[0]).is_file()
     hits_json = (ctx.run.root / f.evidence[0]).read_text()
     assert "DOKIMOS_FX_API" not in hits_json  # evidence stores fingerprints, not values
     assert PLANTED.decode() not in hits_json  # prefix-only check would miss a hex-tail leak
     assert PLANTED.decode() not in f.preview
+    rows = json.loads(hits_json)
+    assert rows and rows[0]["tier"] == "entropy" and "pattern" in rows[0]
+
+
+def test_pattern_secret_is_its_own_finding_with_redacted_preview(tmp_path):
+    ctx = _ctx(tmp_path, GCP_KEY)
+    findings = CHECK.run(ctx)
+    assert [f.id for f in findings] == ["secrets-1"]
+    f = findings[0]
+    assert "gcp-api-key" in f.title and "gcp-api-key" in f.notes
+    assert GCP_KEY.decode() not in f.preview and "<redacted:" in f.preview
+    evidence = (ctx.run.root / f.evidence[0]).read_text()
+    assert GCP_KEY.decode() not in evidence
+    assert json.loads(evidence)[0]["tier"] == "pattern"
 
 
 def test_clean_binary_produces_no_findings(tmp_path):
@@ -78,19 +96,36 @@ def test_clean_binary_produces_no_findings(tmp_path):
 
 def test_component_secret_hits_retain_identity_and_are_redacted(tmp_path: Path) -> None:
     ctx = _ctx(tmp_path, PLANTED)
+    extension_token = b"DOKIMOS_EXT_TOKEN_7a3f9b2c8e1d0f56"
     binary = ctx.run.artifact("extension")
-    binary.write_bytes(b"\x00" + PLANTED + b"\x00")
+    binary.write_bytes(b"\x00" + extension_token + b"\x00")
     archive_path = "Payload/Demo.app/PlugIns/Example.appex/Example"
     ctx = replace(
         ctx, bundle_components=(BundleComponent("extension", archive_path, binary, None),)
     )
 
-    main, bundled = CHECK.run(ctx)
-    assert main.id == "secrets-1"
-    assert bundled.id != main.id
-    assert bundled.status == "needs-manual-review"
-    assert archive_path in bundled.notes
-    evidence = (ctx.run.root / bundled.evidence[0]).read_text()
+    findings = CHECK.run(ctx)
+    assert [f.id for f in findings] == ["secrets-entropy"]  # both are entropy tier
+    evidence = (ctx.run.root / findings[0].evidence[0]).read_text()
     assert PLANTED.decode() not in evidence
-    assert PLANTED.decode() not in bundled.preview
-    assert [row.get("archive_path") for row in json.loads(evidence)] == [None, archive_path]
+    assert PLANTED.decode() not in findings[0].preview
+    values = [row.get("archive_path") for row in json.loads(evidence)]
+    assert set(values) == {None, archive_path}
+
+
+def test_js_bundle_asset_is_scanned(tmp_path: Path) -> None:
+    # A secret that lives only in the JS bundle used to be invisible.
+    ipa = tmp_path / "app.ipa"
+    member = "Payload/Demo.app/main.jsbundle"
+    with zipfile.ZipFile(ipa, "w") as archive:
+        archive.writestr(member, b'var cfg={token:"' + GCP_KEY + b'",note:"api key"}')
+
+    ctx = _ctx(tmp_path, b"nothing here", archive_app_path="Payload/Demo.app")
+    ctx = replace(ctx, ipa_path=ipa)
+
+    findings = CHECK.run(ctx)
+    assert [f.id for f in findings] == ["secrets-1"]
+    assert "gcp-api-key" in findings[0].title
+    assert member in findings[0].notes
+    evidence = json.loads((ctx.run.root / findings[0].evidence[0]).read_text())
+    assert any(row.get("archive_path") == member for row in evidence)

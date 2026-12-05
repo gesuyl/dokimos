@@ -30,7 +30,8 @@ def _run(ctx: CheckContext) -> list[Finding]:
                 f"The proxy observed {count} cleartext HTTP request(s) to {host} during "
                 "the VM drive. The capture has no client or process identity. App attribution "
                 "requires review."
-            ),
+            )
+            + (f" {ctx.drive_note}" if ctx.drive_note else ""),
             preview=f"http host: {host} requests={count}",
             mastg_refs=("MASTG-TEST-0348",),
         )

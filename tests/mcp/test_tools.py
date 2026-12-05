@@ -36,9 +36,10 @@ def test_list_findings_redacts_planted_secret(hermetic):
     assert "DOKIMOS_FX_API_2f8d1c64b09a" not in blob
     finding = tools.get_finding(run_id, "plist-ats-domain-1")
     assert finding.get("status") == "confirmed" or "error" in finding
-    # deterministic happy path for this fixture: the planted secret's finding,
-    # redacted through get_finding exactly as through list_findings.
-    secret_finding = tools.get_finding(run_id, "secrets-1")
+    # deterministic happy path for this fixture: the planted secret is
+    # entropy-tier, so it lands in the single aggregated finding — redacted
+    # through get_finding exactly as through list_findings.
+    secret_finding = tools.get_finding(run_id, "secrets-entropy")
     assert secret_finding["status"] == "needs-manual-review"
     assert "DOKIMOS_FX_API_2f8d1c64b09a" not in json.dumps(secret_finding)
 

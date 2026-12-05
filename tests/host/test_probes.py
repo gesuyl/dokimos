@@ -299,3 +299,40 @@ def test_probe_arch_reads_indented_model_name():
     arch = {r.name: r for r in report.results}["arch"]
     assert arch.status == "pass"
     assert "MacBook Pro" in arch.detail
+
+
+def test_local_network_warns_when_non_root_and_no_exemption():
+    runner = FakeRunner(
+        {
+            **_out(["/usr/bin/id", "-u"], "501"),
+            **_out(
+                ["/usr/bin/defaults", "read", "com.apple.network.local-network"],
+                "",
+                rc=1,
+            ),
+        }
+    )
+    res = {r.name: r for r in run_preflight(runner).results}["local-network"]
+    assert res.status == "warn"
+    assert "EHOSTUNREACH" in res.detail
+    assert "AllowedEthernetLocalNetworkAddresses" in (res.remediation or "")
+
+
+def test_local_network_passes_as_root():
+    runner = FakeRunner({**_out(["/usr/bin/id", "-u"], "0")})
+    res = {r.name: r for r in run_preflight(runner).results}["local-network"]
+    assert res.status == "pass"
+
+
+def test_local_network_passes_with_subnet_exemption():
+    runner = FakeRunner(
+        {
+            **_out(["/usr/bin/id", "-u"], "501"),
+            **_out(
+                ["/usr/bin/defaults", "read", "com.apple.network.local-network"],
+                'AllowedEthernetLocalNetworkAddresses = ( "192.168.64.0/24" )',
+            ),
+        }
+    )
+    res = {r.name: r for r in run_preflight(runner).results}["local-network"]
+    assert res.status == "pass"

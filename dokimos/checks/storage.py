@@ -183,7 +183,8 @@ def _run(ctx: CheckContext) -> list[Finding]:
                     f"{rel} new-or-changed in the after snapshot "
                     f"(size {len(text)} bytes, sha256 {sha}); token "
                     f"fingerprint(s): {', '.join(_fingerprints(matches))}"
-                ),
+                )
+                + (f" {ctx.drive_note}" if ctx.drive_note else ""),
                 preview=_preview(text, matches),
                 mastg_refs=("MASTG-TEST-0302",),
             )
@@ -228,7 +229,8 @@ def _run(ctx: CheckContext) -> list[Finding]:
                     notes=(
                         f"{rel}['{key}'] new-or-changed in the after snapshot; "
                         f"token fingerprint(s): {', '.join(_fingerprints(matches))}"
-                    ),
+                    )
+                    + (f" {ctx.drive_note}" if ctx.drive_note else ""),
                     preview=_preview(value_text, matches),
                     mastg_refs=("MASTG-TEST-0302",),
                 )

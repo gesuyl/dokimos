@@ -43,6 +43,9 @@ class ExtractedBundle:
     archive_binary_path: str | None = None
     archive_plist_path: str | None = None
     skipped_components: tuple[tuple[str, str], ...] = ()
+    # Archive path of the primary bundle (e.g. "Payload/x.app"); the secrets
+    # check scans its text-ish members.
+    archive_app_path: str | None = None
 
 
 def _plain_name(name: str) -> bool:
@@ -231,4 +234,5 @@ def extract_bundle(ipa_path: Path, dest: Path) -> ExtractedBundle:
         binary_member,
         plist_member,
         skipped,
+        main.archive_app_path,
     )

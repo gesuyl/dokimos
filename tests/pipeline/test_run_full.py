@@ -353,6 +353,40 @@ def test_drive_abort_skips_dynamic_checks_and_records_inspection_guidance(tmp_pa
     assert abort_flows == DRIVE_FLOWS[:1]
 
 
+def test_drive_abort_with_verified_app_still_runs_app_checks(tmp_path, monkeypatch):
+    _hermetic(monkeypatch, tmp_path)
+
+    def aborting_drive(
+        ssh,
+        sock,
+        mitm,
+        bundle_id,
+        steps,
+        run,
+        ipa_path=None,
+        process_marker=None,
+        frida=None,
+        sudo_password=None,
+    ):
+        exc = AmbiguousParse("screen sat in the ambiguous band", diagnosis="UI parse ambiguous")
+        exc.flows = list(DRIVE_FLOWS[:1])
+        # The process-marker launch was verified before the abort: CAP_APP is
+        # granted from this flag, so the app-dependent checks run.
+        exc.app_verified = True
+        raise exc
+
+    outcome = run_assessment(
+        make_ipa(tmp_path), DokimosConfig(), deps=build_deps(drive=aborting_drive)
+    )
+    data = _findings(outcome)
+    by_check = {c["check"]: c for c in data["checks"]}
+    for name in DYNAMIC_CHECKS:
+        assert by_check[name]["status"] != "skipped", f"{name} must run on the pre-abort state"
+    report = outcome.report_path.read_text()
+    assert "UI drive did not complete" in report
+    assert data["manifest"]["drive_status"].startswith("aborted:")
+
+
 def test_frida_unhealthy_skips_keychain_and_run_still_succeeds(tmp_path, monkeypatch):
     _hermetic(monkeypatch, tmp_path)
     deps = build_deps(frida_healthy=False)

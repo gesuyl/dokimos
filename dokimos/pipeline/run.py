@@ -13,6 +13,7 @@ from typing import Any
 from dokimos.agent.render import write_base_report
 from dokimos.checks.context import (
     CAP_APP,
+    CAP_DRIVE,
     CAP_FRIDA,
     CAP_IPA,
     CAP_MITM,
@@ -346,6 +347,7 @@ def _static_run(
             source_root=source,
             sast_exclude=config.sast_exclude,
             bundle_components=bundle.components,
+            archive_app_path=bundle.archive_app_path,
         )
         outcomes = run_checks(checks(), ctx)
         return _write_assessment(run, manifest, ipa_path.stem, bundle, source, outcomes)
@@ -472,6 +474,7 @@ def _run_installed(
 
             capabilities = {CAP_IPA, CAP_SSH, CAP_MITM}
             drive_flows: list[dict] | None = None
+            drive_completed = False
             sock = sock_factory(outcome.vm_name, config)
             # Use the executable name as the process-table marker for launch verification.
             bundle = extract(ipa_path, run.evidence / "app")
@@ -491,6 +494,11 @@ def _run_installed(
             def _degrade_drive(exc: DriveAborted) -> None:
                 # Preserve partial evidence when the drive aborts.
                 nonlocal drive_flows
+                # The app process was verified running before the abort: grant
+                # CAP_APP so app-dependent checks run on the pre-abort state
+                # (each carries the drive-abort caveat) instead of skipping.
+                if getattr(exc, "app_verified", False):
+                    capabilities.add(CAP_APP)
                 d = exc.diagnosis
                 manifest.drive_status = f"aborted: {d[:200]}…" if len(d) > 200 else f"aborted: {d}"
                 partial = exc.flows
@@ -523,6 +531,8 @@ def _run_installed(
                     )
                     drive_flows = result.flows
                     capabilities.add(CAP_APP)
+                    capabilities.add(CAP_DRIVE)
+                    drive_completed = True
                 except InputChannelDead as exc:
                     _degrade_drive(exc)
                     if retry_allowed:
@@ -531,7 +541,7 @@ def _run_installed(
                     _degrade_drive(exc)
 
                 # The capture window has no client or process identity.
-                if trust_outcome is not None and CAP_APP in capabilities:
+                if trust_outcome is not None and drive_completed:
                     observed = vm_hosts_by_scheme(unique_flows(drive_flows or []), "https")
                     observation = (
                         "HTTPS observed during VM drive; app attribution unavailable"
@@ -572,6 +582,8 @@ def _run_installed(
                     source_root=source,
                     sast_exclude=config.sast_exclude,
                     bundle_components=bundle.components,
+                    archive_app_path=bundle.archive_app_path,
+                    drive_completed=drive_completed,
                 )
                 outcomes = run_checks(checks(), ctx)
         finally:

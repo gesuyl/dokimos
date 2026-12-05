@@ -563,6 +563,7 @@ def test_ambiguous_abort_requires_sustained_window(tmp_path, monkeypatch):
             frida=FakeElementHost(rows=[_button_row(label="Header", h=48.0)]),
         )
     assert not isinstance(exc.value, drive_mod.AmbiguousParse)
+    assert exc.value.app_verified is True  # the process-marker launch was verified first
 
 
 def test_tap_prominent_relaunches_once_mid_poll(tmp_path):
@@ -578,7 +579,7 @@ def test_tap_prominent_relaunches_once_mid_poll(tmp_path):
             return super().run(cmd, timeout=timeout)
 
     run = RunStore(base_dir=tmp_path / "runs").create("t")
-    with pytest.raises(DriveAborted):
+    with pytest.raises(DriveAborted) as exc:
         run_drive(
             CountingSsh(),
             FakeSock([_blank()] * 99),
@@ -592,6 +593,7 @@ def test_tap_prominent_relaunches_once_mid_poll(tmp_path):
             frida=FakeElementHost(rows=[_button_row(label="Header", h=48.0)]),
         )
     assert len(launches) == 2  # verified attempt 1 + exactly one mid-poll retry
+    assert exc.value.app_verified is True
     assert (run.root / "evidence" / "screenshots" / "drive-relaunch.txt").is_file()
 
 

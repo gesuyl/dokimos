@@ -203,3 +203,17 @@ def test_get_file_is_binary_safe(tmp_path):
     dest = tmp_path / "prefs.plist"
     client.get_file("/var/preferences/SystemConfiguration/preferences.plist", dest)
     assert dest.read_bytes() == b"bplist00\xd2\x00\x01\x02\xff"
+
+
+class EHOSTClient(FakeSSHClient):
+    def connect(self, *args, **kwargs):
+        raise OSError(65, "No route to host")
+
+
+def test_connect_ehostunreach_names_local_network_privacy():
+    from dokimos.config import SshConfig
+
+    with pytest.raises(SshError) as exc:
+        connect("192.168.64.9", SshConfig(), client_factory=EHOSTClient)
+    assert "Local Network Privacy" in exc.value.diagnosis
+    assert "192.168.64.0/24" in exc.value.diagnosis

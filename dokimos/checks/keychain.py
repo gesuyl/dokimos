@@ -217,7 +217,8 @@ def _run(ctx: CheckContext) -> list[Finding]:
                     f"{_ITEM_CLASS} service={_label(item.get('service'))} "
                     f"account={_label(item.get('account'))} accessible={accessible} "
                     f"— readable regardless of device lock state; {value_note}"
-                ),
+                )
+                + (f" {ctx.drive_note}" if ctx.drive_note else ""),
                 preview=(
                     f"{_label(item.get('service'))}[{_label(item.get('account'))}] "
                     f"accessible={accessible} fingerprint={fp or 'none'}"

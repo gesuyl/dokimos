@@ -66,6 +66,10 @@ class DriveAborted(Exception):
         super().__init__(message)
         self.diagnosis = diagnosis
         self.flows: list[dict] = []
+        # True when the app's process was verified running before this abort —
+        # the orchestrator grants CAP_APP from it so app-dependent checks still
+        # run (with the drive-abort caveat) instead of skipping.
+        self.app_verified = False
 
 
 class InputChannelDead(DriveAborted):
@@ -352,9 +356,13 @@ def run_drive(
 
     # Wait for the target to be foregrounded before sending coordinate taps.
     if any(step.action == "tap" for step in steps) and bridge is not None:
-        _await_foreground(
-            sock, run, poll_interval=poll_interval, bridge=bridge, bundle_id=bundle_id
-        )
+        try:
+            _await_foreground(
+                sock, run, poll_interval=poll_interval, bridge=bridge, bundle_id=bundle_id
+            )
+        except DriveAborted as exc:
+            exc.app_verified = True  # the process-marker launch above was verified
+            raise
 
     # Keep the initial sample for diagnostics; require activity only after input.
     if sense is None:
@@ -568,6 +576,8 @@ def run_drive(
         # the flows ride the exception so the orchestrator's degradation path
         # keeps the evidence without any module-level channel.
         exc.flows = list(handle.flows())
+        # Every abort here happens after the verified process-marker launch.
+        exc.app_verified = True
         raise
 
     if sense is not None:

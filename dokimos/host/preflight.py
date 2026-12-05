@@ -211,6 +211,38 @@ def _probe_boot_args(runner: CommandRunner) -> CheckResult:
     return CheckResult("boot-args", "pass", detail)
 
 
+_ID = "/usr/bin/id"
+_DEFAULTS = "/usr/bin/defaults"
+
+
+def _probe_local_network(runner: CommandRunner) -> CheckResult:
+    """Advisory: macOS Local Network Privacy can block VM SSH with EHOSTUNREACH.
+
+    It is NOT TCC (tccutil/MDM cannot change it); it exempts processes running
+    as root, launchd daemons (not agents), and command-line tools run from
+    Terminal/SSH. This probe only reads state — it never mutates the host.
+    """
+    uid = runner.run([_ID, "-u"]).stdout.strip()
+    if uid == "0":
+        return CheckResult(
+            "local-network", "pass", "running as root — exempt from Local Network Privacy"
+        )
+    res = runner.run([_DEFAULTS, "read", "com.apple.network.local-network"])
+    text = (res.stdout or "") + (res.stderr or "")
+    if "192.168.64" in text or "LocalNetworkAddresses" in text:
+        return CheckResult("local-network", "pass", "Local Network subnet exemption configured")
+    return CheckResult(
+        "local-network",
+        "warn",
+        "this process is not root and no Local Network subnet exemption is set — VM SSH may "
+        "fail with EHOSTUNREACH (not TCC; tccutil/MDM cannot change it)",
+        "exempt the VM subnet: sudo defaults write com.apple.network.local-network "
+        'AllowedEthernetLocalNetworkAddresses -array "192.168.64.0/24" (and the WiFi key), then '
+        "reboot; OR run as root / as a system LaunchDaemon; OR launch from Terminal/SSH. See "
+        "docs/host-local-network-privacy.md.",
+    )
+
+
 def _cli_probe_path(binary: str | None) -> str | None:
     """The vphone-cli bundle binary itself — same app-bundle resolution as the
     carried-patch guard. The amfidont probe exec's THIS (macOS-platform,
@@ -362,6 +394,7 @@ def run_preflight(
         lambda: _probe_boot_args(runner),
         lambda: _probe_amfidont(runner, vphone_binary),
         lambda: _probe_vphone_patch(runner, vphone_binary),
+        lambda: _probe_local_network(runner),
     ]
     results = [probe() for probe in probes]
     _cross_point(results)

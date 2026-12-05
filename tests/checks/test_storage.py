@@ -38,7 +38,7 @@ def _snapshot(path: Path, *, extra_file: bool, token: str | None) -> Path:
     return path
 
 
-def _ctx(tmp_path, before: Path, after: Path) -> CheckContext:
+def _ctx(tmp_path, before: Path, after: Path, *, drive_completed: bool = True) -> CheckContext:
     run = RunStore(base_dir=tmp_path / "runs").create("t")
     return CheckContext(
         run=run,
@@ -49,6 +49,7 @@ def _ctx(tmp_path, before: Path, after: Path) -> CheckContext:
         provenance=None,
         capabilities=frozenset({CAP_IPA, CAP_APP, CAP_SSH}),
         snapshots={"before": before, "after": after},
+        drive_completed=drive_completed,
     )
 
 
@@ -306,3 +307,11 @@ def test_bearer_prefixed_and_bare_token_share_fingerprint(tmp_path):
         # notes carry "... token fingerprint(s): <fp>[, <fp>...]"
         fps.update(f.notes.rsplit("fingerprint(s): ", 1)[1].split(", "))
     assert fps == {fingerprint(TOKEN)}, "bare and Bearer-prefixed must match"
+
+
+def test_drive_abort_appends_caveat_to_findings(tmp_path):
+    before = _snapshot(tmp_path / "before.json", extra_file=False, token=None)
+    after = _snapshot(tmp_path / "after.json", extra_file=True, token=TOKEN)
+    findings = CHECK.run(_ctx(tmp_path, before, after, drive_completed=False))
+    assert findings
+    assert all("UI drive did not complete" in f.notes for f in findings)

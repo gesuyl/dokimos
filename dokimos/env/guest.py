@@ -92,7 +92,10 @@ class GuestLocator:
                 "No reachable SSH on port 22222 anywhere on 192.168.64.0/24. Check "
                 f"the serial log ({log_path}): the VM may still be booting, sshd may "
                 "be dead, or the host's Internet Sharing bridge (bridge100) may have "
-                "restarted, since the DHCP subnet can change."
+                "restarted, since the DHCP subnet can change. If the guest is up but "
+                "this process is not root and not launched from Terminal/SSH, macOS "
+                "Local Network Privacy may be blocking it (EHOSTUNREACH) — see "
+                "docs/host-local-network-privacy.md."
             ),
         )
 

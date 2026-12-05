@@ -18,11 +18,23 @@ if TYPE_CHECKING:
     from dokimos.intake.extract import BundleComponent
 
 CAP_IPA = "ipa"
+# CAP_APP means "the app's process was verified running this run" — NOT "the UI
+# drive completed". A drive abort after the verified launch still grants it, so
+# app-dependent checks run against the pre-abort state instead of silently
+# skipping. CAP_DRIVE records a completed UI drive.
 CAP_APP = "app"
+CAP_DRIVE = "drive"
 CAP_SSH = "ssh"
 CAP_FRIDA = "frida"
 CAP_MITM = "mitm"
 CAP_SOURCE = "source"
+
+# Appended to app-dependent findings when the UI drive did not complete, so a
+# pre-abort observation is never read as a full-drive observation.
+DRIVE_ABORTED_NOTE = (
+    "UI drive did not complete (see the run's drive_status); this observation covers the "
+    "pre-abort window only."
+)
 
 
 @dataclass(frozen=True)
@@ -44,6 +56,15 @@ class CheckContext:
     source_root: Path | None = None
     sast_exclude: tuple[str, ...] = ()
     bundle_components: tuple[BundleComponent, ...] = ()
+    # Archive path of the primary bundle (e.g. "Payload/x.app"); the secrets
+    # check scans its text-ish members. None for legacy contexts/tests.
+    archive_app_path: str | None = None
+    drive_completed: bool = False
+
+    @property
+    def drive_note(self) -> str:
+        """The drive-abort caveat, or "" when the UI drive completed."""
+        return "" if self.drive_completed else DRIVE_ABORTED_NOTE
 
     @cached_property
     def drive_requests(self) -> list[dict]:

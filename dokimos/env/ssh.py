@@ -114,10 +114,19 @@ def connect(ip: str, cfg: SshConfig, client_factory: SSHClientFactory | None = N
             last_error = exc
             client.close()
             time.sleep(0.5)
+    detail = str(last_error)
+    if getattr(last_error, "errno", None) == 65 or "No route to host" in detail:
+        detail += (
+            " — macOS Local Network Privacy blocks this process from reaching the guest "
+            "(EHOSTUNREACH). Run as root, as a system LaunchDaemon, or from Terminal/SSH; or "
+            "exempt the VM subnet: sudo defaults write com.apple.network.local-network "
+            'AllowedEthernetLocalNetworkAddresses -array "192.168.64.0/24" (and the WiFi key), '
+            "then reboot (docs/host-local-network-privacy.md)."
+        )
     raise SshError(
         f"SSH connect to {cfg.user}@{ip}:{cfg.port} failed",
         diagnosis=(
-            f"{last_error}. If credentials fail on jb variants, root/alpine is the fallback user."
+            f"{detail}. If credentials fail on jb variants, root/alpine is the fallback user."
         ),
     )
 

@@ -47,6 +47,9 @@ def _run(ctx: CheckContext) -> list[Finding]:
         )
         preview = ""
 
+    if ctx.drive_note:
+        notes = f"{notes} {ctx.drive_note}"
+
     return [
         Finding(
             id=finding_id,
