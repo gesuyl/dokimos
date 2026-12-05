@@ -274,30 +274,63 @@ class FridaHost:
                 "guest may be mid-boot; retry before treating as fatal.",
             ) from exc
 
-    def attach(self, name: str) -> FridaSession:
-        """Attach by case-insensitive exact process-name match (pid of the match)."""
+    @staticmethod
+    def _normalized(name: str) -> str:
+        """Case-folded, alphanumeric-only form for tolerant name matching."""
+        return "".join(c for c in name.casefold() if c.isalnum())
+
+    def _match_process(self, name: str, procs: list[FridaProcess]) -> FridaProcess | None:
+        """Find the process for `name`.
+
+        Frida reports an iOS app's process name from the bundle's *display*
+        name, which can differ from the Mach-O executable by separators and
+        case — e.g. executable ``sportsbookdev`` vs Frida's ``sportsbook-dev``.
+        Match case-insensitively first; only if nothing matches exactly fall
+        back to an alphanumeric-normalized comparison. An ambiguous normalized
+        match (two processes collapsing to the same form) is a hard error, never
+        a silent pick.
+        """
         wanted = name.casefold()
-        procs = self.processes()
         for proc in procs:
             if proc.name.casefold() == wanted:
-                try:
-                    session = self._connected_device().attach(proc.pid)
-                except Exception as exc:
-                    raise FridaError(
-                        f"frida attach to {proc.name} (pid {proc.pid}) failed: {exc}",
-                        diagnosis=f"{exc}. The process may have exited between "
-                        "enumeration and attach.",
-                    ) from exc
-                return FridaSession(session)
-        running = ", ".join(p.name for p in procs[:20]) or "none"
-        raise FridaError(
-            f"no running process matches {name!r}",
-            diagnosis=(
-                f"Wanted {name!r}; running processes: {running}. Check the app is actually "
-                "running (it is launched during the drive step) and that frida-server is "
-                f"healthy at {self._address}."
-            ),
-        )
+                return proc
+        normalized = self._normalized(name)
+        candidates = [p for p in procs if self._normalized(p.name) == normalized]
+        if len(candidates) == 1:
+            return candidates[0]
+        if len(candidates) > 1:
+            names = ", ".join(f"{p.name!r}" for p in candidates)
+            raise FridaError(
+                f"ambiguous frida process name {name!r}",
+                diagnosis=(
+                    f"{name!r} normalizes to {normalized!r}, matching multiple running "
+                    f"processes: {names}. Pass the exact process name."
+                ),
+            )
+        return None
+
+    def attach(self, name: str) -> FridaSession:
+        """Attach to a process by name (case-insensitive exact, then normalized)."""
+        procs = self.processes()
+        proc = self._match_process(name, procs)
+        if proc is None:
+            running = ", ".join(p.name for p in procs[:20]) or "none"
+            raise FridaError(
+                f"no running process matches {name!r}",
+                diagnosis=(
+                    f"Wanted {name!r}; running processes: {running}. Check the app is actually "
+                    "running (it is launched during the drive step) and that frida-server is "
+                    f"healthy at {self._address}."
+                ),
+            )
+        try:
+            session = self._connected_device().attach(proc.pid)
+        except Exception as exc:
+            raise FridaError(
+                f"frida attach to {proc.name} (pid {proc.pid}) failed: {exc}",
+                diagnosis=f"{exc}. The process may have exited between enumeration and attach.",
+            ) from exc
+        return FridaSession(session)
 
     def spawn(self, programs: list[str]) -> int:
         """Spawn by program list (frida's device.spawn contract; the launch

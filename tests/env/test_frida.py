@@ -167,7 +167,7 @@ def test_processes_failure_is_frida_error_with_diagnosis():
     assert "connection refused" in exc.value.diagnosis
 
 
-# --- attach(): case-insensitive exact process-name match ---
+# --- attach(): case-insensitive exact match, then normalized fallback ---
 
 
 def test_attach_matches_process_name_case_insensitively():
@@ -182,6 +182,40 @@ def test_attach_matches_process_name_case_insensitively():
     session = host.attach("vulnfixture")
     assert isinstance(session, FridaSession)
     assert device.attached_pids == [501]  # exact (case-folded) match, never substring
+
+
+def test_attach_falls_back_to_normalized_name_match():
+    """Frida reports an iOS app's name from the bundle DISPLAY name, which can
+    differ from the Mach-O executable by separators — executable
+    `sportsbookdev` vs Frida's `sportsbook-dev` (the live sportsbook miss)."""
+    device = FakeDevice([FakeProcess(1, "springboard"), FakeProcess(1046, "sportsbook-dev")])
+    host, _ = make_host(device)
+    session = host.attach("sportsbookdev")
+    assert isinstance(session, FridaSession)
+    assert device.attached_pids == [1046]
+
+
+def test_attach_prefers_exact_over_normalized():
+    device = FakeDevice(
+        [
+            FakeProcess(1, "springboard"),
+            FakeProcess(501, "vuln-fixture"),
+            FakeProcess(502, "vulnfixture"),
+        ]
+    )
+    host, _ = make_host(device)
+    host.attach("vulnfixture")
+    assert device.attached_pids == [502]  # the exact name, not the separator variant
+
+
+def test_attach_ambiguous_normalized_match_is_a_hard_error():
+    device = FakeDevice([FakeProcess(501, "vuln-fixture"), FakeProcess(502, "vuln fixture")])
+    host, _ = make_host(device)
+    with pytest.raises(FridaError) as exc:
+        host.attach("vulnfixture")
+    assert "ambiguous" in str(exc.value)
+    assert "multiple running processes" in exc.value.diagnosis
+    assert device.attached_pids == []
 
 
 def test_attach_no_match_diagnosis_names_wanted_and_hints():
