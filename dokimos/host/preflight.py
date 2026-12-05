@@ -42,6 +42,7 @@ from collections.abc import Callable  # noqa: E402
 
 from dokimos.host.runner import CommandRunner  # noqa: E402
 
+DEFAULT_SSH = "/usr/bin/ssh"
 _SYSCTL = "/usr/sbin/sysctl"
 _SW_VERS = "/usr/bin/sw_vers"
 _SYSTEM_PROFILER = "/usr/sbin/system_profiler"
@@ -243,6 +244,38 @@ def _probe_local_network(runner: CommandRunner) -> CheckResult:
     )
 
 
+_ASKPASS_HELPER = Path(__file__).resolve().parents[2] / "scripts" / "askpass.sh"
+
+
+def _probe_guest_transport(runner: CommandRunner) -> CheckResult:
+    """Report whether the Local Network Privacy relay fallback is available."""
+    ssh = shutil.which("ssh") or DEFAULT_SSH
+    if not (Path(ssh).exists() and Path("/usr/bin/nc").exists()):
+        return CheckResult(
+            "guest-transport",
+            "warn",
+            "Apple ssh/nc not found — the guest relay fallback is unavailable",
+            "Install the Xcode command-line tools so /usr/bin/ssh and /usr/bin/nc exist.",
+        )
+    if Path(_ASKPASS_HELPER).is_file():
+        return CheckResult(
+            "guest-transport",
+            "pass",
+            f"relay fallback available (Apple ssh + {_ASKPASS_HELPER.name})",
+        )
+    if shutil.which("sshpass"):
+        return CheckResult(
+            "guest-transport", "pass", "relay fallback available (Apple ssh + sshpass)"
+        )
+    return CheckResult(
+        "guest-transport",
+        "warn",
+        "no askpass helper and no sshpass — if Local Network Privacy blocks the direct guest path, "
+        "the relay cannot engage",
+        "Ship scripts/askpass.sh (OpenSSH >= 8.4), or install sshpass.",
+    )
+
+
 def _cli_probe_path(binary: str | None) -> str | None:
     """The vphone-cli bundle binary itself — same app-bundle resolution as the
     carried-patch guard. The amfidont probe exec's THIS (macOS-platform,
@@ -395,6 +428,7 @@ def run_preflight(
         lambda: _probe_amfidont(runner, vphone_binary),
         lambda: _probe_vphone_patch(runner, vphone_binary),
         lambda: _probe_local_network(runner),
+        lambda: _probe_guest_transport(runner),
     ]
     results = [probe() for probe in probes]
     _cross_point(results)

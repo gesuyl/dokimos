@@ -93,16 +93,29 @@ class SshClient:
         self.close()
 
 
-def connect(ip: str, cfg: SshConfig, client_factory: SSHClientFactory | None = None) -> SshClient:
+def connect(
+    ip: str,
+    cfg: SshConfig,
+    client_factory: SSHClientFactory | None = None,
+    transport: object | None = None,
+) -> SshClient:
+    from dokimos.env.transport import TunnelError, active_transport, is_lnp_denial
+
+    t = transport or active_transport()
     factory = client_factory or paramiko.SSHClient
+    try:
+        target = t.endpoint(ip, cfg)  # type: ignore[attr-defined]
+    except TunnelError as exc:
+        raise SshError(f"guest transport for {ip} failed", diagnosis=exc.diagnosis) from exc
     last_error: Exception | None = None
+    relayed = False
     for _ in range(5):
         client = factory()
         client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
         try:
             client.connect(
-                ip,
-                port=cfg.port,
+                target.host,
+                port=target.port,
                 username=cfg.user,
                 password=cfg.password,
                 timeout=cfg.connect_timeout,
@@ -113,15 +126,29 @@ def connect(ip: str, cfg: SshConfig, client_factory: SSHClientFactory | None = N
         except (OSError, paramiko.SSHException) as exc:
             last_error = exc
             client.close()
+            # Relay ONLY on the distinctive Local Network Privacy refusal; a
+            # timeout/refusal is a real failure and must not be masked.
+            if is_lnp_denial(exc) and t.can_relay():  # type: ignore[attr-defined]
+                try:
+                    t.enable_relay(ip, cfg)  # type: ignore[attr-defined]
+                except TunnelError as terr:
+                    raise SshError(
+                        f"guest SSH to {ip}:{cfg.port} blocked and the relay failed",
+                        diagnosis=terr.diagnosis,
+                    ) from terr
+                target = t.endpoint(ip, cfg)  # type: ignore[attr-defined]
+                relayed = True
+                continue
             time.sleep(0.5)
     detail = str(last_error)
-    if getattr(last_error, "errno", None) == 65 or "No route to host" in detail:
+    if is_lnp_denial(last_error) or relayed:
         detail += (
             " — macOS Local Network Privacy blocks this process from reaching the guest "
-            "(EHOSTUNREACH). Run as root, as a system LaunchDaemon, or from Terminal/SSH; or "
-            "exempt the VM subnet: sudo defaults write com.apple.network.local-network "
-            'AllowedEthernetLocalNetworkAddresses -array "192.168.64.0/24" (and the WiFi key), '
-            "then reboot (docs/host-local-network-privacy.md)."
+            "(EHOSTUNREACH). Dokimos relays over an Apple ssh tunnel when it can; if you see this, "
+            "install `sshpass` or update OpenSSH, or exempt the VM subnet (see "
+            "docs/host-local-network-privacy.md): sudo defaults write "
+            "com.apple.network.local-network AllowedEthernetLocalNetworkAddresses -array "
+            '"192.168.64.0/24".'
         )
     raise SshError(
         f"SSH connect to {cfg.user}@{ip}:{cfg.port} failed",
@@ -131,12 +158,16 @@ def connect(ip: str, cfg: SshConfig, client_factory: SSHClientFactory | None = N
     )
 
 
-def wait_ssh_ready(ip: str, cfg: SshConfig, timeout: float = 180.0) -> SshClient:
+def wait_ssh_ready(
+    ip: str, cfg: SshConfig, timeout: float = 180.0, transport: object | None = None
+) -> SshClient:
     deadline = time.monotonic() + timeout
     last: Exception | None = None
     while time.monotonic() < deadline:
         try:
-            client = connect(ip, cfg)
+            client = (
+                connect(ip, cfg) if transport is None else connect(ip, cfg, transport=transport)
+            )
             rc, out, _ = client.run("id", timeout=10)
             if rc == 0:
                 return client

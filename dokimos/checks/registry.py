@@ -12,6 +12,7 @@ from dokimos.checks.context import (
     CAP_FRIDA,
     CAP_IPA,
     CAP_MITM,
+    CAP_RELAY,
     CAP_SSH,
     CheckContext,
 )
@@ -24,6 +25,7 @@ __all__ = [
     "CAP_SSH",
     "CAP_FRIDA",
     "CAP_MITM",
+    "CAP_RELAY",
     "Check",
     "CHECKS",
 ]

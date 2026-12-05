@@ -324,6 +324,13 @@ def test_local_network_passes_as_root():
     assert res.status == "pass"
 
 
+def test_guest_transport_reports_relay_availability():
+    # macOS ships /usr/bin/ssh + /usr/bin/nc and the repo ships askpass.sh.
+    res = {r.name: r for r in run_preflight(FakeRunner({})).results}["guest-transport"]
+    assert res.status == "pass"
+    assert "relay" in res.detail
+
+
 def test_local_network_passes_with_subnet_exemption():
     runner = FakeRunner(
         {

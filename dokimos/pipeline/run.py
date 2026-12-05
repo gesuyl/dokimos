@@ -17,6 +17,7 @@ from dokimos.checks.context import (
     CAP_FRIDA,
     CAP_IPA,
     CAP_MITM,
+    CAP_RELAY,
     CAP_SOURCE,
     CAP_SSH,
     CheckContext,
@@ -437,6 +438,14 @@ def _run_installed(
 
             manifest.source_commit = record_source_commit(source)
         ssh = reconnect(config, outcome.vm_name, run.logs)
+        from dokimos.env.transport import active_transport
+
+        manifest.transport = active_transport().mode
+        if manifest.transport == "relay":
+            run.artifact("network/transport.txt").write_text(
+                "guest transport: relayed over an Apple ssh loopback tunnel\n"
+                "reason: direct blocked by macOS Local Network Privacy (EHOSTUNREACH)\n"
+            )
         frida_host: Any = None
         try:
             container = locate(ssh, provenance.bundle_id)
@@ -473,6 +482,8 @@ def _run_installed(
                 )
 
             capabilities = {CAP_IPA, CAP_SSH, CAP_MITM}
+            if active_transport().relayed:
+                capabilities.add(CAP_RELAY)
             drive_flows: list[dict] | None = None
             drive_completed = False
             sock = sock_factory(outcome.vm_name, config)

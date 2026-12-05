@@ -82,6 +82,9 @@ class DokimosConfig:
     # Preflight checks the rpcserver_ios hash for the validated VM floor.
     vphone_cli_version_pin: str | None = "1.0.12"
     install_route: str = "auto"  # auto | trollstore | ldid
+    # Guest transport: auto (direct, fall back to the Apple-ssh relay on a
+    # Local Network Privacy EHOSTUNREACH) | direct (never relay) | relay.
+    transport: str = "auto"
     ssh: SshConfig = field(default_factory=SshConfig)
     proxy: ProxyConfig = field(default_factory=ProxyConfig)
     vphone_root: Path | None = None

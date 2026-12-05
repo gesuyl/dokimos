@@ -211,9 +211,65 @@ class EHOSTClient(FakeSSHClient):
 
 
 def test_connect_ehostunreach_names_local_network_privacy():
-    from dokimos.config import SshConfig
+    from dokimos.config import DokimosConfig, SshConfig
+    from dokimos.env.transport import GuestTransport
 
+    # transport=direct: never relay, so the LNP refusal surfaces as a diagnosis.
+    direct = GuestTransport(DokimosConfig(transport="direct"))
     with pytest.raises(SshError) as exc:
-        connect("192.168.64.9", SshConfig(), client_factory=EHOSTClient)
+        connect("192.168.64.9", SshConfig(), client_factory=EHOSTClient, transport=direct)
     assert "Local Network Privacy" in exc.value.diagnosis
     assert "192.168.64.0/24" in exc.value.diagnosis
+
+
+class RelayClient(FakeSSHClient):
+    def connect(self, hostname, port, username, password, timeout, **kwargs):
+        if hostname != "127.0.0.1":
+            raise OSError(65, "No route to host")
+        self.connected = True
+
+
+class TimeoutClient(FakeSSHClient):
+    def connect(self, *args, **kwargs):
+        raise OSError("Operation timed out")
+
+
+class _FakeTransport:
+    def __init__(self):
+        self.mode = "direct"
+        self.relayed = False
+        self.enabled: list[str] = []
+
+    def endpoint(self, ip, cfg):
+        from dokimos.env.transport import DialTarget
+
+        if self.mode == "relay":
+            return DialTarget("127.0.0.1", 59999)
+        return DialTarget(ip, cfg.port)
+
+    def can_relay(self):
+        return self.mode != "relay"
+
+    def enable_relay(self, ip, cfg):
+        self.mode = "relay"
+        self.relayed = True
+        self.enabled.append(ip)
+        return True
+
+
+def test_connect_relays_on_lnp_denial():
+    from dokimos.config import SshConfig
+
+    t = _FakeTransport()
+    client = connect("192.168.64.9", SshConfig(), client_factory=RelayClient, transport=t)
+    assert isinstance(client, SshClient)
+    assert t.relayed is True and t.enabled == ["192.168.64.9"]
+
+
+def test_connect_timeout_is_not_masked_by_relay():
+    from dokimos.config import SshConfig
+
+    t = _FakeTransport()
+    with pytest.raises(SshError):
+        connect("192.168.64.9", SshConfig(), client_factory=TimeoutClient, transport=t)
+    assert t.relayed is False

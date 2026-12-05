@@ -203,6 +203,11 @@ def _run_install(
         # the address that just died — see pipeline/steps.py.
         ssh = ReconnectingSsh(ssh, reconnect=lambda: reconnect_ssh(config, vm_name or "", run.logs))
 
+        from dokimos.env.transport import active_transport
+
+        manifest.transport = active_transport().mode
+        _record_transport(run, manifest.transport)
+
         # One finally region covers everything that holds the ssh connection so
         # close happens on every path — success and every abort below.
         try:
@@ -290,6 +295,15 @@ def _run_install(
     except Exception as exc:
         # catch-all: EVERY environment failure aborts after the manifest write
         raise _abort(f"run failed: {exc}", diagnosis=_diagnosis_of(exc)) from exc
+
+
+def _record_transport(run: RunDir, mode: str | None) -> None:
+    """Record how the guest was reached — never silent when it was relayed."""
+    if mode == "relay":
+        run.artifact("network/transport.txt").write_text(
+            "guest transport: relayed over an Apple ssh loopback tunnel\n"
+            "reason: direct blocked by macOS Local Network Privacy (EHOSTUNREACH)\n"
+        )
 
 
 def _diagnosis_of(exc: Exception) -> str:

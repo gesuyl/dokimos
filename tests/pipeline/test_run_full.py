@@ -294,6 +294,7 @@ def test_full_run_confirms_dynamic_checks_over_real_check_modules(tmp_path, monk
     assert data["manifest"]["vm_name"] == VM_NAME
     assert data["manifest"]["mitm_mode"] == "adopted"
     assert data["manifest"]["drive_status"] is None
+    assert data["manifest"]["transport"] == "direct"
     root = outcome.run_dir
     assert (root / "evidence" / "storage" / "diff.json").is_file()
     assert (root / "evidence" / "keychain" / "items.json").is_file()

@@ -74,9 +74,11 @@ class ForwardedFrida:
         host_factory: Callable[[str], FridaHost] | None = None,
         listener_factory: Callable[[], Any] | None = None,
         ssh_client_factory: Callable[[], Any] | None = None,
+        transport: Any | None = None,
     ) -> None:
         self._guest_ip = guest_ip
         self._ssh_cfg = ssh_cfg
+        self._transport = transport
         self._host_factory = host_factory or (lambda addr: FridaHost(addr))
         self._listener_factory = listener_factory or _default_listener
         self._ssh_client_factory = ssh_client_factory
@@ -91,17 +93,46 @@ class ForwardedFrida:
 
         import paramiko
 
-        client = (self._ssh_client_factory or paramiko.SSHClient)()
-        client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
-        client.connect(
-            self._guest_ip,
-            port=self._ssh_cfg.port,
-            username=self._ssh_cfg.user,
-            password=self._ssh_cfg.password,
-            timeout=self._ssh_cfg.connect_timeout,
-            allow_agent=False,
-            look_for_keys=False,
-        )
+        from dokimos.env.transport import TunnelError, active_transport, is_lnp_denial
+
+        t = self._transport or active_transport()
+        try:
+            target = t.endpoint(self._guest_ip, self._ssh_cfg)
+        except TunnelError as exc:
+            raise FridaError(
+                f"guest transport for {self._guest_ip} failed", diagnosis=exc.diagnosis
+            ) from exc
+
+        def _dial() -> Any:
+            c = (self._ssh_client_factory or paramiko.SSHClient)()
+            c.set_missing_host_key_policy(paramiko.AutoAddPolicy())
+            c.connect(
+                target.host,
+                port=target.port,
+                username=self._ssh_cfg.user,
+                password=self._ssh_cfg.password,
+                timeout=self._ssh_cfg.connect_timeout,
+                allow_agent=False,
+                look_for_keys=False,
+            )
+            return c
+
+        try:
+            client = _dial()
+        except (OSError, paramiko.SSHException) as exc:
+            # Relay only on the Local Network Privacy refusal.
+            if is_lnp_denial(exc) and t.can_relay():
+                try:
+                    t.enable_relay(self._guest_ip, self._ssh_cfg)
+                except TunnelError as terr:
+                    raise FridaError(
+                        f"frida SSH to {self._guest_ip} blocked and the relay failed",
+                        diagnosis=terr.diagnosis,
+                    ) from terr
+                target = t.endpoint(self._guest_ip, self._ssh_cfg)
+                client = _dial()
+            else:
+                raise
         transport = client.get_transport()
         if transport is None:
             raise FridaError(

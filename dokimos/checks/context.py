@@ -28,6 +28,9 @@ CAP_SSH = "ssh"
 CAP_FRIDA = "frida"
 CAP_MITM = "mitm"
 CAP_SOURCE = "source"
+# Set when the guest transport had to relay over an Apple ssh loopback tunnel
+# (direct path blocked by macOS Local Network Privacy).
+CAP_RELAY = "relay"
 
 # Appended to app-dependent findings when the UI drive did not complete, so a
 # pre-abort observation is never read as a full-drive observation.

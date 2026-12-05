@@ -51,6 +51,24 @@ class SocketProber:
             return False
 
 
+class AppleProber:
+    """TCP probe through Apple-signed ``/usr/bin/nc`` — exempt from Local Network
+    Privacy, so it can reach a guest the Python socket probe cannot."""
+
+    def __init__(self, runner: CommandRunner | None = None) -> None:
+        self._runner = runner or LocalCommandRunner()
+
+    def open(self, ip: str, port: int, timeout: float) -> bool:
+        try:
+            res = self._runner.run(
+                ["/usr/bin/nc", "-z", "-G", str(max(1, int(timeout))), ip, str(port)],
+                timeout=timeout + 3.0,
+            )
+        except Exception:  # noqa: BLE001 — a failed probe means not reachable
+            return False
+        return res.returncode == 0
+
+
 class GuestError(Exception):
     def __init__(self, message: str, *, diagnosis: str):
         super().__init__(message)
@@ -66,23 +84,37 @@ class GuestLocator:
         prober: TcpProber | None = None,
         runner: CommandRunner | None = None,
         poll_interval: float = 2.0,
+        apple_prober: TcpProber | None = None,
     ) -> None:
         self._vphone = vphone
         self._vm_root = vm_root
         self._prober = prober or SocketProber()
         self._runner = runner or LocalCommandRunner()
         self._poll = poll_interval
+        # Fallback prober for hosts where Local Network Privacy blocks the
+        # Python socket path. Auto-enabled only in the real environment (both
+        # prober and runner default); any injected prober/runner disables it so
+        # tests and fakes never shell out to /usr/bin/nc.
+        if apple_prober is not None:
+            self._apple_prober: TcpProber | None = apple_prober
+        elif prober is None and runner is None:
+            self._apple_prober = AppleProber(self._runner)
+        else:
+            self._apple_prober = None
 
     def resolve(self, vm_name: str, log_path: Path, timeout: float = 120.0) -> str:
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             ip = self._from_log(log_path)
-            if ip and self._prober.open(ip, 22222, timeout=2.0):
+            if ip and self._probe(ip, timeout=2.0):
                 return ip
             ip = self._from_arp()
             if ip:
                 return ip
             ip = self._scan_subnet()
+            if ip:
+                return ip
+            ip = self._scan_subnet_apple()
             if ip:
                 return ip
             time.sleep(self._poll)
@@ -111,7 +143,7 @@ class GuestLocator:
     def _from_arp(self) -> str | None:
         res: CommandResult = self._runner.run(["/usr/sbin/arp", "-a"])
         for candidate in _IPV4.findall(res.stdout):
-            if self._prober.open(candidate, 22222, timeout=1.0):
+            if self._probe(candidate, timeout=1.0):
                 return candidate
         return None
 
@@ -123,6 +155,33 @@ class GuestLocator:
 
         def probe(host: str) -> str | None:
             return host if self._prober.open(host, 22222, timeout=0.5) else None
+
+        with ThreadPoolExecutor(max_workers=32) as pool:
+            for hit in pool.map(probe, hosts):
+                if hit:
+                    return hit
+        return None
+
+    def _probe(self, ip: str, timeout: float = 1.0) -> bool:
+        """Python probe first (fast when reachable); Apple-signed prober second
+        (exempt from Local Network Privacy)."""
+        if self._prober.open(ip, 22222, timeout=timeout):
+            return True
+        if self._apple_prober is None:
+            return False
+        return self._apple_prober.open(ip, 22222, timeout=timeout)
+
+    def _scan_subnet_apple(self) -> str | None:
+        """Last-resort /24 scan through Apple-signed nc (LNP-exempt)."""
+        apple = self._apple_prober
+        if apple is None:
+            return None
+        from concurrent.futures import ThreadPoolExecutor
+
+        hosts = [f"192.168.64.{i}" for i in range(2, 255)]
+
+        def probe(host: str) -> str | None:
+            return host if apple.open(host, 22222, timeout=1.0) else None
 
         with ThreadPoolExecutor(max_workers=32) as pool:
             for hit in pool.map(probe, hosts):
