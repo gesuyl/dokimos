@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from dokimos.checks.context import CAP_APP, CAP_FRIDA, CAP_IPA, CheckContext
+from dokimos.checks.context import CAP_APP, CAP_APP_LIVE, CAP_FRIDA, CAP_IPA, CheckContext
 from dokimos.checks.keychain import CHECK, KEYCHAIN_JS
 from dokimos.checks.registry import CHECKS
 from dokimos.checks.runner import run_checks
@@ -82,7 +82,7 @@ def _ctx(tmp_path: Path, result: dict) -> tuple[CheckContext, FakeFridaHost]:
         bundle_id="com.dokimos.fixture",
         provenance=None,
         frida=frida,
-        capabilities=frozenset({CAP_IPA, CAP_APP, CAP_FRIDA}),
+        capabilities=frozenset({CAP_IPA, CAP_APP, CAP_APP_LIVE, CAP_FRIDA}),
     )
     return ctx, frida
 
@@ -191,7 +191,7 @@ def test_attaches_by_binary_name_with_flat_export_name(tmp_path):
 
 def test_missing_frida_capability_skips_via_runner(tmp_path):
     ctx, frida = _ctx(tmp_path, {"items": [dict(ALWAYS_ITEM)]})
-    ctx = dataclasses.replace(ctx, capabilities=frozenset({CAP_IPA, CAP_APP}))
+    ctx = dataclasses.replace(ctx, capabilities=frozenset({CAP_IPA, CAP_APP, CAP_APP_LIVE}))
     outcomes = run_checks(CHECKS, ctx)
     outcome = next(o for o in outcomes if o.check == "keychain-protection")
     assert outcome.status == "skipped"

@@ -8,6 +8,7 @@ from typing import Any
 
 from dokimos.checks.context import (
     CAP_APP,
+    CAP_APP_LIVE,
     CAP_DRIVE,
     CAP_FRIDA,
     CAP_IPA,
@@ -21,6 +22,7 @@ from dokimos.report.model import Finding
 __all__ = [
     "CAP_IPA",
     "CAP_APP",
+    "CAP_APP_LIVE",
     "CAP_DRIVE",
     "CAP_SSH",
     "CAP_FRIDA",

@@ -11,7 +11,13 @@ from dokimos.intake.provenance import Provenance
 from dokimos.net.guest_proxy import CANARY_HOST
 from dokimos.pipeline.drive import AmbiguousParse, DriveResult
 from dokimos.pipeline.install import InstallAborted, InstallOutcome
-from dokimos.pipeline.run import RunAborted, RunDeps, run_assessment
+from dokimos.pipeline.run import (
+    AppRecovery,
+    RunAborted,
+    RunDeps,
+    recover_app,
+    run_assessment,
+)
 from tests.intake.test_macho import build_thin
 
 VM_NAME = "assess-demo-1"
@@ -224,7 +230,11 @@ class FakeTrust:
         )
 
 
-def build_deps(*, drive=None, frida_healthy=True, ssh=None, trust=None):
+def _ok_recover(ssh, bundle_id, *, marker=None, frida_host=None):
+    return AppRecovery(True, "fake", "app relaunched for app-dependent checks (fake)")
+
+
+def build_deps(*, drive=None, frida_healthy=True, ssh=None, trust=None, recover=None):
     return RunDeps(
         install=FakeInstall(),
         inspect=lambda path: Provenance("dev", 0, BUNDLE_ID, None, ""),
@@ -236,6 +246,7 @@ def build_deps(*, drive=None, frida_healthy=True, ssh=None, trust=None):
         frida_factory=lambda guest_ip: FakeFridaHost(healthy=frida_healthy),
         sock_factory=lambda vm_name, config: FakeSock(),
         controller_factory=lambda: FakeMitm(),
+        recover_app=recover or _ok_recover,
     )
 
 
@@ -386,6 +397,86 @@ def test_drive_abort_with_verified_app_still_runs_app_checks(tmp_path, monkeypat
     report = outcome.report_path.read_text()
     assert "UI drive did not complete" in report
     assert data["manifest"]["drive_status"].startswith("aborted:")
+    # The recovery step is recorded; the app was confirmed live before checks.
+    recovery_note = (outcome.run_dir / "evidence" / "checks" / "app-recovery.txt").read_text()
+    assert "app-dependent checks" in recovery_note
+
+
+def test_drive_abort_with_failed_recovery_skips_keychain_not_errors(tmp_path, monkeypatch):
+    """When the app cannot be re-established after an abort, keychain SKIPS for
+    the missing live-app capability (visible) instead of ERRORING; the checks
+    that only need the pre-abort state still run."""
+
+    def aborting_drive(ssh, sock, mitm, bundle_id, steps, run, **kwargs):
+        exc = AmbiguousParse("screen sat in the ambiguous band", diagnosis="UI parse ambiguous")
+        exc.flows = list(DRIVE_FLOWS[:1])
+        exc.app_verified = True  # the launch was verified before the abort
+        raise exc
+
+    def dead_recover(ssh, bundle_id, *, marker=None, frida_host=None):
+        return AppRecovery(False, None, "relaunch failed: GuestError: no process")
+
+    _hermetic(monkeypatch, tmp_path)
+    deps = build_deps(drive=aborting_drive, recover=dead_recover)
+    outcome = run_assessment(make_ipa(tmp_path), DokimosConfig(), deps=deps)
+
+    by_check = {c["check"]: c for c in _findings(outcome)["checks"]}
+    keychain = by_check["keychain-protection"]
+    assert keychain["status"] == "skipped"
+    assert "app-live" in keychain["reason"]
+    for name in ("storage-plaintext", "cert-pinning", "cleartext-traffic"):
+        assert by_check[name]["status"] != "skipped", f"{name} only needs the pre-abort state"
+    recovery_note = (outcome.run_dir / "evidence" / "checks" / "app-recovery.txt").read_text()
+    assert "relaunch failed" in recovery_note
+
+
+def test_recover_app_short_circuits_when_the_process_is_already_running(monkeypatch):
+    calls = []
+    monkeypatch.setattr(
+        "dokimos.env.guest.launch_app",
+        lambda *a, **k: calls.append(a) or {"route": "uiopen"},
+    )
+    ssh = _PsSsh(alive=True)
+    outcome = recover_app(ssh, BUNDLE_ID, marker="DemoApp", frida_host=None)
+    assert (outcome.running, outcome.route) == (True, "already-running")
+    assert calls == [], "a live process is never relaunched"
+
+
+def test_recover_app_relaunches_when_the_process_is_gone(monkeypatch):
+    calls = []
+
+    def fake_launch(ssh, bundle_id, frida_host=None, **kwargs):
+        calls.append((bundle_id, kwargs.get("marker")))
+        return {"route": "uiopen"}
+
+    monkeypatch.setattr("dokimos.env.guest.launch_app", fake_launch)
+    outcome = recover_app(_PsSsh(alive=False), BUNDLE_ID, marker="DemoApp", frida_host=None)
+    assert (outcome.running, outcome.route) == (True, "uiopen")
+    assert calls == [(BUNDLE_ID, "DemoApp")]
+
+
+def test_recover_app_never_raises_on_a_failed_relaunch(monkeypatch):
+    from dokimos.env.guest import GuestError
+
+    def boom(*a, **k):
+        raise GuestError("no process appeared")
+
+    monkeypatch.setattr("dokimos.env.guest.launch_app", boom)
+    outcome = recover_app(_PsSsh(alive=False), BUNDLE_ID, marker="DemoApp", frida_host=None)
+    assert outcome.running is False and outcome.route is None
+    assert "relaunch failed" in outcome.detail
+
+
+class _PsSsh:
+    """A process-table stub: the marker answers per `alive`."""
+
+    def __init__(self, alive: bool):
+        self.alive = alive
+
+    def run(self, cmd, timeout=None):
+        if "ps ax" in cmd:
+            return (0, "  885 ?? Rs 0:01 /…/DemoApp\n" if self.alive else "", "")
+        return 0, "", ""
 
 
 def test_frida_unhealthy_skips_keychain_and_run_still_succeeds(tmp_path, monkeypatch):

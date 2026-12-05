@@ -730,10 +730,14 @@ class KillCountingSsh(FakeSsh):
 
     def __init__(self):
         self.kills = 0
+        self.uiopens = 0
 
     def run(self, cmd, timeout=None):
         if "kill -9" in cmd:
             self.kills += 1
+            return 0, "", ""
+        if "uiopen" in cmd:
+            self.uiopens += 1
             return 0, "", ""
         if "ps ax" in cmd:
             return 0, "  885 ?? Rs 0:00.07 /…/VulnFixture.app/VulnFixture\n", ""
@@ -1256,3 +1260,53 @@ def test_silent_tap_on_a_live_channel_keeps_the_app_side_abort(tmp_path):
         )
     assert not isinstance(exc.value, drive.InputChannelDead)
     assert "no render response" in str(exc.value)
+
+
+def test_reactivity_differential_refocuses_the_app_when_the_press_lands(tmp_path):
+    """Tap silence but home MOVES frontmost = the channel is alive; our own
+    diagnostic backgrounded the app, so it is re-focused before the abort
+    propagates (the app-dependent checks still need the process)."""
+    ssh = KillCountingSsh()
+    sock = FakeSock([_button_frame()])
+    run = RunStore(base_dir=tmp_path / "runs").create("t")
+    with pytest.raises(DriveAborted) as exc:
+        run_drive(
+            ssh,
+            sock,
+            FakeMitm(),
+            "com.dokimos.fixture",
+            (DriveStep("screenshot"), DriveStep("tap", x=0.5, y=0.5)),
+            run,
+            poll_interval=0.0,
+            process_marker="VulnFixture",
+            sudo_password="alpine",
+            frida=ChannelTrueHost(sock),
+        )
+    assert not isinstance(exc.value, drive.InputChannelDead)
+    # one uiopen for the initial launch, one for the re-focus
+    assert ssh.uiopens == 2
+    log = run.root / "evidence" / "screenshots" / "drive-launch.txt"
+    assert "re-focused the app" in log.read_text()
+
+
+def test_reactivity_differential_does_not_refocus_on_a_wedged_channel(tmp_path):
+    """The home press left frontmost UNCHANGED: the app was never backgrounded,
+    so the re-focus must not fire (only the initial launch uiopen)."""
+    ssh = KillCountingSsh()
+    sock = FakeSock([_button_frame()])
+    run = RunStore(base_dir=tmp_path / "runs").create("t")
+    with pytest.raises(drive.InputChannelDead):
+        run_drive(
+            ssh,
+            sock,
+            FakeMitm(),
+            "com.dokimos.fixture",
+            (DriveStep("screenshot"), DriveStep("tap", x=0.5, y=0.5)),
+            run,
+            poll_interval=0.0,
+            process_marker="VulnFixture",
+            frida=FakeElementHost(status_fn=_static_status),
+        )
+    assert ssh.uiopens == 1
+    log = run.root / "evidence" / "screenshots" / "drive-launch.txt"
+    assert "re-focused the app" not in log.read_text()

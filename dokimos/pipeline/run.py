@@ -13,6 +13,7 @@ from typing import Any
 from dokimos.agent.render import write_base_report
 from dokimos.checks.context import (
     CAP_APP,
+    CAP_APP_LIVE,
     CAP_DRIVE,
     CAP_FRIDA,
     CAP_IPA,
@@ -139,6 +140,48 @@ def _default_checks() -> Any:
     return CHECKS
 
 
+@dataclass(frozen=True)
+class AppRecovery:
+    """Outcome of re-establishing the app process after a drive abort."""
+
+    running: bool
+    route: str | None
+    detail: str
+
+
+def recover_app(
+    ssh: Any,
+    bundle_id: str,
+    *,
+    marker: str | None,
+    frida_host: Any = None,
+) -> AppRecovery:
+    """Ensure the app's process is alive for the app-dependent checks.
+
+    The drive-abort diagnostic can background the app, which the scene watchdog
+    then reaps. Probe the process table first; if the app is gone, relaunch it
+    through the same verified launcher the drive uses. Never raises: a failed
+    recovery is an outcome the caller records and degrades on (the keychain
+    check then SKIPS for the missing live-app capability instead of ERRORING).
+    """
+    from dokimos.env.guest import _ps_hit, launch_app
+
+    if marker:
+        hit = _ps_hit(ssh, marker)
+        if hit:
+            return AppRecovery(True, "already-running", f"app still running: {hit.strip()[:160]}")
+    try:
+        info = launch_app(ssh, bundle_id, frida_host, marker=marker)
+    except Exception as exc:  # noqa: BLE001 — recovery degrades, it never aborts
+        return AppRecovery(False, None, f"relaunch failed: {type(exc).__name__}: {exc}")
+    route = str(info.get("route", "uiopen"))
+    return AppRecovery(True, route, f"app relaunched for app-dependent checks ({route})")
+
+
+def _default_recover_app() -> Callable[..., Any]:
+    return recover_app
+
+
 @dataclass
 class RunDeps:
     """Injectable seams. Fields left as `None` resolve to the real callables
@@ -158,6 +201,7 @@ class RunDeps:
     sock_factory: Callable[..., Any] | None = None
     controller_factory: Callable[[], Any] | None = None
     checks: Callable[[], Any] | None = None
+    recover_app: Callable[..., Any] | None = None
 
 
 @dataclass(frozen=True)
@@ -426,6 +470,7 @@ def _run_installed(
     sock_factory = deps.sock_factory or _default_sock_factory()
     controller_factory = deps.controller_factory or _default_controller_factory(config)
     checks = deps.checks or _default_checks
+    recover = deps.recover_app or _default_recover_app()
 
     run = RunDir(root=outcome.run_dir)
     manifest: EnvironmentManifest | None = None
@@ -542,6 +587,7 @@ def _run_installed(
                     )
                     drive_flows = result.flows
                     capabilities.add(CAP_APP)
+                    capabilities.add(CAP_APP_LIVE)
                     capabilities.add(CAP_DRIVE)
                     drive_completed = True
                 except InputChannelDead as exc:
@@ -571,6 +617,23 @@ def _run_installed(
                 after = _snapshot_or_none(
                     snapshot, ssh, container, run.artifact("storage/after.json")
                 )
+
+                # The abort's diagnostic can background (and get the app reaped).
+                # Re-establish a live process AFTER the after-snapshot so the
+                # storage before/after diff still describes the drive window, not
+                # the recovery. Only a confirmed-live app earns CAP_APP_LIVE, so
+                # keychain SKIPS (not ERRORs) when the app cannot be recovered.
+                # Only worth attempting when the app was seen running this run.
+                if not drive_completed and CAP_APP in capabilities:
+                    recovery = recover(
+                        ssh,
+                        provenance.bundle_id,
+                        marker=bundle.binary_path.name,
+                        frida_host=frida_host,
+                    )
+                    run.artifact("checks/app-recovery.txt").write_text(recovery.detail + "\n")
+                    if recovery.running:
+                        capabilities.add(CAP_APP_LIVE)
 
                 if source is not None:
                     capabilities.add(CAP_SOURCE)

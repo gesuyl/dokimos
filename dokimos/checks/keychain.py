@@ -7,7 +7,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from dokimos.checks.context import CAP_APP, CAP_FRIDA, CheckContext
+from dokimos.checks.context import CAP_APP, CAP_APP_LIVE, CAP_FRIDA, CheckContext
 from dokimos.checks.registry import Check
 from dokimos.evidence.redact import fingerprint
 from dokimos.report.model import Finding
@@ -234,6 +234,6 @@ CHECK = Check(
     name=_NAME,
     description="Frida SecItemCopyMatching audit of generic-password item accessibility",
     masvs_refs=("MASVS-STORAGE-2",),
-    requires=frozenset({CAP_APP, CAP_FRIDA}),
+    requires=frozenset({CAP_APP, CAP_APP_LIVE, CAP_FRIDA}),
     run=_run,
 )

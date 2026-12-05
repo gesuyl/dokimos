@@ -23,6 +23,12 @@ CAP_IPA = "ipa"
 # app-dependent checks run against the pre-abort state instead of silently
 # skipping. CAP_DRIVE records a completed UI drive.
 CAP_APP = "app"
+# CAP_APP_LIVE means the app's process is confirmed running AT CHECK TIME. The
+# drive-abort diagnostic can background (and get the app reaped), so after an
+# abort the pipeline relaunches and re-probes; only then is this granted. A check
+# that must attach to a live process (keychain) requires it, so an app that
+# cannot be recovered SKIPS (a missing capability) rather than ERRORING.
+CAP_APP_LIVE = "app-live"
 CAP_DRIVE = "drive"
 CAP_SSH = "ssh"
 CAP_FRIDA = "frida"

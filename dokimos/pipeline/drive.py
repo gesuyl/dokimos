@@ -16,7 +16,7 @@ from PIL import Image
 
 from dokimos.config import DokimosConfig, DriveStep
 from dokimos.env.elements import Element
-from dokimos.env.guest import GuestError, _ps_hit, launch_app
+from dokimos.env.guest import GuestError, _ps_hit, launch_app, refocus_app
 from dokimos.env.screen import ScreenGuard, converge_home
 from dokimos.env.sense import (
     RenderSample,
@@ -476,6 +476,17 @@ def run_drive(
                                 "VM and boot logs."
                             ),
                         ) from exc
+                    if before_front == bundle_id and after_front != bundle_id:
+                        # The press landed: our own diagnostic backgrounded an
+                        # app that was already unresponsive. Bring it back so the
+                        # scene watchdog does not reap it — the app-dependent
+                        # checks (keychain) still need the process alive. Best
+                        # effort: a failed re-focus must not become the abort.
+                        restored = refocus_app(ssh, bundle_id)
+                        _log_attempt(
+                            "reactivity differential: home press moved frontmost — "
+                            f"re-focused the app (uiopen {'ok' if restored else 'failed'})"
+                        )
                 raise DriveAborted(
                     "input step sent but the app showed no render response",
                     diagnosis=(

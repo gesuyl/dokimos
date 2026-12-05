@@ -1,7 +1,36 @@
 import pytest
 
-from dokimos.env.guest import GuestError, GuestLocator, host_nat_addr
+from dokimos.env.guest import GuestError, GuestLocator, host_nat_addr, refocus_app
 from dokimos.host.runner import CommandResult
+
+
+class RecordingSsh:
+    def __init__(self, rc=0, raises=None):
+        self.calls: list[tuple[str, float | None]] = []
+        self.rc = rc
+        self.raises = raises
+
+    def run(self, cmd, timeout=None):
+        self.calls.append((cmd, timeout))
+        if self.raises is not None:
+            raise self.raises
+        return self.rc, "", ""
+
+
+def test_refocus_app_issues_one_uiopen_by_bundleid():
+    ssh = RecordingSsh()
+    assert refocus_app(ssh, "com.dokimos.fixture") is True
+    assert len(ssh.calls) == 1
+    cmd, timeout = ssh.calls[0]
+    assert cmd.endswith("uiopen --bundleid 'com.dokimos.fixture'")
+    assert timeout == 15.0
+
+
+def test_refocus_app_reports_rc_and_swallows_transport_errors():
+    assert refocus_app(RecordingSsh(rc=1), "com.dokimos.fixture") is False
+    assert (
+        refocus_app(RecordingSsh(raises=RuntimeError("guest down")), "com.dokimos.fixture") is False
+    )
 
 
 class FakeVphone:

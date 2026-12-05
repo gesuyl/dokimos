@@ -361,3 +361,18 @@ def launch_app(
             "logs (the process may exit instantly), and uicache registration."
         ),
     )
+
+
+def refocus_app(ssh: Any, bundle_id: str) -> bool:
+    """One best-effort `uiopen --bundleid` to bring the app forward.
+
+    Deliberately unverified: this is cleanup for a diagnostic that backgrounded
+    the app (the reactivity home press), not a launch guarantee — liveness is
+    proven separately by the pipeline's `recover_app`. Never raises: a failed
+    re-focus must not become the story when the caller is already aborting.
+    """
+    try:
+        rc, _, _ = ssh.run(f"{_UIOPEN_PREFIX} uiopen --bundleid '{bundle_id}'", timeout=15.0)
+    except Exception:  # noqa: BLE001 — best-effort; the caller owns the real decision
+        return False
+    return rc == 0
