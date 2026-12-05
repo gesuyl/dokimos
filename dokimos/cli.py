@@ -18,7 +18,7 @@ from dokimos.env.vphone_cli import VphoneCLI, VphoneError
 from dokimos.evidence.retention import prune_runs
 from dokimos.evidence.store import RunStoreBusy, runs_root
 from dokimos.host.preflight import run_preflight
-from dokimos.host.render import render_it_request, render_json, render_text
+from dokimos.host.render import render_json, render_text
 from dokimos.host.runner import CommandRunner, LocalCommandRunner
 from dokimos.intake.provenance import inspect_ipa
 from dokimos.pipeline.attach import AttachAborted, attach
@@ -38,13 +38,12 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command", required=True)
     p_pre = sub.add_parser(
         "preflight",
-        help="Check host posture for the vphone-cli floor; doubles as the IT request.",
+        help="Check host posture for the vphone-cli floor.",
     )
     p_pre.add_argument(
-        "--format",
-        choices=["text", "markdown", "json"],
-        default="text",
-        help="text = terminal verdict; markdown = IT permission request; json = machine-readable",
+        "--json",
+        action="store_true",
+        help="emit the report as JSON instead of the terminal verdict",
     )
     p_intake = sub.add_parser(
         "intake",
@@ -141,17 +140,12 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _cmd_preflight(fmt: str, runner: CommandRunner | None = None) -> int:
+def _cmd_preflight(json_out: bool = False, runner: CommandRunner | None = None) -> int:
     report = run_preflight(
         runner=runner or LocalCommandRunner(),
         expected_vphone_version=load_config().vphone_cli_version_pin,
     )
-    if fmt == "markdown":
-        print(render_it_request(report))
-    elif fmt == "json":
-        print(render_json(report))
-    else:
-        print(render_text(report))
+    print(render_json(report) if json_out else render_text(report))
     return 1 if report.verdict == "blocked" else 0
 
 
@@ -338,7 +332,7 @@ def main(argv: list[str] | None = None) -> int:
         print(exc.code, file=sys.stderr)
         return 1
     if args.command == "preflight":
-        return _cmd_preflight(args.format)
+        return _cmd_preflight(args.json)
     if args.command == "intake":
         return _cmd_intake(args.ipa)
     if args.command == "env":

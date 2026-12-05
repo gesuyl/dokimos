@@ -99,23 +99,14 @@ def test_preflight_command_renders_text_and_exit_code(monkeypatch, capsys):
     assert "BLOCKED" in out and "sip" in out
 
 
-def test_preflight_markdown_format(monkeypatch, capsys):
-    import dokimos.cli as cli
-
-    report = PreflightReport((CheckResult("arch", "pass", "arm64"),))
-    monkeypatch.setattr(cli, "run_preflight", lambda **kwargs: report)
-    assert cli.main(["preflight", "--format", "markdown"]) == 0
-    assert "# dokimos host-posture request" in capsys.readouterr().out
-
-
-def test_preflight_json_format(monkeypatch, capsys):
+def test_preflight_json_flag(monkeypatch, capsys):
     import json
 
     import dokimos.cli as cli
 
     report = PreflightReport((CheckResult("arch", "pass", "arm64"),))
     monkeypatch.setattr(cli, "run_preflight", lambda **kwargs: report)
-    assert cli.main(["preflight", "--format", "json"]) == 0
+    assert cli.main(["preflight", "--json"]) == 0
     assert json.loads(capsys.readouterr().out)["verdict"] == "ok"
 
 
@@ -141,7 +132,7 @@ def test_preflight_wires_config_pin_into_vphone_cli_warn(monkeypatch, capsys):
             **_out(["brew", "list", "--cask", "--versions"], "vphone-cli 1.0.13\nmitmproxy 1.0"),
         }
     )
-    assert cli._cmd_preflight("json", runner=runner) == 0
+    assert cli._cmd_preflight(True, runner=runner) == 0
     rows = {r["name"]: r for r in json.loads(capsys.readouterr().out)["results"]}
     assert rows["vphone-cli"]["status"] == "warn"
     assert "pin expects 1.0.12" in rows["vphone-cli"]["detail"]
