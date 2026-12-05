@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import time
 from collections.abc import Callable
-from contextlib import nullcontext
+from contextlib import nullcontext, suppress
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -149,6 +150,10 @@ class AppRecovery:
     detail: str
 
 
+# Settle after a re-focus / respawn before re-reading frontmost.
+_RECOVER_SETTLE = 3.0
+
+
 def recover_app(
     ssh: Any,
     bundle_id: str,
@@ -156,16 +161,55 @@ def recover_app(
     marker: str | None,
     frida_host: Any = None,
 ) -> AppRecovery:
-    """Ensure the app's process is alive for the app-dependent checks.
+    """Bring the app to an *attachable* state for the app-dependent checks.
 
-    The drive-abort diagnostic can background the app, which the scene watchdog
-    then reaps. Probe the process table first; if the app is gone, relaunch it
-    through the same verified launcher the drive uses. Never raises: a failed
-    recovery is an outcome the caller records and degrades on (the keychain
-    check then SKIPS for the missing live-app capability instead of ERRORING).
+    A drive abort can leave the app backgrounded/wedged while its process is
+    still in the table; a frida attach to such a process hangs (it never runs
+    the injected agent), so `keychain-protection` ERRORED even though `ps`
+    showed the app "running" — and even when frida reported it frontmost.
+    Process presence and frontmost are therefore NOT reliable signals here.
+
+    With a frida handle we probe the one property the checks need — can we
+    actually attach? — and if not, start a fresh instance (`spawn` + `resume`),
+    which yields an attachable process. Without a frida handle, fall back to
+    the process-table probe + verified `launch_app`.
+
+    Never raises: a failed recovery is an outcome the caller records and
+    degrades on (the keychain check then SKIPS for the missing live-app
+    capability instead of ERRORING).
     """
     from dokimos.env.guest import _ps_hit, launch_app
 
+    if frida_host is not None:
+        probe = marker or bundle_id
+
+        def attachable() -> bool:
+            try:
+                session = frida_host.attach(probe)
+            except Exception:  # noqa: BLE001 — any attach failure = not attachable
+                return False
+            with suppress(Exception):  # closing a probe session is hygiene
+                session.close()
+            return True
+
+        if attachable():
+            return AppRecovery(True, "attachable", "app attachable after the abort")
+        # The running instance will not accept an attach (suspended/wedged):
+        # replace it with a fresh, attachable one.
+        try:
+            pid = frida_host.spawn([bundle_id])
+            frida_host.resume(pid)
+        except Exception as exc:  # noqa: BLE001 — recovery degrades, it never aborts
+            return AppRecovery(
+                False, None, f"app not attachable; respawn failed: {type(exc).__name__}: {exc}"
+            )
+        time.sleep(_RECOVER_SETTLE)
+        if attachable():
+            return AppRecovery(True, "respawned", "app respawned and attachable for the checks")
+        return AppRecovery(False, None, "app not attachable even after a respawn")
+
+    # No frida handle: the checks that need one are skipped anyway, so a plain
+    # process-table probe + verified launch is enough here.
     if marker:
         hit = _ps_hit(ssh, marker)
         if hit:

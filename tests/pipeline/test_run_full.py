@@ -2,6 +2,7 @@ import json
 import plistlib
 import zipfile
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -465,6 +466,72 @@ def test_recover_app_never_raises_on_a_failed_relaunch(monkeypatch):
     outcome = recover_app(_PsSsh(alive=False), BUNDLE_ID, marker="DemoApp", frida_host=None)
     assert outcome.running is False and outcome.route is None
     assert "relaunch failed" in outcome.detail
+
+
+class FakeRecoverFrida:
+    """Frida host shaped for recover_app: a scripted attach() outcome sequence
+    (True = attaches, False = hangs/times out) plus spawn/resume recording."""
+
+    def __init__(self, attach_seq):
+        self._seq = list(attach_seq)
+        self._reads = 0
+        self.attached: list[str] = []
+        self.spawned: list[list[str]] = []
+        self.resumed: list[int] = []
+
+    def attach(self, name):
+        self.attached.append(name)
+        ok = self._seq[min(self._reads, len(self._seq) - 1)]
+        self._reads += 1
+        if not ok:
+            raise RuntimeError("attach timeout")
+        return SimpleNamespace(close=lambda: None)
+
+    def spawn(self, programs):
+        self.spawned.append(programs)
+        return 777
+
+    def resume(self, pid):
+        self.resumed.append(pid)
+
+
+def test_recover_app_short_circuits_when_already_attachable(monkeypatch):
+    monkeypatch.setattr("dokimos.pipeline.run._RECOVER_SETTLE", 0.0)
+    host = FakeRecoverFrida([True])
+    outcome = recover_app(_PsSsh(alive=True), BUNDLE_ID, marker="DemoApp", frida_host=host)
+    assert (outcome.running, outcome.route) == (True, "attachable")
+    assert host.spawned == []
+
+
+def test_recover_app_respawns_an_unattachable_app(monkeypatch):
+    """The live DVIA case: the app is up (even frontmost) but a frida attach
+    hangs, so recovery must spawn a fresh, attachable instance."""
+    monkeypatch.setattr("dokimos.pipeline.run._RECOVER_SETTLE", 0.0)
+    host = FakeRecoverFrida([False, True])  # hangs, then attachable after the respawn
+    outcome = recover_app(_PsSsh(alive=True), BUNDLE_ID, marker="DemoApp", frida_host=host)
+    assert (outcome.running, outcome.route) == (True, "respawned")
+    assert host.spawned == [[BUNDLE_ID]] and host.resumed == [777]
+    assert host.attached == ["DemoApp", "DemoApp"]
+
+
+def test_recover_app_reports_failure_when_respawn_fails(monkeypatch):
+    monkeypatch.setattr("dokimos.pipeline.run._RECOVER_SETTLE", 0.0)
+
+    class DeadHost(FakeRecoverFrida):
+        def spawn(self, programs):
+            raise RuntimeError("spawn denied")
+
+    outcome = recover_app(
+        _PsSsh(alive=True), BUNDLE_ID, marker="DemoApp", frida_host=DeadHost([False])
+    )
+    assert outcome.running is False and "respawn failed" in outcome.detail
+
+
+def test_recover_app_reports_failure_when_still_unattachable(monkeypatch):
+    monkeypatch.setattr("dokimos.pipeline.run._RECOVER_SETTLE", 0.0)
+    host = FakeRecoverFrida([False, False])
+    outcome = recover_app(_PsSsh(alive=True), BUNDLE_ID, marker="DemoApp", frida_host=host)
+    assert outcome.running is False and "even after a respawn" in outcome.detail
 
 
 class _PsSsh:
