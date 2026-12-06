@@ -268,13 +268,14 @@ def run_drive(
     sense = SenseLayer(frida, ssh) if frida is not None else None
     bridge = sense.bridge if sense is not None else None
     if bridge is None and any(
-        step.action in ("tap-prominent", "tap", "tap-element") for step in steps
+        step.action in ("tap-prominent", "tap", "tap-element", "send-action", "call")
+        for step in steps
     ):
         raise DriveAborted(
             "drive plan needs element reads but no frida handle was provided",
             diagnosis=(
-                "tap-prominent / tap / tap-element steps resolve through the element "
-                "bridge over the run's frida handle (run.py passes the checks' handle). "
+                "tap-prominent / tap-element / send-action / call steps resolve through the "
+                "element bridge over the run's frida handle (run.py passes the checks' handle). "
                 "Without it — frida disabled in config or frida-server unhealthy on the "
                 "guest — no element-guided step can run honestly. Check "
                 "frida-server on the guest, or configure wait/screenshot steps only."
@@ -562,6 +563,26 @@ def run_drive(
         converge=lambda s: converge_home(s, settle=_UNLOCK_SETTLE, max_presses=4),
     )
 
+    # Gray-box steps resolve app-specific names; write the action map (controls'
+    # target-action pairs + the app delegate's methods) so a plan can name one.
+    # Best-effort: discovery never aborts the drive.
+    if bridge is not None and any(s.action in ("discover", "send-action", "call") for s in steps):
+        try:
+            run.artifact("drive/actions.json").write_text(
+                json.dumps(
+                    {
+                        "controls": bridge.controls(process=process_marker),
+                        "app_delegate_actions": bridge.app_delegate_actions(process=process_marker),
+                    },
+                    indent=2,
+                    default=str,
+                )
+            )
+        except Exception as exc:  # noqa: BLE001 — discovery is best-effort
+            run.artifact("drive/actions.ERROR.txt").write_text(
+                f"action discovery failed: {type(exc).__name__}: {exc}\n"
+            )
+
     handle = mitm.capture("drive")
     try:
         with handle as capture:
@@ -599,6 +620,70 @@ def run_drive(
                     sock.tap(*_resolve_tap(step, last_size))
                 elif step.action == "tap-element":
                     resolve_tap_element(bridge, step.selector, sock)
+                elif step.action == "send-action":
+                    # Fire a control's own target-action through Frida — no label,
+                    # height band, or coordinates required.
+                    if bridge is None:
+                        raise DriveAborted(
+                            "send-action requires the element bridge",
+                            diagnosis="No frida handle was provided; this step drives "
+                            "through the element bridge.",
+                        )
+                    ctrl = bridge.control(
+                        step.selector or "", index=step.index, process=process_marker
+                    )
+                    if ctrl is None:
+                        raise DriveAborted(
+                            f"send-action: no control matches {step.selector!r}",
+                            diagnosis=(
+                                f"No control's target-action set contains {step.selector!r} "
+                                "(nor an element labelled so). The action map is at "
+                                "evidence/drive/actions.json — pick a selector from it; the "
+                                "app's names may have changed since the plan was written."
+                            ),
+                        )
+                    events = _action_events(ctrl)
+                    bridge.send_action(str(ctrl["ptr"]), events, process=process_marker)
+                    run.artifact(f"screenshots/drive-{index}-send-action.txt").write_text(
+                        f"send-action {step.selector!r}: fired {ctrl.get('cls')} "
+                        f"label={ctrl.get('label')!r} events={events}\n"
+                    )
+                elif step.action == "call":
+                    # Invoke a method by name on the app delegate (default) or the
+                    # index-th instance of a class reachable in the view tree.
+                    if bridge is None:
+                        raise DriveAborted(
+                            "call requires the element bridge",
+                            diagnosis="No frida handle was provided; this step invokes "
+                            "through the element bridge.",
+                        )
+                    target = step.target or "app"
+                    recv = (
+                        bridge.app_delegate(process=process_marker)
+                        if target in ("app", "delegate")
+                        else bridge.find_object(target, index=step.index, process=process_marker)
+                    )
+                    if recv is None:
+                        raise DriveAborted(
+                            f"call: no receiver for target {target!r}",
+                            diagnosis=(
+                                f"No {target!r} object is reachable in the view tree. Use "
+                                'target="app" for the app delegate, or a class name present on '
+                                "screen. The action map is at evidence/drive/actions.json."
+                            ),
+                        )
+                    bridge.call_selector(
+                        str(recv["ptr"]), step.selector or "", process=process_marker
+                    )
+                    run.artifact(f"screenshots/drive-{index}-call.txt").write_text(
+                        f"call {step.selector!r} on {recv.get('cls')} (target={target!r})\n"
+                    )
+                elif step.action == "discover":
+                    # The action map is written before the loop; this step just
+                    # forces it (a plan can map the app without pressing anything).
+                    run.artifact(f"screenshots/drive-{index}-discover.txt").write_text(
+                        "action map written to evidence/drive/actions.json\n"
+                    )
                 elif step.action == "wait":
                     time.sleep(step.secs)
                 elif step.action == "screenshot":
@@ -682,6 +767,17 @@ def _button_like(elements: list[Element]) -> Element | None:
         if element.label and not element.hidden and lo <= element.frame[3] <= hi:
             return element
     return None
+
+
+def _action_events(control: dict) -> int:
+    """The union of a control's target-action events (default touchUpInside)."""
+    events = 0
+    for action in control.get("actions", []):
+        try:
+            events |= int(action.get("events") or 0)
+        except (TypeError, ValueError):
+            continue
+    return events or (1 << 6)  # UIControlEventTouchUpInside
 
 
 def _tap_prominent(

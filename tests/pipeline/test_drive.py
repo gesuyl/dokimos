@@ -1,5 +1,6 @@
 # tests/pipeline/test_drive.py
 import io
+import json
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -181,10 +182,22 @@ class FakeElementsSession:
     breaks only the ELEMENTS walk — a rendered app can suffer bridge flakes
     (the corroborator degrades; the mechanism channels do not)."""
 
-    def __init__(self, rows, read_error, status_fn=None):
+    def __init__(
+        self,
+        rows,
+        read_error,
+        status_fn=None,
+        *,
+        controls=None,
+        delegate_actions=None,
+        invocations=None,
+    ):
         self._rows = rows
         self._read_error = read_error
         self._layout_count = [0]
+        self._controls = controls or []
+        self._delegate_actions = delegate_actions or []
+        self._invocations = invocations if invocations is not None else []
 
         def _reactive():
             # default: a live app — layout passes accumulate (the reactivity
@@ -206,6 +219,17 @@ class FakeElementsSession:
             return {"rows": 4}
         if name == "events":
             return []
+        if name == "controls":
+            return {"window": "UIWindow", "controls": self._controls}
+        if name == "appDelegateActions":
+            return {"actions": self._delegate_actions}
+        if name == "appDelegate":
+            return {"found": True, "ptr": "0xappdelegate", "cls": "AppDelegate"}
+        if name == "findObject":
+            return {"found": True, "ptr": "0xfound", "cls": args[0], "count": 1}
+        if name in ("sendAction", "callSelector"):
+            self._invocations.append((name, *args))
+            return {"ok": True}
         assert name == "elements"
         if self._read_error:
             from dokimos.env.frida import FridaError
@@ -232,6 +256,8 @@ class FakeElementHost:
         read_error=False,
         frontmost_seq=None,
         status_fn=None,
+        controls=None,
+        delegate_actions=None,
     ):
         self._rows = [_button_row()] if rows is None else rows
         self._bundle = bundle
@@ -239,6 +265,9 @@ class FakeElementHost:
         self._frontmost_seq = frontmost_seq
         self._frontmost_reads = 0
         self._status_fn = status_fn
+        self._controls = controls or []
+        self._delegate_actions = delegate_actions or []
+        self.invocations: list[tuple] = []
 
     def frontmost(self):
         if self._frontmost_seq is None:
@@ -250,7 +279,14 @@ class FakeElementHost:
         return None if value is None else SimpleNamespace(identifier=value, name="Fixture")
 
     def attach(self, name):
-        return FakeElementsSession(self._rows, self._read_error, self._status_fn)
+        return FakeElementsSession(
+            self._rows,
+            self._read_error,
+            self._status_fn,
+            controls=self._controls,
+            delegate_actions=self._delegate_actions,
+            invocations=self.invocations,
+        )
 
 
 def _run(tmp_path, sock, steps=DEFAULT_DRIVE_PLAN, frida=None):
@@ -1385,3 +1421,124 @@ def test_reactivity_differential_does_not_refocus_on_a_wedged_channel(tmp_path):
     assert ssh.uiopens == 1
     log = run.root / "evidence" / "screenshots" / "drive-launch.txt"
     assert "re-focused the app" not in log.read_text()
+
+
+# --- gray-box drive steps (send-action / call) --------------------------------
+
+
+def _menu_control() -> dict:
+    return {
+        "ptr": "0xc0ffee",
+        "cls": "UIButton",
+        "label": None,
+        "frame": {"x": 0.0, "y": 0.0, "w": 132.0, "h": 132.0},
+        "hidden": False,
+        "actions": [{"target": "ViewController", "selector": "menuTapped:", "events": 64}],
+    }
+
+
+def test_send_action_fires_the_controls_own_action(tmp_path):
+    host = FakeElementHost(controls=[_menu_control()])
+    run = RunStore(base_dir=tmp_path / "runs").create("t")
+    run_drive(
+        FakeSsh(),
+        FakeSock([_button_frame()]),
+        FakeMitm(),
+        "com.dokimos.fixture",
+        (DriveStep("send-action", selector="menuTapped:"),),
+        run,
+        poll_interval=0.0,
+        process_marker="VulnFixture",
+        frida=host,
+    )
+    assert ("sendAction", "0xc0ffee", 64) in host.invocations
+    actions_map = json.loads((run.root / "evidence" / "drive" / "actions.json").read_text())
+    assert actions_map["controls"][0]["actions"][0]["selector"] == "menuTapped:"
+
+
+def test_send_action_with_no_match_aborts(tmp_path):
+    run = RunStore(base_dir=tmp_path / "runs").create("t")
+    with pytest.raises(DriveAborted) as exc:
+        run_drive(
+            FakeSsh(),
+            FakeSock([_button_frame()]),
+            FakeMitm(),
+            "com.dokimos.fixture",
+            (DriveStep("send-action", selector="nope:"),),
+            run,
+            poll_interval=0.0,
+            process_marker="VulnFixture",
+            frida=FakeElementHost(controls=[_menu_control()]),
+        )
+    assert "no control matches" in str(exc.value)
+
+
+def test_call_invokes_a_method_on_the_app_delegate(tmp_path):
+    host = FakeElementHost()
+    run = RunStore(base_dir=tmp_path / "runs").create("t")
+    run_drive(
+        FakeSsh(),
+        FakeSock([_button_frame()]),
+        FakeMitm(),
+        "com.dokimos.fixture",
+        (DriveStep("call", selector="refreshAll", target="app"),),
+        run,
+        poll_interval=0.0,
+        process_marker="VulnFixture",
+        frida=host,
+    )
+    assert ("callSelector", "0xappdelegate", "refreshAll") in host.invocations
+
+
+def test_call_resolves_a_class_instance(tmp_path):
+    host = FakeElementHost()
+    run = RunStore(base_dir=tmp_path / "runs").create("t")
+    run_drive(
+        FakeSsh(),
+        FakeSock([_button_frame()]),
+        FakeMitm(),
+        "com.dokimos.fixture",
+        (DriveStep("call", selector="reload", target="MenuViewController"),),
+        run,
+        poll_interval=0.0,
+        process_marker="VulnFixture",
+        frida=host,
+    )
+    assert ("callSelector", "0xfound", "reload") in host.invocations
+
+
+def test_discover_step_writes_the_action_map(tmp_path):
+    host = FakeElementHost(
+        controls=[_menu_control()], delegate_actions=["applicationDidBecomeActive:"]
+    )
+    run = RunStore(base_dir=tmp_path / "runs").create("t")
+    run_drive(
+        FakeSsh(),
+        FakeSock([_button_frame()]),
+        FakeMitm(),
+        "com.dokimos.fixture",
+        (DriveStep("discover"),),
+        run,
+        poll_interval=0.0,
+        process_marker="VulnFixture",
+        frida=host,
+    )
+    actions = json.loads((run.root / "evidence" / "drive" / "actions.json").read_text())
+    assert actions["app_delegate_actions"] == ["applicationDidBecomeActive:"]
+    assert actions["controls"][0]["actions"][0]["selector"] == "menuTapped:"
+
+
+def test_action_discovery_is_skipped_for_black_box_plans(tmp_path):
+    run = RunStore(base_dir=tmp_path / "runs").create("t")
+    run_drive(
+        FakeSsh(),
+        FakeSock([_button_frame()]),
+        FakeMitm(),
+        "com.dokimos.fixture",
+        (DriveStep("screenshot"),),
+        run,
+        poll_interval=0.0,
+        process_marker="VulnFixture",
+        frida=FakeElementHost(),
+    )
+    assert not (run.root / "evidence" / "drive" / "actions.json").exists()

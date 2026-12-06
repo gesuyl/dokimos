@@ -30,21 +30,35 @@ class ProxyConfig:
 
 # Lives here (not in pipeline/drive.py) so DokimosConfig can carry a plan
 # without config -> pipeline imports.
-DRIVE_ACTIONS = ("tap-prominent", "tap", "tap-element", "wait", "screenshot")
+DRIVE_ACTIONS = (
+    "tap-prominent",
+    "tap",
+    "tap-element",
+    "send-action",
+    "call",
+    "discover",
+    "wait",
+    "screenshot",
+)
 
 
 @dataclass(frozen=True)
 class DriveStep:
-    """One scripted UI action. `x`/`y` are FRACTIONAL (0.0-1.0) frame coords so
+    """One scripted drive action. `x`/`y` are FRACTIONAL (0.0-1.0) frame coords so
     a plan written against one screen size survives another; `secs` is the poll
     deadline for `tap-prominent` and the sleep for `wait`; `selector` is the
-    accessibility label a `tap-element` step taps the frame center of."""
+    accessibility label a `tap-element` step taps the frame center of, the action
+    selector a `send-action` step fires, or the method a `call` step invokes;
+    `target` is the class name a `call` resolves its receiver from (`"app"` = the
+    app delegate); `index` picks the nth match."""
 
     action: str
     x: float | None = None
     y: float | None = None
     secs: float = 1.0
     selector: str | None = None
+    target: str | None = None
+    index: int = 0
 
 
 def _drive_steps(drive_data: dict) -> tuple[DriveStep, ...]:
@@ -57,10 +71,13 @@ def _drive_steps(drive_data: dict) -> tuple[DriveStep, ...]:
                 "a typo here would silently skip part of the drive"
             )
         selector = item.get("selector")
-        if action == "tap-element" and (not isinstance(selector, str) or not selector.strip()):
+        if action in ("tap-element", "send-action", "call") and (
+            not isinstance(selector, str) or not selector.strip()
+        ):
             raise ValueError(
-                f"drive.steps tap-element entry needs a non-empty selector (got {selector!r}) "
-                "— the step taps the element whose accessibility label matches"
+                f"drive.steps {action} entry needs a non-empty selector (got {selector!r}) "
+                "— tap-element matches an accessibility label; send-action a target-action "
+                "selector; call a method name"
             )
         steps.append(
             DriveStep(
@@ -69,6 +86,8 @@ def _drive_steps(drive_data: dict) -> tuple[DriveStep, ...]:
                 y=float(item["y"]) if item.get("y") is not None else None,
                 secs=float(item.get("secs", 1.0)),
                 selector=str(selector) if selector is not None else None,
+                target=str(item["target"]) if item.get("target") is not None else None,
+                index=int(item.get("index", 0)),
             )
         )
     return tuple(steps)

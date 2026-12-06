@@ -1,5 +1,7 @@
 from pathlib import Path
 
+import pytest
+
 from dokimos.config import load_config, mitm_confdir
 
 
@@ -30,6 +32,43 @@ def test_defaults_without_file(tmp_path, monkeypatch):
     assert cfg.drive_steps == (), (
         "no [[drive.steps]] tables means no drive plan (default applied later)"
     )
+
+
+def test_drive_steps_parse_send_action_and_call(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "dokimos.toml").write_text(
+        "[[drive.steps]]\n"
+        'action = "send-action"\n'
+        'selector = "menuTapped:"\n'
+        "\n"
+        "[[drive.steps]]\n"
+        'action = "call"\n'
+        'selector = "refreshAll"\n'
+        'target = "AppDelegate"\n'
+        "index = 2\n"
+    )
+    cfg = load_config()
+    assert cfg.drive_steps[0].action == "send-action"
+    assert cfg.drive_steps[0].selector == "menuTapped:"
+    assert cfg.drive_steps[0].target is None
+    assert cfg.drive_steps[1].action == "call"
+    assert cfg.drive_steps[1].selector == "refreshAll"
+    assert cfg.drive_steps[1].target == "AppDelegate"
+    assert cfg.drive_steps[1].index == 2
+
+
+def test_drive_steps_parse_discover(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "dokimos.toml").write_text('[[drive.steps]]\naction = "discover"\n')
+    steps = load_config().drive_steps
+    assert steps[0].action == "discover" and steps[0].selector is None
+
+
+def test_drive_steps_require_a_selector_for_action_steps(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "dokimos.toml").write_text('[[drive.steps]]\naction = "call"\n')
+    with pytest.raises(ValueError, match="non-empty selector"):
+        load_config()
 
 
 def test_toml_deep_merge(tmp_path, monkeypatch):

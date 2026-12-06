@@ -14,8 +14,14 @@ ELEMENTS_JS = r"""
 // Walk UIKit through NativeFunction calls and prefer accessibility labels.
 let initError = null;
 let objc_getClass, sel_registerName, object_getClass, class_getName;
-let msg_p2, msg_p3, msg_b2, msg_b3, msg_l2, msg_v3, msgMain4, msgArg;
+let class_copyMethodList, method_getName, sel_getName, libc_free;
+let msg_p2, msg_p3, msg_p4, msg_b2, msg_b3, msg_l2, msg_v3, msgMain4, msgArg;
 let NSStringCls;
+
+// UIControl events worth probing for target-action pairs (a control's own
+// `allControlEvents` is the union; these are the ones actions commonly bind to):
+// touchDown, touchUpInside, valueChanged, primaryActionTriggered, editingDidBegin.
+const CONTROL_EVENTS = [1, 1 << 6, 1 << 12, 1 << 13, 1 << 16];
 const selCache = {};
 function sel(n) {
   if (!(n in selCache)) selCache[n] = sel_registerName(Memory.allocUtf8String(n));
@@ -31,8 +37,16 @@ try {
   sel_registerName = new NativeFunction(exp('sel_registerName'), 'pointer', ['pointer']);
   object_getClass = new NativeFunction(exp('object_getClass'), 'pointer', ['pointer']);
   class_getName = new NativeFunction(exp('class_getName'), 'pointer', ['pointer']);
+  class_copyMethodList = new NativeFunction(exp('class_copyMethodList'), 'pointer',
+      ['pointer', 'pointer']);
+  method_getName = new NativeFunction(exp('method_getName'), 'pointer', ['pointer']);
+  sel_getName = new NativeFunction(exp('sel_getName'), 'pointer', ['pointer']);
+  libc_free = new NativeFunction(exp('free'), 'void', ['pointer']);
   msg_p2 = new NativeFunction(exp('objc_msgSend'), 'pointer', ['pointer', 'pointer']);
   msg_p3 = new NativeFunction(exp('objc_msgSend'), 'pointer', ['pointer', 'pointer', 'pointer']);
+  // (id, SEL, id, NSUInteger) — actionsForTarget:forControlEvent: and friends
+  msg_p4 = new NativeFunction(exp('objc_msgSend'), 'pointer',
+      ['pointer', 'pointer', 'pointer', 'ulong']);
   msg_b2 = new NativeFunction(exp('objc_msgSend'), 'char', ['pointer', 'pointer']);
   msg_b3 = new NativeFunction(exp('objc_msgSend'), 'char', ['pointer', 'pointer', 'pointer']);
   msg_l2 = new NativeFunction(exp('objc_msgSend'), 'uint64', ['pointer', 'pointer']);
@@ -161,7 +175,189 @@ function walk(v, d, ax, ay, out, budget) {
   const ny = (f === null ? ay : ay + f.y) - (co === null ? 0 : co.y);
   for (let i = 0; i < n; i++) walk(atOf(subs, i), d + 1, nx, ny, out, budget);
 }
+// ---- action driving (gray-box input) -------------------------------------
+// UIKit exposes each control's target-action pairs at runtime, with or without
+// an accessibility label; sending the control's action or calling a handler
+// directly runs the app's own code path — no label, height band, or coords.
+function allObjectsOf(nsset) {
+  if (!nsset || nsset.isNull()) return [];
+  let arr = null;
+  try { arr = msg_p2(nsset, sel('allObjects')); } catch (e) { return []; }
+  if (!arr || arr.isNull()) return [];
+  const n = countOf(arr); const out = [];
+  for (let i = 0; i < n; i++) out.push(atOf(arr, i));
+  return out;
+}
+function classNameOf(o) {
+  try { return class_getName(object_getClass(o)).readCString(); } catch (e) { return null; }
+}
+function hiddenOf(v) {
+  try { return !!msg_b2(v, sel('isHidden')); } catch (e) { return false; }
+}
+function actionsOf(control) {
+  const acts = [];
+  if (!responds(control, 'allTargets')) return acts;
+  for (const tgt of allObjectsOf(msg_p2(control, sel('allTargets')))) {
+    if (!tgt || tgt.isNull()) continue;
+    const tcls = classNameOf(tgt);
+    for (const ev of CONTROL_EVENTS) {
+      try {
+        const arr = msg_p4(control, sel('actionsForTarget:forControlEvent:'), tgt, ev);
+        if (arr && !arr.isNull()) {
+          const n = countOf(arr);
+          for (let i = 0; i < n; i++) {
+            const s = cfStrToJs(atOf(arr, i));
+            if (s) acts.push({ target: tcls, selector: s, events: ev });
+          }
+        }
+      } catch (e) {}
+    }
+  }
+  return acts;
+}
+function keyWindow() {
+  const windows = sceneWindows();
+  for (let i = 0; i < windows.length; i++) {
+    if (responds(windows[i], 'isKeyWindow')
+        && !!msg_b2(windows[i], sel('isKeyWindow'))) return windows[i];
+  }
+  return windows.length > 0 ? windows[windows.length - 1] : null;
+}
+function collectControls(root, out, budget) {
+  const stack = [root];
+  let guard = 0;
+  while (stack.length && out.length < budget && guard < 200000) {
+    guard++;
+    const v = stack.pop();
+    if (!v || v.isNull()) continue;
+    const acts = actionsOf(v);
+    if (acts.length) {
+      const f = frameOf(v);
+      out.push({ ptr: v.toString(), cls: classNameOf(v), label: labelOf(v),
+                 frame: f, hidden: hiddenOf(v), actions: acts });
+    }
+    let subs = null;
+    try { subs = msg_p2(v, sel('subviews')); } catch (e) {}
+    if (subs && !subs.isNull()) {
+      const n = Math.min(countOf(subs), 80);
+      for (let i = 0; i < n; i++) stack.push(atOf(subs, i));
+    }
+  }
+}
+function classMatching(name, o) {
+  try {
+    const want = objc_getClass(Memory.allocUtf8String(name));
+    if (want.isNull() || !responds(o, 'isKindOfClass:')) return false;
+    return !!msg_b3(o, sel('isKindOfClass:'), want);
+  } catch (e) { return false; }
+}
+function collectObjects(root, name, out, budget) {
+  const stack = [root];
+  let guard = 0;
+  while (stack.length && out.length < budget && guard < 200000) {
+    guard++;
+    const v = stack.pop();
+    if (!v || v.isNull()) continue;
+    if (classMatching(name, v)) out.push(v);
+    try {
+      const vcs = msg_p2(v, sel('childViewControllers'));
+      if (vcs && !vcs.isNull()) {
+        const n = Math.min(countOf(vcs), 40);
+        for (let i = 0; i < n; i++) stack.push(atOf(vcs, i));
+      }
+    } catch (e) {}
+    try {
+      const subs = msg_p2(v, sel('subviews'));
+      if (subs && !subs.isNull()) {
+        const n = Math.min(countOf(subs), 80);
+        for (let i = 0; i < n; i++) stack.push(atOf(subs, i));
+      }
+    } catch (e) {}
+  }
+}
+function appDelegate() {
+  const uiapp = objc_getClass(Memory.allocUtf8String('UIApplication'));
+  const app = msg_p2(uiapp, sel('sharedApplication'));
+  if (app.isNull()) return null;
+  const d = msg_p2(app, sel('delegate'));
+  return (d && !d.isNull()) ? d : null;
+}
+function methodNamesOf(cls) {
+  const out = [];
+  const countPtr = Memory.alloc(4);
+  const methods = class_copyMethodList(cls, countPtr);
+  if (methods.isNull()) return out;
+  try {
+    const n = countPtr.readU32();
+    for (let i = 0; i < n; i++) {
+      const m = methods.add(i * Process.pointerSize).readPointer();
+      const name = sel_getName(method_getName(m));
+      if (!name.isNull()) out.push(name.readCString());
+    }
+  } finally { libc_free(methods); }
+  return out;
+}
+function toPixels(frame) {
+  if (frame === null) return null;
+  return { x: frame.x * pixScale, y: frame.y * pixScale,
+           w: frame.w * pixScale, h: frame.h * pixScale };
+}
+
 rpc.exports = {
+  // Action map for discovery: every control's target-action pairs (label optional)
+  // plus the app delegate's methods, so a plan can name a target to drive.
+  controls: function () {
+    if (initError !== null) return { error: initError };
+    pixScale = screenScale();
+    const out = [];
+    const win = keyWindow();
+    if (win !== null) collectControls(win, out, 200);
+    for (const c of out) c.frame = toPixels(c.frame);
+    return { window: classNameOf(win), controls: out };
+  },
+  appDelegateActions: function () {
+    if (initError !== null) return { error: initError };
+    const d = appDelegate();
+    return { actions: d === null ? [] : methodNamesOf(object_getClass(d)) };
+  },
+  appDelegate: function () {
+    if (initError !== null) return { error: initError };
+    const d = appDelegate();
+    return d === null ? { found: false } : { found: true, ptr: d.toString(), cls: classNameOf(d) };
+  },
+  findObject: function (name, index) {
+    if (initError !== null) return { error: initError };
+    const out = [];
+    for (const w of sceneWindows()) collectObjects(w, name, out, 50);
+    if (out.length === 0) return { found: false };
+    const o = out[Math.min(index, out.length - 1)];
+    return { found: true, ptr: o.toString(), cls: classNameOf(o), count: out.length };
+  },
+  // Fire a control's own target-action via NSInvocation on the main thread (a
+  // primitive NSUInteger argument cannot ride performSelectorOnMainThread:).
+  sendAction: function (ptrHex, events) {
+    if (initError !== null) return { error: initError };
+    const c = ptr(ptrHex);
+    const NSInvocationCls = objc_getClass(Memory.allocUtf8String('NSInvocation'));
+    const selSend = sel('sendActionsForControlEvents:');
+    const sig = msg_p3(c, sel('methodSignatureForSelector:'), selSend);
+    if (sig.isNull()) return { error: 'no method signature for sendActionsForControlEvents:' };
+    const inv = msg_p3(NSInvocationCls, sel('invocationWithMethodSignature:'), sig);
+    msg_v3(inv, sel('setTarget:'), c);
+    msg_v3(inv, sel('setSelector:'), selSend);
+    const buf = Memory.alloc(8);
+    buf.writeU64(Number(events));
+    msgArg(inv, sel('setArgument:atIndex:'), buf, 2);
+    msgMain4(inv, sel('performSelectorOnMainThread:withObject:waitUntilDone:'),
+        sel('invoke'), NULL, 1);
+    return { ok: true };
+  },
+  callSelector: function (ptrHex, selectorName) {
+    if (initError !== null) return { error: initError };
+    msgMain4(ptr(ptrHex), sel('performSelectorOnMainThread:withObject:waitUntilDone:'),
+        sel(selectorName), NULL, 1);
+    return { ok: true };
+  },
   elements: function () {
     if (initError !== null) return { error: initError };
     pixScale = screenScale();
@@ -524,6 +720,50 @@ class ElementBridge:
             if element.label and element.label.casefold() == wanted and not element.hidden:
                 return element
         return None
+
+    # --- gray-box action driving -------------------------------------------
+    # `process` names the app explicitly (the drive passes its process marker),
+    # so discovery/driving does not depend on a flaky `frontmost()` read — the
+    # app is attached by name even when it is not yet foregrounded.
+    def controls(self, *, process: str | None = None) -> list[dict]:
+        """The key window's controls with their target-action pairs (discovery)."""
+        return self._call("controls", process=process).get("controls") or []
+
+    def app_delegate_actions(self, *, process: str | None = None) -> list[str]:
+        return self._call("appDelegateActions", process=process).get("actions") or []
+
+    def app_delegate(self, *, process: str | None = None) -> dict | None:
+        payload = self._call("appDelegate", process=process)
+        return payload if payload.get("found") else None
+
+    def find_object(
+        self, class_name: str, *, index: int = 0, process: str | None = None
+    ) -> dict | None:
+        payload = self._call("findObject", class_name, int(index), process=process)
+        return payload if payload.get("found") else None
+
+    def send_action(self, ptr: str, events: int, *, process: str | None = None) -> dict:
+        """Fire the control's target-action for `events` (its own action)."""
+        return self._call("sendAction", ptr, int(events), process=process)
+
+    def call_selector(self, ptr: str, selector: str, *, process: str | None = None) -> dict:
+        """Invoke `selector` on the object at `ptr` (nil argument)."""
+        return self._call("callSelector", ptr, selector, process=process)
+
+    def control(self, selector: str, *, index: int = 0, process: str | None = None) -> dict | None:
+        """The control whose target-action set contains `selector` (an action
+        selector name — works without an accessibility label), else the one
+        labelled `selector` (case-insensitive). The `index`-th match."""
+        wanted = selector.casefold()
+        controls = self.controls(process=process)
+        hits = [
+            c
+            for c in controls
+            if any(str(a.get("selector", "")).casefold() == wanted for a in c.get("actions", []))
+        ]
+        if not hits:
+            hits = [c for c in controls if str(c.get("label") or "").casefold() == wanted]
+        return hits[index] if 0 <= index < len(hits) else None
 
 
 # Read the current lock state with notifyutil -g. A change subscription can stay silent while the
