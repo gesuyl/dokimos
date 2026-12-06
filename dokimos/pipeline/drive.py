@@ -17,6 +17,7 @@ from PIL import Image
 
 from dokimos.config import DokimosConfig, DriveStep
 from dokimos.env.elements import Element
+from dokimos.env.frida import FridaError
 from dokimos.env.guest import GuestError, _ps_hit, launch_app, refocus_app
 from dokimos.env.screen import ScreenGuard, converge_home
 from dokimos.env.sense import (
@@ -282,11 +283,17 @@ def run_drive(
     if sock is not None:
         # Wake and unlock the guest before launching the app.
         ensure_unlocked(sock, run, ssh=ssh, bridge=bridge)
-        # Dismiss setup alerts that intercept input.
+        # Dismiss setup alerts that intercept input (best-effort: a dead sensing
+        # session must not abort the drive — the ambiguity gate is the backstop).
         if sense is not None:
-            dismiss_setup_overlay(
-                sense, sock, note_path=run.artifact("screenshots/setup-overlay.txt")
-            )
+            try:
+                dismiss_setup_overlay(
+                    sense, sock, note_path=run.artifact("screenshots/setup-overlay.txt")
+                )
+            except (SenseError, FridaError) as exc:
+                run.artifact("screenshots/setup-overlay.ERROR.txt").write_text(
+                    f"overlay check failed (best-effort): {type(exc).__name__}: {exc}\n"
+                )
         else:
             run.artifact("screenshots/setup-overlay.txt").write_text(
                 "overlay check skipped (no frida handle — no element reads)\n"
@@ -365,13 +372,18 @@ def run_drive(
 
     def _clear_late_alert() -> None:
         # Repeat the alert check before launching because an alert can appear after startup or
-        # during activation.
+        # during activation. Best-effort: a dead sensing session is recorded, not fatal.
         if sense is None:
             return
-        rows, _actions = alert_action_rows(sense)
-        if rows is not None:
-            dismiss_setup_overlay(
-                sense, sock, note_path=run.artifact("screenshots/drive-alert.txt")
+        try:
+            rows, _actions = alert_action_rows(sense)
+            if rows is not None:
+                dismiss_setup_overlay(
+                    sense, sock, note_path=run.artifact("screenshots/drive-alert.txt")
+                )
+        except (SenseError, FridaError) as exc:
+            run.artifact("screenshots/drive-alert.ERROR.txt").write_text(
+                f"alert check failed (best-effort): {type(exc).__name__}: {exc}\n"
             )
 
     # Verify the process after launch and confirm foregrounding after SpringBoard’s transition.
@@ -616,6 +628,22 @@ def run_drive(
         # Every abort here happens after the verified process-marker launch.
         exc.app_verified = True
         raise
+    except (SenseError, FridaError) as exc:
+        # A sensing/frida transport death mid-drive (the app's frida session
+        # dropped, frida-server flaked) degrades the drive — never aborts the
+        # whole run. The app-dependent checks read the pre-abort state with the
+        # drive-abort caveat, exactly as for any other abort.
+        diagnosis = getattr(exc, "diagnosis", "") or str(exc)
+        aborted = DriveAborted(
+            f"sensing layer transport failed: {exc}",
+            diagnosis=(
+                f"{diagnosis} The drive's sensing layer lost its channel after "
+                "the verified launch; the run degrades to the non-app checks."
+            ),
+        )
+        aborted.flows = list(handle.flows())
+        aborted.app_verified = True
+        raise aborted from exc
 
     if sense is not None:
         sense.close()

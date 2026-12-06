@@ -1246,6 +1246,32 @@ def test_guard_never_backgrounds_a_foregrounded_app(tmp_path):
     assert "key:home" not in order, "no HOME press (it would background the app)"
 
 
+def test_sensing_transport_death_degrades_the_drive_not_the_run(tmp_path):
+    """A frida/sensing session that dies mid-drive must degrade the drive (the
+    orchestrator keeps the pre-abort evidence) — never abort the whole run."""
+    from dokimos.env.frida import FridaError
+
+    class DeadFrontmostHost(FakeElementHost):
+        def frontmost(self):
+            raise FridaError("session is gone", diagnosis="the frida session dropped")
+
+    run = RunStore(base_dir=tmp_path / "runs").create("t")
+    with pytest.raises(DriveAborted) as exc:
+        run_drive(
+            FakeSsh(),
+            FakeSock([_button_frame()]),
+            FakeMitm(),
+            "com.dokimos.fixture",
+            DEFAULT_DRIVE_PLAN,
+            run,
+            process_marker="VulnFixture",
+            poll_interval=0.0,
+            frida=DeadFrontmostHost(),
+        )
+    assert "sensing layer transport failed" in str(exc.value)
+    assert getattr(exc.value, "app_verified", False) is True, "the launch preceded the loss"
+
+
 class ChannelTrueHost(FakeElementHost):
     """Static render channels (a silent app) but a HEALTHY input channel:
     frontmost leaves the app right after any new home press, then returns
