@@ -101,12 +101,13 @@ def test_ensure_unlocked_converges_on_luminance(tmp_path, monkeypatch):
     run = RunStore(base_dir=tmp_path / "runs").create("t")
     sock = SockStub([_solid((60, 60, 60))])  # awake immediately
     path = drive.ensure_unlocked(sock, run, settle=0.0)
-    assert path.is_file() and sock.keys.count("home") >= 2  # wake + insurance press
+    assert path.is_file() and len(sock.swipes) >= 1  # an awake frame unlocks by swipe
+    assert sock.keys.count("home") == 0, "no HOME press on an awake (possibly locked) frame"
     monkeypatch.setattr(drive, "_UNLOCK_BUDGET", 0.0)
     monkeypatch.setattr(drive, "_REACTIVITY_WINDOW", 0.2)
     sock2 = SockStub([_solid((0, 0, 0))])  # black forever
     drive.ensure_unlocked(sock2, run, settle=0.0, max_presses=2)
-    assert len(sock2.keys) >= 2  # bounded blocks (each ends with the insurance press)
+    assert len(sock2.keys) >= 2  # bounded wake blocks (all HOME, screen never awake)
 
 
 def test_ensure_unlocked_dead_encoder_records_and_proceeds(tmp_path):

@@ -21,6 +21,7 @@ class FrameSock:
         self._frames = [frames] if isinstance(frames, bytes) else list(frames)
         self.i = 0
         self.homes = 0
+        self.swipes: list[tuple] = []
 
     def screenshot(self, path=None):
         from pathlib import Path
@@ -33,6 +34,10 @@ class FrameSock:
     def key(self, name):
         if name == "home":
             self.homes += 1
+        return {"ok": True}
+
+    def swipe(self, *a, ms=300):
+        self.swipes.append(a)
         return {"ok": True}
 
 
@@ -81,7 +86,8 @@ def test_converge_from_sleep(monkeypatch):
     sock = MachineSock(wake_after=2)  # black for 2 reads, then awake
     out = converge_home(sock, settle=0.0)
     assert out["converged"] is True
-    assert out["presses"] >= 2  # wake + insurance press
+    assert out["presses"] >= 2  # wake (HOME while black) + unlock (swipe when awake)
+    assert len(sock.swipes) >= 1, "the awake frame is unlocked with a swipe"
 
 
 def test_converge_never_wakes_raises(monkeypatch):
@@ -278,10 +284,14 @@ class SockStub:
 
     def __init__(self, frames=None):
         self.keys = []
+        self.swipes = []
         self._frames = frames or []
 
     def key(self, name):
         self.keys.append(name)
+
+    def swipe(self, *a, ms=300):
+        self.swipes.append(a)
 
     def screenshot(self, path=None):
         from pathlib import Path as _P
@@ -306,7 +316,7 @@ class SockStub:
             _P(path).write_bytes(frame)
 
 
-def test_converge_home_does_the_insurance_press(tmp_path):
+def test_converge_home_unlocks_an_awake_frame_with_a_swipe(tmp_path):
     import io
 
     from PIL import Image
@@ -316,12 +326,10 @@ def test_converge_home_does_the_insurance_press(tmp_path):
         Image.new("RGB", (400, 800), rgb).save(buf, format="PNG")
         return buf.getvalue()
 
-    # black (asleep) → bright (lock screen, NOT home) → bright (home)
+    # black (asleep) → bright (lock screen, NOT home)
     sock = SockStub(
         frames=[
             _solid((0, 0, 0)),
-            _solid((60, 60, 60)),
-            _solid((60, 60, 60)),
             _solid((60, 60, 60)),
             _solid((60, 60, 60)),
             _solid((60, 60, 60)),
@@ -329,9 +337,10 @@ def test_converge_home_does_the_insurance_press(tmp_path):
     )
     out = converge_home(sock, settle=0.0)
     assert out["converged"] is True
-    # THE assertion: from sleep (first frame black), we need TWO presses
-    # (wake→lock, lock→home), not one
-    assert sock.keys.count("home") >= 2, (
-        f"the insurance press must fire after the first non-black frame; "
-        f"got {sock.keys.count('home')} press(es)"
+    # THE assertion: the black frame is woken with one HOME press, and the now
+    # awake frame is dismissed from the LOCK screen with a swipe — a second
+    # HOME press never dismisses a lock screen.
+    assert sock.keys.count("home") == 1, (
+        f"exactly one HOME (wake) press; got {sock.keys.count('home')}"
     )
+    assert len(sock.swipes) == 1, "one unlock swipe dismisses the lock screen"

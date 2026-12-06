@@ -8,6 +8,7 @@ import shlex
 import tempfile
 import time
 from collections.abc import Sequence
+from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -108,10 +109,12 @@ def ensure_unlocked(
     bridge: Any = None,
     settle: float | None = None,
     max_presses: int = 4,
+    artifact: str = "screenshots/post-unlock.png",
 ) -> Path:
     """Wake and unlock the guest with bounded input and screenshot checks."""
     wait = _UNLOCK_SETTLE if settle is None else settle
-    path = run.artifact("screenshots/post-unlock.png")
+    path = run.artifact(artifact)
+    base = path.with_suffix("")
 
     def _converged() -> bool:
         try:
@@ -133,7 +136,7 @@ def ensure_unlocked(
         for _ in range(2):
             sock.swipe(0.5 * width, 0.85 * height, 0.5 * width, 0.15 * height, ms=150)
             time.sleep(wait)
-        run.artifact("screenshots/post-unlock.note.txt").write_text(
+        (base.parent / f"{base.name}.note.txt").write_text(
             f"screen did not converge within {_UNLOCK_BUDGET:g}s — best-effort "
             "swipe fallback sent; the process-verified launch and the "
             "ambiguity gate are the backstops"
@@ -141,9 +144,9 @@ def ensure_unlocked(
     try:
         sock.screenshot(path=str(path))
     except Exception as exc:  # noqa: BLE001 — recorded as evidence
-        error = run.artifact("screenshots/post-unlock.ERROR.txt")
+        error = base.parent / f"{base.name}.ERROR.txt"
         error.write_text(
-            f"post-unlock screenshot failed: {type(exc).__name__}: {exc}\n"
+            f"{base.name} screenshot failed: {type(exc).__name__}: {exc}\n"
             f"diagnosis: {getattr(exc, 'diagnosis', '(none)')}\n"
         )
         path = error
@@ -335,7 +338,28 @@ def run_drive(
         except GuestError as exc:
             raise DriveAborted(str(exc), diagnosis=exc.diagnosis) from exc
 
+    def _app_frontmost() -> bool:
+        # A flake reads as not-foregrounded — the safe direction for the caller.
+        if bridge is None:
+            return False
+        try:
+            return bridge.frontmost_bundle_id() == bundle_id
+        except Exception:  # noqa: BLE001
+            return False
+
     def _relaunch() -> None:
+        # A relaunch onto a locked/asleep screen cannot present the app: unlock
+        # first — but only when no app is foregrounded, so we never swipe a live
+        # screen out from under a merely-slow app.
+        if sock is not None and not _app_frontmost():
+            with suppress(Exception):  # the relaunch itself is the attempt
+                ensure_unlocked(
+                    sock,
+                    run,
+                    ssh=ssh,
+                    bridge=bridge,
+                    artifact="screenshots/relaunch-unlock.png",
+                )
         # Bring the verified app forward without spawning another process.
         _drive_launch(marker=None)
 
@@ -352,6 +376,13 @@ def run_drive(
 
     # Verify the process after launch and confirm foregrounding after SpringBoard’s transition.
     _clear_late_alert()
+    # The setup/Trust dismissal can re-lock the device; the app must launch onto
+    # an UNLOCKED screen (a locked launch shows nothing and trips the ambiguity
+    # gate). Re-assert unlock, recorded apart from the start-of-drive shot.
+    if sock is not None:
+        ensure_unlocked(
+            sock, run, ssh=ssh, bridge=bridge, artifact="screenshots/pre-launch-unlock.png"
+        )
     _drive_launch(marker=process_marker, fallback=frida)
 
     # Wait for the target to be foregrounded before sending coordinate taps.
@@ -529,12 +560,7 @@ def run_drive(
                         reactivity_baseline = sense.render_sample(process_marker)
                     # Skip Home presses when the target is foregrounded, since Home would
                     # background it.
-                    app_foregrounded = False
-                    if bridge is not None:
-                        try:
-                            app_foregrounded = bridge.frontmost_bundle_id() == bundle_id
-                        except Exception:  # noqa: BLE001 — a flake reads not-foregrounded
-                            app_foregrounded = False
+                    app_foregrounded = _app_frontmost()
                     if not app_foregrounded:
                         try:
                             screen_guard.before_input()

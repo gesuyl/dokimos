@@ -1253,12 +1253,13 @@ def test_input_tools_never_home_a_foregrounded_app(tmp_path):
 
 
 def test_input_tools_still_converge_on_springboard(tmp_path, monkeypatch):
-    # SpringBoard frontmost (home): the guard converges — HOME is pressed
-    # (the press and its insurance press; the settle is patched out).
+    # SpringBoard frontmost (home): the guard converges — an awake frame is
+    # unlocked with a swipe (the settle is patched out).
     monkeypatch.setattr("dokimos.env.screen.time.sleep", lambda s: None)
     sock, bridge = FrameSock(), FakeBridge()
     bridge.frontmost = "com.apple.springboard"
     session = _default_guard_session(tmp_path, sock, bridge)
     assert session.tap_element("Login")["ok"] is True
-    assert sock.keys.count("home") >= 2, "the press and its insurance press"
+    assert sock.swipes, "the guard's converge unlocked with a swipe"
+    assert sock.keys.count("home") == 0, "an awake screen is never woken with HOME"
     assert len(sock.taps) == 1

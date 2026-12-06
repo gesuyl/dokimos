@@ -412,9 +412,9 @@ def test_ensure_unlocked_presses_until_the_frame_is_awake(tmp_path, monkeypatch)
     sock = FakeSock([_black(), _black(), _blank()])  # asleep, asleep, awake
     run = RunStore(base_dir=tmp_path / "runs").create("t")
     path = ensure_unlocked(sock, run, settle=1.5)
-    assert sock.keys.count("home") >= 3, "black presses + the insurance press"
+    assert sock.keys.count("home") == 2, "a black frame is woken with a HOME press"
     assert sleeps and sleeps[0] == 1.5, "the settle is slept between press and read"
-    assert sock.swipes == [], "swipes are error-fallback only"
+    assert len(sock.swipes) == 1, "the awake frame gets the unlock swipe (HOME cannot unlock)"
     assert path.name == "post-unlock.png" and path.is_file()
     assert not (path.parent / "post-unlock.note.txt").exists(), (
         "no failure note when the frame proved awake"
@@ -442,13 +442,36 @@ def test_ensure_unlocked_bounded_when_the_screen_never_wakes(tmp_path, monkeypat
     )
 
 
-def test_ensure_unlocked_swipe_fallback_sized_from_frame(tmp_path):
+def test_converge_home_swipes_an_awake_frame_and_wakes_a_black_one(tmp_path):
+    """A black frame means asleep (HOME wakes it); an awake frame may be the
+    LOCK screen, which only a swipe dismisses (HOME would not)."""
+    from dokimos.env.screen import converge_home
+
+    sock = FakeSock([_black(), _blank()])  # asleep, then awake
+    out = converge_home(sock, settle=0.0)
+    assert out["converged"] is True
+    assert sock.keys.count("home") == 1, "the black frame is woken with a HOME press"
+    assert len(sock.swipes) == 1, "the awake frame is unlocked with a swipe"
+
+
+def test_ensure_unlocked_writes_the_named_artifact(tmp_path):
     from dokimos.pipeline.drive import ensure_unlocked
 
-    sock = KeyDeadSock([_button_frame()])  # 400x800 readable frame
+    sock = FakeSock([_blank()])
+    run = RunStore(base_dir=tmp_path / "runs").create("t")
+    path = ensure_unlocked(sock, run, settle=0.0, artifact="screenshots/pre-launch-unlock.png")
+    assert path.name == "pre-launch-unlock.png" and path.is_file()
+
+
+def test_ensure_unlocked_swipe_fallback_sized_from_frame(tmp_path):
+    """When the input channel is dead (keys raise) convergence fails and the
+    best-effort fallback swipes up, sized from the readable frame."""
+    from dokimos.pipeline.drive import ensure_unlocked
+
+    sock = KeyDeadSock([_black()])  # 400x800 readable frame, key channel dead
     run = RunStore(base_dir=tmp_path / "runs").create("t")
     path = ensure_unlocked(sock, run, settle=0.0)
-    assert sock.keys == [], "key was attempted (and raised) exactly once per call"
+    assert sock.keys == [], "the dead key never lands a HOME press"
     assert len(sock.swipes) == 2
     assert sock.swipes[0] == sock.swipes[1]
     x1, y1, x2, y2, ms = sock.swipes[0]
@@ -482,6 +505,10 @@ def test_run_drive_unlocks_before_launching(tmp_path):
             order.append("screenshot")
             return super().screenshot(path=path)
 
+        def swipe(self, x1, y1, x2, y2, ms=300):
+            order.append("swipe")
+            return super().swipe(x1, y1, x2, y2, ms)
+
     class OrderedSsh(FakeSsh):
         def run(self, cmd, timeout=None):
             order.append(f"run:{cmd}")
@@ -501,12 +528,14 @@ def test_run_drive_unlocks_before_launching(tmp_path):
     )
     first_launch = next(i for i, entry in enumerate(order) if "uiopen" in entry)
     before_launch = order[:first_launch]
-    assert before_launch.count("key:home") >= 1, "unlock keys before launch"
+    assert before_launch.count("swipe") >= 1, "the unlock swipe precedes launch"
     assert before_launch.count("screenshot") >= 2, (
-        "the luminance convergence read AND the post-unlock evidence precede launch"
+        "the luminance read AND the post-unlock / pre-launch evidence precede launch"
     )
-    assert "swipe" not in before_launch
-    assert "screenshot" in before_launch, "post-unlock evidence precedes launch"
+    assert order.index("swipe") < first_launch
+    assert run.artifact("screenshots/pre-launch-unlock.png").is_file(), (
+        "the pre-launch re-unlock is recorded separately"
+    )
 
 
 def test_launch_uses_bundleid_flag_never_bare_positional(tmp_path):
@@ -1139,7 +1168,8 @@ def test_input_steps_converge_screen_state_first(tmp_path):
         ),
     )
     assert result.flows, "the drive completed"
-    assert sock.keys.count("home") >= 3, "startup unlock (2+insurance) + guard's converge"
+    assert sock.keys.count("home") == 0, "an awake frame converges by swipe, never HOME"
+    assert sock.swipes, "the guard's converge (unlock swipe) ran"
     assert len(sock.taps) == 1, "exactly the plan tap"
 
 
@@ -1174,11 +1204,30 @@ def test_reactivity_dump_survives_spindump_hang(tmp_path, monkeypatch):
 
 
 def test_guard_never_backgrounds_a_foregrounded_app(tmp_path):
-    sock = FakeSock([_blank()])
-    ssh = FakeSsh()
+    order: list[str] = []
+
+    class OrderedSock(FakeSock):
+        def swipe(self, x1, y1, x2, y2, ms=300):
+            order.append("swipe")
+            return super().swipe(x1, y1, x2, y2, ms)
+
+        def key(self, name):
+            order.append(f"key:{name}")
+            return super().key(name)
+
+        def tap(self, x, y):
+            order.append("tap")
+            return super().tap(x, y)
+
+    class OrderedSsh(FakeSsh):
+        def run(self, cmd, timeout=None):
+            order.append("uiopen" if "uiopen" in cmd else "run")
+            return super().run(cmd, timeout)
+
+    sock = OrderedSock([_blank()])
     run = RunStore(base_dir=tmp_path / "runs").create("t")
     run_drive(
-        ssh,
+        OrderedSsh(),
         sock,
         FakeMitm(),
         "com.dokimos.fixture",
@@ -1188,13 +1237,13 @@ def test_guard_never_backgrounds_a_foregrounded_app(tmp_path):
         process_marker="VulnFixture",
         frida=FakeElementHost(),  # frontmost == com.dokimos.fixture
     )
-    # startup unlock presses are fine; NO home press may follow while the
-    # app is foregrounded (the old bug: the guard fired on the first input
-    # step and backgrounded the app right before the tap)
+    # Startup / pre-launch unlock may converge (no app yet). After the launch the
+    # app is foreground, so NEITHER a HOME press NOR a converge swipe may run —
+    # either would background it right before the tap (the old bug).
     assert sock.taps, "the plan tap fired"
-    assert sock.keys.count("home") == 2, (
-        "startup unlock (wake+insurance) — no guard home-press on a foregrounded app"
-    )
+    launch = next(i for i, entry in enumerate(order) if entry == "uiopen")
+    assert "swipe" not in order[launch:], "no converge swipe after a foregrounded launch"
+    assert "key:home" not in order, "no HOME press (it would background the app)"
 
 
 class ChannelTrueHost(FakeElementHost):

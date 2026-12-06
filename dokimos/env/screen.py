@@ -20,16 +20,35 @@ class ScreenStateError(Exception):
         self.diagnosis = diagnosis
 
 
-def screen_black(sock: Any) -> bool:
-    """True when the display's current frame is black (asleep oracle)."""
+# Panel dimensions used to size an unlock swipe when no frame is readable.
+PANEL_FALLBACK = (1290, 2796)
+
+
+def _read_frame(sock: Any) -> tuple[bool, tuple[int, int]]:
+    """One screenshot → (is_black, (w, h)). Raises if no frame can be read."""
     with tempfile.NamedTemporaryFile(suffix=".png") as tmp:
         sock.screenshot(path=tmp.name)
         from PIL import Image
 
         with Image.open(tmp.name) as img:
+            size = img.size
             small = img.convert("L").resize((64, 128))
             mean = sum(small.tobytes()) / (64 * 128)
-    return mean < BLACK_MEAN_THRESHOLD
+    return mean < BLACK_MEAN_THRESHOLD, size
+
+
+def screen_black(sock: Any) -> bool:
+    """True when the display's current frame is black (asleep oracle)."""
+    return _read_frame(sock)[0]
+
+
+def unlock_swipe(sock: Any, *, frame_size: tuple[int, int] | None = None) -> None:
+    """One full-height swipe up from near the bottom — the iOS unlock / home
+    gesture. It dismisses the LOCK screen (a HOME press does not) and is inert
+    from the home screen. Only ever send it when no app is foregrounded, or it
+    would stand in for the app-switcher/home gesture."""
+    width, height = frame_size or PANEL_FALLBACK
+    sock.swipe(0.5 * width, 0.85 * height, 0.5 * width, 0.15 * height, ms=150)
 
 
 def converge_home(
@@ -39,18 +58,24 @@ def converge_home(
     settle: float = 1.5,
     verify: Callable[[], bool] | None = None,
 ) -> dict[str, Any]:
-    """Wake and unlock with bounded Home presses, checking the screen between attempts."""
+    """Wake and unlock, checking the screen between attempts.
+
+    A black frame is the asleep oracle: press HOME to wake the display. An
+    awake frame can still be the LOCK screen (luminance cannot tell lock from
+    home) and a HOME press does NOT dismiss it — so an awake frame gets the
+    unlock swipe. Callers must not invoke this while an app is in the
+    foreground (the swipe would background it); `ScreenGuard` already gates on
+    that.
+    """
     presses = 0
     while presses < max_presses:
-        sock.key("home")
-        presses += 1
-        time.sleep(settle)
-        if screen_black(sock):
+        black, size = _read_frame(sock)
+        if black:
+            sock.key("home")
+            presses += 1
+            time.sleep(settle)
             continue
-        # First non-black frame: we're AWAKE but possibly on the LOCK
-        # screen (luminance can't tell). One insurance press advances
-        # lock→home; from home it's a harmless no-op.
-        sock.key("home")
+        unlock_swipe(sock, frame_size=size)
         presses += 1
         time.sleep(settle)
         if verify is None or verify():
@@ -59,8 +84,8 @@ def converge_home(
         f"display did not converge to verified home within {max_presses} presses",
         diagnosis=(
             "The screen stayed black or never passed verification after "
-            f"{max_presses} home presses. Sock input may be un-armed (click the "
-            "VM window once) or vphoned's input channel is wedged — check the "
+            f"{max_presses} wake/unlock attempts. Sock input may be un-armed (click "
+            "the VM window once) or vphoned's input channel is wedged — check the "
             "VM window and vphoned on the guest."
         ),
     )
