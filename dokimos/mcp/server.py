@@ -61,6 +61,15 @@ TOOL_SPECS: dict[str, dict] = {
         "label": {"type": "string", "required": True},
     },
     "vm_webview_text": {},
+    "vm_discover": {},
+    "vm_send_action": {
+        "selector": {"type": "string", "required": True},
+        "index": {"type": "integer", "required": False},
+    },
+    "vm_call": {
+        "selector": {"type": "string", "required": True},
+        "target": {"type": "string", "required": False},
+    },
     "vm_key": {"name": {"type": "string", "required": True}},
     "vm_capture": {
         "collector": {"type": "string", "enum": list(VmMetadataCollector), "required": True},
@@ -203,6 +212,27 @@ def vm_type(text: str, label: str) -> dict:
 def vm_webview_text() -> dict:
     """Read the frontmost WKWebView's URL and page text (title shuttle)."""
     return _SESSION.webview_text()
+
+
+@mcp.tool()
+def vm_discover() -> dict:
+    """Map the app's controls (target-action pairs, labels optional) and the app
+    delegate's methods — the grounding for vm_send_action / vm_call."""
+    return _SESSION.discover()
+
+
+@mcp.tool()
+def vm_send_action(selector: str, index: int = 0) -> dict:
+    """Fire a control's own target-action by selector (or label) instead of a
+    tap; call vm_discover first to list the selectors."""
+    return _SESSION.send_action(selector, index=index)
+
+
+@mcp.tool()
+def vm_call(selector: str, target: str | None = None) -> dict:
+    """Invoke a method on the app delegate (default) or a class instance on
+    screen; call vm_discover first."""
+    return _SESSION.call(selector, target=target)
 
 
 @mcp.tool()

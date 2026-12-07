@@ -45,3 +45,6 @@ fixtures/fixture-app/SourcesV3/PinnedCA.generated.swift
 /dokimos.toml
 /.env
 /.env.*
+
+# Machine-local drive profiles (per-app dokimos.toml plans)
+/profiles/

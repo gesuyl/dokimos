@@ -14,7 +14,7 @@ ELEMENTS_JS = r"""
 // Walk UIKit through NativeFunction calls and prefer accessibility labels.
 let initError = null;
 let objc_getClass, sel_registerName, object_getClass, class_getName;
-let class_copyMethodList, method_getName, sel_getName, libc_free;
+let class_copyMethodList, method_getName, sel_getName, class_getSuperclass, libc_free;
 let msg_p2, msg_p3, msg_p4, msg_b2, msg_b3, msg_l2, msg_v3, msgMain4, msgArg;
 let NSStringCls;
 
@@ -41,6 +41,7 @@ try {
       ['pointer', 'pointer']);
   method_getName = new NativeFunction(exp('method_getName'), 'pointer', ['pointer']);
   sel_getName = new NativeFunction(exp('sel_getName'), 'pointer', ['pointer']);
+  class_getSuperclass = new NativeFunction(exp('class_getSuperclass'), 'pointer', ['pointer']);
   libc_free = new NativeFunction(exp('free'), 'void', ['pointer']);
   msg_p2 = new NativeFunction(exp('objc_msgSend'), 'pointer', ['pointer', 'pointer']);
   msg_p3 = new NativeFunction(exp('objc_msgSend'), 'pointer', ['pointer', 'pointer', 'pointer']);
@@ -283,18 +284,28 @@ function appDelegate() {
   return (d && !d.isNull()) ? d : null;
 }
 function methodNamesOf(cls) {
+  // Walk the whole class hierarchy (own + inherited), not just the class's own
+  // methods — a handler defined on a base class must still be discoverable.
   const out = [];
-  const countPtr = Memory.alloc(4);
-  const methods = class_copyMethodList(cls, countPtr);
-  if (methods.isNull()) return out;
-  try {
-    const n = countPtr.readU32();
-    for (let i = 0; i < n; i++) {
-      const m = methods.add(i * Process.pointerSize).readPointer();
-      const name = sel_getName(method_getName(m));
-      if (!name.isNull()) out.push(name.readCString());
+  let c = cls;
+  let guard = 0;
+  const empty = ptr(0);
+  while (c && !c.isNull() && c.toString() !== empty.toString() && guard < 64) {
+    guard++;
+    const countPtr = Memory.alloc(4);
+    const methods = class_copyMethodList(c, countPtr);
+    if (!methods.isNull()) {
+      try {
+        const n = countPtr.readU32();
+        for (let i = 0; i < n; i++) {
+          const m = methods.add(i * Process.pointerSize).readPointer();
+          const name = sel_getName(method_getName(m));
+          if (!name.isNull()) out.push(name.readCString());
+        }
+      } finally { libc_free(methods); }
     }
-  } finally { libc_free(methods); }
+    c = class_getSuperclass(c);
+  }
   return out;
 }
 function toPixels(frame) {
@@ -661,8 +672,10 @@ class ElementBridge:
                 self._drop(retry)
                 raise
 
-    def elements(self) -> list[Element]:
-        payload = self._call("elements")
+    def elements(self, *, process: str | None = None) -> list[Element]:
+        # `process` attaches the app by name; the default (None) resolves the
+        # frontmost app, which is flakier than the drive's known marker.
+        payload = self._call("elements", process=process)
         rows = payload.get("elements") or []
         return [_element(row) for row in rows if row.get("frame")]
 
@@ -714,9 +727,9 @@ class ElementBridge:
             }
         return {"url": payload.get("url"), "text": payload.get("text")}
 
-    def tappable(self, label: str) -> Element | None:
+    def tappable(self, label: str, *, process: str | None = None) -> Element | None:
         wanted = label.casefold()
-        for element in self.elements():
+        for element in self.elements(process=process):
             if element.label and element.label.casefold() == wanted and not element.hidden:
                 return element
         return None

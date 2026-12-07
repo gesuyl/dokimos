@@ -65,12 +65,12 @@ class BridgeStub:
     def frontmost_bundle_id(self):
         return self.bundle
 
-    def elements(self):
+    def elements(self, *, process=None):
         if self.bundle != APP_BUNDLE:
             return []
         return [_login_button()]
 
-    def tappable(self, label):
+    def tappable(self, label, *, process=None):
         if self.bundle == APP_BUNDLE and label == "Login":
             return _login_button()
         return None

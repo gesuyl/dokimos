@@ -117,6 +117,7 @@ class VmSession:
         self._handles: dict[str, Any] = {}
         self._bounds: tuple[float, float] | None = None  # window pixels, elements()
         self._last_rows: list[dict] = []
+        self._discovered = False  # vm_discover grounds send_action/call
         self._shots = count()
         self._reads = count()  # numbering for agent evidence artifacts
         self._run_dir: Path | None = None  # install() sets it; _adopt clears it
@@ -570,6 +571,72 @@ class VmSession:
         self.sock().tap(*pixel)
         self._usage["taps"] += 1
         return {"ok": True, "tapped": list(pixel)}
+
+    @_tool
+    def discover(self) -> dict:
+        """The app's action map — every control's target-action pairs (labels
+        optional) plus the app delegate's methods. Grounds send_action/call."""
+        refused = self._budget_refused()
+        if refused:
+            return refused
+        response = {
+            "controls": self.bridge().controls(),
+            "app_delegate_actions": self.bridge().app_delegate_actions(),
+        }
+        self._discovered = True
+        self._usage["reads"] += 1
+        return response
+
+    @_tool
+    def send_action(self, selector: str, index: int = 0) -> dict:
+        """Fire a control's own target-action (by action selector name, else by
+        accessibility label) — no tap/coords. Requires a vm_discover read."""
+        refused = self._budget_refused()
+        if refused:
+            return refused
+        if not self._discovered:
+            return {
+                "error": "send-action refused: no vm_discover read in this session",
+                "diagnosis": "Call vm_discover first; its action map names the controls.",
+            }
+        ctrl = self.bridge().control(selector, index=index)
+        if ctrl is None:
+            return {
+                "error": f"no control matches {selector!r}",
+                "diagnosis": "Call vm_discover to list the controls' action selectors.",
+            }
+        events = 0
+        for action in ctrl.get("actions", []):
+            events |= int(action.get("events") or 0)
+        self.bridge().send_action(str(ctrl["ptr"]), events or (1 << 6))
+        self._usage["taps"] += 1
+        return {"ok": True, "cls": ctrl.get("cls"), "label": ctrl.get("label"), "events": events}
+
+    @_tool
+    def call(self, selector: str, target: str | None = None) -> dict:
+        """Invoke a method (selector) on the app delegate (default) or the
+        index-th instance of a class on screen. Requires a vm_discover read."""
+        refused = self._budget_refused()
+        if refused:
+            return refused
+        if not self._discovered:
+            return {
+                "error": "call refused: no vm_discover read in this session",
+                "diagnosis": "Call vm_discover first.",
+            }
+        recv = (
+            self.bridge().app_delegate()
+            if target in (None, "app", "delegate")
+            else self.bridge().find_object(target)
+        )
+        if recv is None:
+            return {
+                "error": f"no receiver for target {target!r}",
+                "diagnosis": 'Use target="app" for the app delegate, or a class name on screen.',
+            }
+        self.bridge().call_selector(str(recv["ptr"]), selector)
+        self._usage["taps"] += 1
+        return {"ok": True, "selector": selector, "cls": recv.get("cls")}
 
     @_tool
     def swipe(self, x1: float, y1: float, x2: float, y2: float, ms: int = 300) -> dict:

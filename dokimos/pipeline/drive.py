@@ -614,12 +614,13 @@ def run_drive(
                         frames=frames,
                         relaunch=_relaunch,
                         relaunch_after=relaunch_after,
+                        process=process_marker,
                     )
                     sock.tap(*center)
                 elif step.action == "tap":
                     sock.tap(*_resolve_tap(step, last_size))
                 elif step.action == "tap-element":
-                    resolve_tap_element(bridge, step.selector, sock)
+                    resolve_tap_element(bridge, step.selector, sock, process=process_marker)
                 elif step.action == "send-action":
                     # Fire a control's own target-action through Frida — no label,
                     # height band, or coordinates required.
@@ -735,7 +736,9 @@ def run_drive(
     return DriveResult(flows=list(capture.flows()), screenshots=tuple(screenshots))
 
 
-def resolve_tap_element(bridge: Any, selector: str | None, sock: Any) -> None:
+def resolve_tap_element(
+    bridge: Any, selector: str | None, sock: Any, *, process: str | None = None
+) -> None:
     """Resolve `selector` to a tappable element and tap its frame center."""
     if not selector:
         raise DriveAborted(
@@ -745,7 +748,7 @@ def resolve_tap_element(bridge: Any, selector: str | None, sock: Any) -> None:
                 "(the accessibility label of the element to tap)"
             ),
         )
-    hit = bridge.tappable(selector)
+    hit = bridge.tappable(selector, process=process)
     if hit is None:
         read = _safe_elements(bridge)
         raise DriveAborted(
@@ -789,8 +792,11 @@ def _tap_prominent(
     frames: _FrameLog,
     relaunch: Any = None,
     relaunch_after: float = 20.0,
+    process: str | None = None,
 ) -> tuple[float, float]:
-    """Find and tap a button using the element tree or a confident screenshot match."""
+    """Find and tap a button from the element tree: a labelled, visible element
+    whose height sits in the button band. (There is no screenshot matching — the
+    walk is element-tree only.)"""
     started = time.monotonic()
     relaunched = False
     deadline = started + step.secs
@@ -822,7 +828,7 @@ def _tap_prominent(
             ):
                 _fire_relaunch()
             try:
-                elements = bridge.elements()
+                elements = bridge.elements(process=process)
             except Exception:  # noqa: BLE001 — a failed read is distrust input, not a crash
                 elements = None
             if elements:

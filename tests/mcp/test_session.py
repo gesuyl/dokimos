@@ -66,8 +66,50 @@ class FakeBridge:
             ),
         ]
 
-    def elements(self):
+        self._controls = [
+            {
+                "ptr": "0xc0",
+                "cls": "UIButton",
+                "label": None,
+                "actions": [{"target": "VC", "selector": "menuTapped:", "events": 64}],
+            }
+        ]
+        self.delegate_actions = ["applicationDidBecomeActive:"]
+        self.sent_actions: list[tuple] = []
+        self.called: list[tuple] = []
+
+    def elements(self, *, process=None):
         return list(self.rows)
+
+    def controls(self, *, process=None):
+        return list(self._controls)
+
+    def app_delegate_actions(self, *, process=None):
+        return list(self.delegate_actions)
+
+    def control(self, selector, *, index=0, process=None):
+        wanted = selector.casefold()
+        for control in self._controls:
+            by_action = any(
+                a.get("selector", "").casefold() == wanted for a in control.get("actions", [])
+            )
+            if by_action or (control.get("label") or "").casefold() == wanted:
+                return control
+        return None
+
+    def app_delegate(self, *, process=None):
+        return {"found": True, "ptr": "0xdelegate", "cls": "AppDelegate"}
+
+    def find_object(self, class_name, *, index=0, process=None):
+        return {"found": True, "ptr": "0xvc", "cls": class_name}
+
+    def send_action(self, ptr, events, *, process=None):
+        self.sent_actions.append((ptr, events))
+        return {"ok": True}
+
+    def call_selector(self, ptr, selector, *, process=None):
+        self.called.append((ptr, selector))
+        return {"ok": True}
 
     def focus_insert(self, ptr, text):
         self.typed.append((ptr, text))
@@ -1263,3 +1305,27 @@ def test_input_tools_still_converge_on_springboard(tmp_path, monkeypatch):
     assert sock.swipes, "the guard's converge unlocked with a swipe"
     assert sock.keys.count("home") == 0, "an awake screen is never woken with HOME"
     assert len(sock.taps) == 1
+
+
+def test_discover_grounds_send_action_and_call():
+    bridge = FakeBridge()
+    session = VmSession(bridge_factory=lambda: bridge)
+    assert session.send_action("menuTapped:")["error"].startswith("send-action refused")
+
+    found = session.discover()
+    assert found["controls"][0]["actions"][0]["selector"] == "menuTapped:"
+    assert found["app_delegate_actions"] == ["applicationDidBecomeActive:"]
+
+    assert session.send_action("menuTapped:")["ok"] is True
+    assert bridge.sent_actions == [("0xc0", 64)]
+    assert session.call("refreshAll")["ok"] is True
+    assert bridge.called == [("0xdelegate", "refreshAll")]
+
+
+def test_send_action_with_no_match_is_an_error_not_a_tap():
+    bridge = FakeBridge()
+    session = VmSession(bridge_factory=lambda: bridge)
+    session.discover()
+    result = session.send_action("nope:")
+    assert "no control matches" in result["error"]
+    assert bridge.sent_actions == []

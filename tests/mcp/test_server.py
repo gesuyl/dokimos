@@ -9,6 +9,11 @@ from dokimos.mcp import server
 from dokimos.mcp.session import VmSession
 
 
+def test_gray_box_tools_are_exposed():
+    names = {tool.name for tool in asyncio.run(server.mcp.list_tools())}
+    assert {"vm_discover", "vm_send_action", "vm_call"} <= names
+
+
 def test_vm_capture_exposes_a_collector_enum():
     tools = asyncio.run(server.mcp.list_tools())
     schema = next(tool.inputSchema for tool in tools if tool.name == "vm_capture")

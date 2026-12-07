@@ -40,6 +40,7 @@ from dokimos.pipeline.drive import (
 )
 from dokimos.pipeline.install import InstallAborted, InstallOutcome
 from dokimos.pipeline.snapshots import SnapshotError
+from dokimos.progress import progress
 from dokimos.report.model import CheckOutcome
 from dokimos.report.render import render_findings_json, render_report_md
 
@@ -438,6 +439,7 @@ def _static_run(
             bundle_components=bundle.components,
             archive_app_path=bundle.archive_app_path,
         )
+        progress("running static checks")
         outcomes = run_checks(checks(), ctx)
         return _write_assessment(run, manifest, ipa_path.stem, bundle, source, outcomes)
     except RunAborted:
@@ -467,7 +469,9 @@ def _full_run(
         except InstallAborted as exc:
             raise RunAborted(str(exc), diagnosis=exc.diagnosis) from exc
 
+    progress(f"full assessment: {ipa_path.name}")
     outcome = install_vm(vm_name, use_template=reuse_template)
+    progress(f"installed → {outcome.run_dir.name} (vm {outcome.vm_name})")
     try:
         return _run_installed(
             ipa_path, config, outcome, source=source, deps=deps, retry_allowed=vm_name is None
@@ -615,6 +619,7 @@ def _run_installed(
                             f"stash write failed: {write_exc}\n  flows lost: {len(partial)}\n"
                         )
 
+            progress("driving the app")
             with KeepAwake(sock) if sock is not None else nullcontext():
                 try:
                     result = drive(
@@ -703,6 +708,7 @@ def _run_installed(
                     archive_app_path=bundle.archive_app_path,
                     drive_completed=drive_completed,
                 )
+                progress("running checks")
                 outcomes = run_checks(checks(), ctx)
         finally:
             # Close the forwarded Frida listener with the guest connection.
@@ -710,6 +716,7 @@ def _run_installed(
                 frida_host.close()
             ssh.close()
 
+        progress("writing report")
         return _write_assessment(
             run, manifest, ipa_path.stem, bundle, source, outcomes, vm_name=outcome.vm_name
         )

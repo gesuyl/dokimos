@@ -22,6 +22,7 @@ from dokimos.intake.provenance import Provenance
 from dokimos.net.control import MitmController
 from dokimos.net.guest_proxy import CANARY_HOST, prepare_guest_network
 from dokimos.pipeline.steps import reconnect_ssh
+from dokimos.progress import progress
 
 
 class InstallAborted(Exception):
@@ -168,6 +169,7 @@ def _run_install(
             guest_ip = deps.resolve_guest(vm_name, run.logs)
         manifest.vm_name = vm_name
         manifest.guest_ip = guest_ip
+        progress(f"vm ready: {vm_name} at {guest_ip}")
 
         info = deps.vphone.vm_info(vm_name)
         manifest.ios_version, manifest.ios_build = info.ios_version, info.ios_build
@@ -233,6 +235,7 @@ def _run_install(
                 manifest.install_route = result.get("route")
                 if not result.get("ok"):
                     raise _abort("install failed", diagnosis=str(result.get("detail")))
+            progress(f"installed via {manifest.install_route}")
 
             # ONE shared env-layer prep callable (pipeline and MCP install
             # path consume the same one): proxy plist -> CA trust -> canary
