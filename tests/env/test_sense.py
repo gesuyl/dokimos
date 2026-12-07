@@ -475,3 +475,46 @@ def test_sense_js_layout_channel_resolves_the_live_hosting_class():
 def test_sense_js_channel_installs_self_report():
     assert "renderInstalled" in SENSE_JS and "renderError" in SENSE_JS
     assert "hostingArmed" in SENSE_JS
+
+
+def test_sb_session_reattaches_once_on_a_dead_session():
+    from dokimos.env.sense import SbSession
+
+    class FlakyRpc:
+        def __init__(self, payloads, fail):
+            self.payloads = payloads
+            self.fail = fail
+
+        def call(self, name, *args):
+            if self.fail:
+                raise RuntimeError("session is gone")
+            return self.payloads[name]
+
+    class FlakySession:
+        def __init__(self, payloads, fail):
+            self.payloads = payloads
+            self.fail = fail
+            self.closed = False
+
+        def rpc(self, src):
+            return FlakyRpc(self.payloads, self.fail)
+
+        def close(self):
+            self.closed = True
+
+    class FlakyHost:
+        def __init__(self, payloads):
+            self.payloads = payloads
+            self.attached: list[str] = []
+            self.sessions: list[FlakySession] = []
+
+        def attach(self, name):
+            self.attached.append(name)
+            session = FlakySession(self.payloads, fail=len(self.attached) == 1)
+            self.sessions.append(session)
+            return session
+
+    host = FlakyHost({"allwindows": {"scale": 3, "windows": []}})
+    assert SbSession(host).windows() == []
+    assert host.attached == ["SpringBoard", "SpringBoard"], "re-attached exactly once"
+    assert host.sessions[0].closed is True, "the dead session was dropped"

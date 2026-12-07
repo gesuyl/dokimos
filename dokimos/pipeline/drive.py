@@ -92,6 +92,10 @@ class DriveResult:
 
     flows: list[dict]
     screenshots: tuple[Path, ...]
+    # Whether the target app was actually FOREGROUND when the drive ended. The
+    # launch is verified by process marker, so a drive can "complete" with the
+    # app backgrounded; this makes that visible instead of implied.
+    foregrounded: bool = False
 
 
 def load_drive_steps(config: DokimosConfig) -> tuple[DriveStep, ...]:
@@ -322,14 +326,14 @@ def run_drive(
         run.artifact("screenshots/drive-launch.txt").write_text("\n".join(launch_lines) + "\n")
 
     def _nudge_display() -> None:
-        # Nudge the display only after launch verification has found no running app.
-        try:
-            sock.key("home")
-            time.sleep(_UNLOCK_SETTLE)
-            sock.key("home")
-            time.sleep(_UNLOCK_SETTLE)
-        except Exception:  # noqa: BLE001 — nudge is best-effort
-            pass
+        # Between launch attempts (verification found no running app): wake and
+        # UNLOCK, so a screen that locked during the launch window is recovered
+        # rather than wasting the remaining attempts (a locked launch never
+        # presents the app).
+        with suppress(Exception):  # nudge is best-effort
+            ensure_unlocked(
+                sock, run, ssh=ssh, bridge=bridge, artifact="screenshots/launch-nudge-unlock.png"
+            )
 
     def _drive_launch(*, marker: str | None, fallback: Any = None) -> None:
         try:
@@ -564,19 +568,12 @@ def run_drive(
     )
 
     # Gray-box steps resolve app-specific names; write the action map (controls'
-    # target-action pairs + the app delegate's methods) so a plan can name one.
-    # Best-effort: discovery never aborts the drive.
+    # target-action pairs, bar-button items, the view controllers' action-shaped
+    # methods, and the app delegate's) so a plan can name one. Best-effort.
     if bridge is not None and any(s.action in ("discover", "send-action", "call") for s in steps):
         try:
             run.artifact("drive/actions.json").write_text(
-                json.dumps(
-                    {
-                        "controls": bridge.controls(process=process_marker),
-                        "app_delegate_actions": bridge.app_delegate_actions(process=process_marker),
-                    },
-                    indent=2,
-                    default=str,
-                )
+                json.dumps(bridge.discover(process=process_marker), indent=2, default=str)
             )
         except Exception as exc:  # noqa: BLE001 — discovery is best-effort
             run.artifact("drive/actions.ERROR.txt").write_text(
@@ -643,11 +640,40 @@ def run_drive(
                                 "app's names may have changed since the plan was written."
                             ),
                         )
-                    events = _action_events(ctrl)
-                    bridge.send_action(str(ctrl["ptr"]), events, process=process_marker)
+                    wanted = (step.selector or "").casefold()
+                    action = next(
+                        (
+                            a
+                            for a in ctrl.get("actions", [])
+                            if str(a.get("selector", "")).casefold() == wanted
+                        ),
+                        None,
+                    )
+                    if ctrl.get("kind") == "bar-item":
+                        # A UIBarButtonItem is not a UIControl: run its action on
+                        # the (weak) target with the item as the sender.
+                        if not action or not action.get("target_ptr") or not action.get("selector"):
+                            raise DriveAborted(
+                                f"send-action: bar item {ctrl.get('label')!r} has no target/action",
+                                diagnosis=(
+                                    "The UIBarButtonItem carries no usable target/action pair; "
+                                    "target a UIControl subclass or the app/VC via `call` instead."
+                                ),
+                            )
+                        bridge.invoke_action(
+                            str(action["target_ptr"]),
+                            str(action["selector"]),
+                            str(ctrl["ptr"]),
+                            process=process_marker,
+                        )
+                        recorded = f"invoked {action['selector']} on {action.get('target')}"
+                    else:
+                        events = _action_events(ctrl)
+                        bridge.send_action(str(ctrl["ptr"]), events, process=process_marker)
+                        recorded = f"fired {ctrl.get('cls')} events={events}"
                     run.artifact(f"screenshots/drive-{index}-send-action.txt").write_text(
-                        f"send-action {step.selector!r}: fired {ctrl.get('cls')} "
-                        f"label={ctrl.get('label')!r} events={events}\n"
+                        f"send-action {step.selector!r}: {recorded} "
+                        f"(cls={ctrl.get('cls')} label={ctrl.get('label')!r})\n"
                     )
                 elif step.action == "call":
                     # Invoke a method by name on the app delegate (default) or the
@@ -733,7 +759,14 @@ def run_drive(
 
     if sense is not None:
         sense.close()
-    return DriveResult(flows=list(capture.flows()), screenshots=tuple(screenshots))
+    foregrounded = _app_frontmost()
+    frontmost = bridge.frontmost_bundle_id() if bridge is not None else None
+    run.artifact("screenshots/drive-foreground.txt").write_text(
+        f"app foregrounded at drive end: {foregrounded} (frontmost={frontmost!r})\n"
+    )
+    return DriveResult(
+        flows=list(capture.flows()), screenshots=tuple(screenshots), foregrounded=foregrounded
+    )
 
 
 def resolve_tap_element(

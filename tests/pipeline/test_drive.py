@@ -227,7 +227,7 @@ class FakeElementsSession:
             return {"found": True, "ptr": "0xappdelegate", "cls": "AppDelegate"}
         if name == "findObject":
             return {"found": True, "ptr": "0xfound", "cls": args[0], "count": 1}
-        if name in ("sendAction", "callSelector"):
+        if name in ("sendAction", "callSelector", "invokeAction"):
             self._invocations.append((name, *args))
             return {"ok": True}
         assert name == "elements"
@@ -785,8 +785,10 @@ def test_launch_verified_nudges_display_between_attempts(tmp_path):
             poll_interval=0.0,
             process_marker="VulnFixture",
         )
-    # 3 inter-attempt nudges x 2 presses, on top of the unlock loop's presses.
-    assert sock.keys.count("home") >= 6
+    # The inter-attempt nudge is now a wake+UNLOCK (not a blind HOME nudge):
+    # its swipe fired and its evidence landed.
+    assert sock.swipes, "the inter-attempt nudge unlocked the screen"
+    assert (run.root / "evidence" / "screenshots" / "launch-nudge-unlock.png").is_file()
 
 
 class KillCountingSsh(FakeSsh):
@@ -1456,6 +1458,44 @@ def test_send_action_fires_the_controls_own_action(tmp_path):
     assert actions_map["controls"][0]["actions"][0]["selector"] == "menuTapped:"
 
 
+def _bar_item() -> dict:
+    return {
+        "ptr": "0xbar",
+        "cls": "UIBarButtonItem",
+        "kind": "bar-item",
+        "label": "Menu",
+        "frame": None,
+        "hidden": False,
+        "actions": [
+            {
+                "target": "ViewController",
+                "target_ptr": "0xvc",
+                "selector": "menuTapped:",
+                "events": 0,
+            }
+        ],
+    }
+
+
+def test_send_action_invokes_a_bar_item_target_action(tmp_path):
+    """A UIBarButtonItem is not a UIControl: its target's action runs with the
+    item as sender (the DVIA hamburger case)."""
+    host = FakeElementHost(controls=[_bar_item()])
+    run = RunStore(base_dir=tmp_path / "runs").create("t")
+    run_drive(
+        FakeSsh(),
+        FakeSock([_button_frame()]),
+        FakeMitm(),
+        "com.dokimos.fixture",
+        (DriveStep("send-action", selector="menuTapped:"),),
+        run,
+        poll_interval=0.0,
+        process_marker="VulnFixture",
+        frida=host,
+    )
+    assert ("invokeAction", "0xvc", "menuTapped:", "0xbar") in host.invocations
+
+
 def test_send_action_with_no_match_aborts(tmp_path):
     run = RunStore(base_dir=tmp_path / "runs").create("t")
     with pytest.raises(DriveAborted) as exc:
@@ -1505,6 +1545,24 @@ def test_call_resolves_a_class_instance(tmp_path):
         frida=host,
     )
     assert ("callSelector", "0xfound", "reload") in host.invocations
+
+
+def test_drive_records_the_foreground_state(tmp_path):
+    run = RunStore(base_dir=tmp_path / "runs").create("t")
+    result = run_drive(
+        FakeSsh(),
+        FakeSock([_button_frame()]),
+        FakeMitm(),
+        "com.dokimos.fixture",
+        (DriveStep("screenshot"),),
+        run,
+        poll_interval=0.0,
+        process_marker="VulnFixture",
+        frida=FakeElementHost(),  # frontmost == com.dokimos.fixture
+    )
+    assert result.foregrounded is True
+    note = (run.root / "evidence" / "screenshots" / "drive-foreground.txt").read_text()
+    assert "foregrounded at drive end: True" in note
 
 
 def test_discover_step_writes_the_action_map(tmp_path):

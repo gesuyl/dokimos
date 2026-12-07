@@ -313,6 +313,100 @@ function toPixels(frame) {
   return { x: frame.x * pixScale, y: frame.y * pixScale,
            w: frame.w * pixScale, h: frame.h * pixScale };
 }
+// UIBarButtonItems live on a view controller's navigationItem, NOT in the view
+// tree — DVIA's hamburger is one. Read target/action so send-action can fire it.
+function barItemEntry(item) {
+  let action = null, target = null;
+  try {
+    const s = msg_p2(item, sel('action'));
+    if (s && !s.isNull()) {
+      const nm = sel_getName(s);
+      if (!nm.isNull()) action = nm.readCString();
+    }
+  } catch (e) {}
+  try { target = msg_p2(item, sel('target')); } catch (e) {}
+  const hasTarget = target && !target.isNull();
+  return {
+    ptr: item.toString(), cls: classNameOf(item), kind: 'bar-item',
+    label: labelOf(item), frame: null, hidden: hiddenOf(item),
+    actions: action ? [{ selector: action, target: hasTarget ? classNameOf(target) : null,
+                         target_ptr: hasTarget ? target.toString() : null, events: 0 }] : [],
+  };
+}
+function collectBarItems(root, out, budget) {
+  const stack = [root];
+  let guard = 0;
+  while (stack.length && out.length < budget && guard < 20000) {
+    guard++;
+    const vc = stack.pop();
+    if (!vc || vc.isNull()) continue;
+    try {
+      const ni = msg_p2(vc, sel('navigationItem'));
+      if (ni && !ni.isNull()) {
+        for (const key of ['leftBarButtonItem', 'rightBarButtonItem', 'backBarButtonItem']) {
+          try {
+            const it = msg_p2(ni, sel(key));
+            if (it && !it.isNull()) out.push(barItemEntry(it));
+          } catch (e) {}
+        }
+        for (const key of ['leftBarButtonItems', 'rightBarButtonItems']) {
+          try {
+            const arr = msg_p2(ni, sel(key));
+            if (arr && !arr.isNull()) {
+              const n = Math.min(countOf(arr), 20);
+              for (let i = 0; i < n; i++) out.push(barItemEntry(atOf(arr, i)));
+            }
+          } catch (e) {}
+        }
+      }
+    } catch (e) {}
+    for (const key of ['childViewControllers', 'viewControllers']) {
+      try {
+        const kids = msg_p2(vc, sel(key));
+        if (kids && !kids.isNull()) {
+          const n = Math.min(countOf(kids), 40);
+          for (let i = 0; i < n; i++) stack.push(atOf(kids, i));
+        }
+      } catch (e) {}
+    }
+  }
+}
+// A one-argument selector that looks like an action handler (not a setter/init).
+function actionShaped(name) {
+  if (name.indexOf(':') === -1 || name.indexOf(':') !== name.lastIndexOf(':')) return false;
+  const re = /^(set|init|is|has|add|remove|insert|encode|decode|copy|mutable|application|view)/;
+  return !re.test(name);
+}
+function controllerMethods(className) {
+  const methods = methodNamesOf(objc_getClass(Memory.allocUtf8String(className)));
+  const seen = {}; const out = [];
+  for (const m of methods) { if (actionShaped(m) && !seen[m]) { seen[m] = 1; out.push(m); } }
+  return out;
+}
+function collectControllers(root, out, budget) {
+  const stack = [root];
+  const seen = {};
+  let guard = 0;
+  while (stack.length && out.length < budget && guard < 20000) {
+    guard++;
+    const vc = stack.pop();
+    if (!vc || vc.isNull()) continue;
+    const cls = classNameOf(vc);
+    if (cls && !seen[cls]) {
+      seen[cls] = 1;
+      out.push({ cls: cls, actions: controllerMethods(cls) });
+    }
+    for (const key of ['childViewControllers', 'viewControllers']) {
+      try {
+        const kids = msg_p2(vc, sel(key));
+        if (kids && !kids.isNull()) {
+          const n = Math.min(countOf(kids), 40);
+          for (let i = 0; i < n; i++) stack.push(atOf(kids, i));
+        }
+      } catch (e) {}
+    }
+  }
+}
 
 rpc.exports = {
   // Action map for discovery: every control's target-action pairs (label optional)
@@ -321,10 +415,20 @@ rpc.exports = {
     if (initError !== null) return { error: initError };
     pixScale = screenScale();
     const out = [];
+    const controllers = [];
     const win = keyWindow();
-    if (win !== null) collectControls(win, out, 200);
+    if (win !== null) {
+      collectControls(win, out, 200);
+      try {
+        const root = msg_p2(win, sel('rootViewController'));
+        if (root && !root.isNull()) {
+          collectBarItems(root, out, 100);
+          collectControllers(root, controllers, 50);
+        }
+      } catch (e) {}
+    }
     for (const c of out) c.frame = toPixels(c.frame);
-    return { window: classNameOf(win), controls: out };
+    return { window: classNameOf(win), controls: out, view_controllers: controllers };
   },
   appDelegateActions: function () {
     if (initError !== null) return { error: initError };
@@ -359,8 +463,21 @@ rpc.exports = {
     const buf = Memory.alloc(8);
     buf.writeU64(Number(events));
     msgArg(inv, sel('setArgument:atIndex:'), buf, 2);
+    // waitUntilDone:NO — a blocking action (a modal/sheet) must not wedge the
+    // RPC worker; the run loop retains the invocation and runs it on the main
+    // thread. The drive's next step observes the effect.
     msgMain4(inv, sel('performSelectorOnMainThread:withObject:waitUntilDone:'),
-        sel('invoke'), NULL, 1);
+        sel('invoke'), NULL, 0);
+    return { ok: true };
+  },
+  // Fire a target-action pair (bar-button items, menu actions) — the target's
+  // action method runs on the main thread with the sender as its argument.
+  invokeAction: function (targetPtr, selectorName, senderPtr) {
+    if (initError !== null) return { error: initError };
+    const t = ptr(targetPtr);
+    const sender = (senderPtr === null || senderPtr === undefined) ? NULL : ptr(senderPtr);
+    msgMain4(t, sel('performSelectorOnMainThread:withObject:waitUntilDone:'),
+        sel(selectorName), sender, 0);
     return { ok: true };
   },
   callSelector: function (ptrHex, selectorName) {
@@ -777,6 +894,24 @@ class ElementBridge:
         if not hits:
             hits = [c for c in controls if str(c.get("label") or "").casefold() == wanted]
         return hits[index] if 0 <= index < len(hits) else None
+
+    def discover(self, *, process: str | None = None) -> dict:
+        """The full action map: controls + bar-button items (target-action),
+        the on-screen view controllers' action-shaped methods, and the app
+        delegate's methods."""
+        payload = self._call("controls", process=process)
+        return {
+            "controls": payload.get("controls") or [],
+            "view_controllers": payload.get("view_controllers") or [],
+            "app_delegate_actions": self.app_delegate_actions(process=process),
+        }
+
+    def invoke_action(
+        self, target_ptr: str, selector: str, sender_ptr: str | None, *, process: str | None = None
+    ) -> dict:
+        """Invoke a target-action pair (bar-button items): `selector` runs on
+        the target with the sender as its argument (main thread)."""
+        return self._call("invokeAction", target_ptr, selector, sender_ptr, process=process)
 
 
 # Read the current lock state with notifyutil -g. A change subscription can stay silent while the

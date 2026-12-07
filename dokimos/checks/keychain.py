@@ -68,16 +68,25 @@ function cfStrToJs(cf) {
     if (cf.isNull()) return null;
     // Guard the read: CFStringGetCString can make CoreFoundation abort on a
     // non-CFString value (an item's account/service can legitimately be a
-    // CFData on some apps). Frida turns that abort into a catchable error, so
-    // a single odd attribute degrades to null instead of killing the whole
-    // enumeration.
+    // CFData on some apps). Frida turns that abort into a catchable error, so a
+    // single odd attribute degrades instead of killing the whole enumeration.
     try {
         const cap = 1024;
         const buf = Memory.alloc(cap);
-        return CFStringGetCString(cf, buf, cap, _CF_UTF8) ? buf.readCString() : null;
-    } catch (e) {
-        return null;
-    }
+        if (CFStringGetCString(cf, buf, cap, _CF_UTF8)) return buf.readCString();
+    } catch (e) { /* not a CFString */ }
+    // Not a string — try a CFData (a binary account blob) and return a hex
+    // preview rather than dropping it to null.
+    try {
+        const len = CFDataGetLength(cf);
+        if (len > 0 && len <= 4096) {
+            const bytes = CFDataGetBytePtr(cf);
+            let s = '0x';
+            for (let b = 0; b < len; b++) s += ('0' + bytes.add(b).readU8().toString(16)).slice(-2);
+            return s;
+        }
+    } catch (e) { /* not data either */ }
+    return null;
 }
 
 function dictSet(dict, key, value) { CFDictSetValue(dict, key, value); }

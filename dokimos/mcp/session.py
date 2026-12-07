@@ -579,10 +579,7 @@ class VmSession:
         refused = self._budget_refused()
         if refused:
             return refused
-        response = {
-            "controls": self.bridge().controls(),
-            "app_delegate_actions": self.bridge().app_delegate_actions(),
-        }
+        response = self.bridge().discover()
         self._discovered = True
         self._usage["reads"] += 1
         return response

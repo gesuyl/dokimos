@@ -500,6 +500,18 @@ class SbSession:
         self._session = self._host.attach("SpringBoard")
         return self._session
 
+    def _call(self, export: str, js: str = ELEMENTS_JS) -> Any:
+        """One RPC over the persistent session, re-attaching ONCE if the session
+        died — the alert channel is best-effort, but a stale attach should not
+        fail it on every call (the recurring `drive-alert.ERROR.txt`)."""
+        try:
+            return self._ensure().rpc(js).call(export)
+        except Exception:  # noqa: BLE001 — drop the dead session and retry fresh
+            with contextlib.suppress(Exception):
+                self._session.close()
+            self._session = None
+            return self._ensure().rpc(js).call(export)
+
     def windows(self, process: str = "SpringBoard") -> list[tuple[str | None, list[Element]]]:
         """ElementBridge.windows()-shaped read over the PERSISTENT session —
         the drive's alert channel (no per-call attach). The session IS
@@ -510,7 +522,7 @@ class SbSession:
                 diagnosis="The sensing layer's persistent session is attached to "
                 "SpringBoard only; use ElementBridge for other processes.",
             )
-        payload = self._ensure().rpc(ELEMENTS_JS).call("allwindows")
+        payload = self._call("allwindows")
         return [
             (
                 window.get("window"),
@@ -524,7 +536,7 @@ class SbSession:
 
     def events(self) -> list[dict]:
         try:
-            return list(self._ensure().rpc(SB_EVENTS_JS).call("events"))
+            return list(self._call("events", SB_EVENTS_JS))
         except Exception:  # noqa: BLE001 — the tail is evidence, never a gate
             return []
 

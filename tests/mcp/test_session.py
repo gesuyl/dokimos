@@ -84,6 +84,13 @@ class FakeBridge:
     def controls(self, *, process=None):
         return list(self._controls)
 
+    def discover(self, *, process=None):
+        return {
+            "controls": self.controls(),
+            "view_controllers": [],
+            "app_delegate_actions": self.app_delegate_actions(),
+        }
+
     def app_delegate_actions(self, *, process=None):
         return list(self.delegate_actions)
 
