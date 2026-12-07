@@ -45,6 +45,8 @@ _FOREGROUND_TIMEOUT = 90.0
 _REACTIVITY_WINDOW = 12.0
 # Allow socket input to become ready after SSH connects.
 _UNLOCK_BUDGET = 15.0
+# Bounded wait for the app to foreground before the action-map discovery.
+_DISCOVER_SETTLE = 15.0
 
 # Button candidates are measured in guest pixels.
 _BUTTON_HEIGHT_BAND = (90.0, 240.0)
@@ -571,6 +573,11 @@ def run_drive(
     # target-action pairs, bar-button items, the view controllers' action-shaped
     # methods, and the app delegate's) so a plan can name one. Best-effort.
     if bridge is not None and any(s.action in ("discover", "send-action", "call") for s in steps):
+        # A just-launched UI can still be loading — wait (bounded) for the app to
+        # be foreground before mapping, else the map comes back empty.
+        deadline = time.monotonic() + _DISCOVER_SETTLE
+        while time.monotonic() < deadline and not _app_frontmost():
+            time.sleep(1.0)
         try:
             run.artifact("drive/actions.json").write_text(
                 json.dumps(bridge.discover(process=process_marker), indent=2, default=str)

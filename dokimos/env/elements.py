@@ -283,15 +283,23 @@ function appDelegate() {
   const d = msg_p2(app, sel('delegate'));
   return (d && !d.isNull()) ? d : null;
 }
+function isSystemClass(name) {
+  const re = /^(UI|NS|_|WK|CA|CK|Swift|__|XPC|BS|FB|SB|AV|CN|FM|PE|IM|MF|MSV|NU|EF|CPL|TPS|AMS|EK)/;
+  return re.test(name) || name.indexOf('WebKit') === 0 || name.indexOf('Core') === 0;
+}
 function methodNamesOf(cls) {
-  // Walk the whole class hierarchy (own + inherited), not just the class's own
-  // methods — a handler defined on a base class must still be discoverable.
+  // The class's own methods plus any non-system superclasses (the app's own base
+  // classes), STOPPING at the UIKit/Foundation boundary — walking on into
+  // NSObject yields thousands of private UIKit selectors that bury the app's
+  // real handlers (menuTapped: was lost under ~1250 of them).
   const out = [];
   let c = cls;
   let guard = 0;
-  const empty = ptr(0);
-  while (c && !c.isNull() && c.toString() !== empty.toString() && guard < 64) {
+  while (c && !c.isNull() && guard < 16) {
     guard++;
+    let name = null;
+    try { name = class_getName(c).readCString(); } catch (e) {}
+    if (!name || isSystemClass(name)) break;
     const countPtr = Memory.alloc(4);
     const methods = class_copyMethodList(c, countPtr);
     if (!methods.isNull()) {
@@ -299,8 +307,8 @@ function methodNamesOf(cls) {
         const n = countPtr.readU32();
         for (let i = 0; i < n; i++) {
           const m = methods.add(i * Process.pointerSize).readPointer();
-          const name = sel_getName(method_getName(m));
-          if (!name.isNull()) out.push(name.readCString());
+          const s = sel_getName(method_getName(m));
+          if (!s.isNull()) out.push(s.readCString());
         }
       } finally { libc_free(methods); }
     }
@@ -371,16 +379,24 @@ function collectBarItems(root, out, budget) {
     }
   }
 }
-// A one-argument selector that looks like an action handler (not a setter/init).
+// A one-argument selector that looks like an action handler (not a private,
+// setter, lifecycle, or other system method).
 function actionShaped(name) {
+  if (name.charAt(0) === '_') return false;
   if (name.indexOf(':') === -1 || name.indexOf(':') !== name.lastIndexOf(':')) return false;
-  const re = /^(set|init|is|has|add|remove|insert|encode|decode|copy|mutable|application|view)/;
+  const re =
+    /^(set|init|is|has|add|remove|insert|encode|decode|copy|mutable|application|view|will|did|should|can|perform|observe|prepare|update|present|dismiss|load|layout)/;
   return !re.test(name);
 }
 function controllerMethods(className) {
   const methods = methodNamesOf(objc_getClass(Memory.allocUtf8String(className)));
   const seen = {}; const out = [];
-  for (const m of methods) { if (actionShaped(m) && !seen[m]) { seen[m] = 1; out.push(m); } }
+  for (const m of methods) {
+    if (actionShaped(m) && !seen[m]) {
+      seen[m] = 1; out.push(m);
+      if (out.length >= 40) break;
+    }
+  }
   return out;
 }
 function collectControllers(root, out, budget) {
