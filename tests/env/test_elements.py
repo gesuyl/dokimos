@@ -672,3 +672,8 @@ def test_elements_js_carries_the_swiftui_accessibility_walk():
     assert "accessibilityElementAtIndex:" in ELEMENTS_JS
     # a11y leaves are not views — their frame comes from accessibilityFrame
     assert "accessibilityFrame" in ELEMENTS_JS
+    # the lazy-tree retry must NOT be gated on the first read: the same race
+    # recurs after every navigation (live: a tab switch returned scaffolding,
+    # and a single-read `tap-element` never recovered)
+    assert "looksHollow" in ELEMENTS_JS
+    assert "unmet" in ELEMENTS_JS

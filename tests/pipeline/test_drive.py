@@ -29,6 +29,8 @@ def _fast_drive_delays(monkeypatch):
     monkeypatch.setattr(guest_mod, "_LAUNCH_BACKOFFS", (0.0, 0.0, 0.0, 0.0))
     monkeypatch.setattr(drive, "_UNLOCK_BUDGET", 0.2)
     monkeypatch.setattr(drive, "_REACTIVITY_WINDOW", 0.3)
+    monkeypatch.setattr(drive, "_TAP_ELEMENT_BUDGET", 0.05)
+    monkeypatch.setattr(drive, "_TAP_ELEMENT_POLL", 0.01)
 
 
 def _button_frame() -> bytes:
@@ -1869,3 +1871,86 @@ def test_stream_app_attach_retries_until_launch(tmp_path):
         guest_state_mode="stream",
     )
     assert result.foregrounded is True
+
+
+# --- tap-element read retry (the transient-scaffolding race) -----------------
+
+
+def _scaffold_rows():
+    """The UIKit-only first-read shape: no accessibility labels."""
+    return [
+        {
+            "label": None,
+            "cls": cls,
+            "frame": {"x": 0.0, "y": 0.0, "w": 1290.0, "h": 2796.0},
+            "depth": 0,
+            "hidden": False,
+        }
+        for cls in (
+            "UIWindow",
+            "UITransitionView",
+            "UIDropShadowView",
+            "_TtGC7SwiftUI14_UIHostingView",
+        )
+    ]
+
+
+class FlapSession(FakeElementsSession):
+    """Serves scaffolding for its first `elements` read(s), then the real rows —
+    the transient post-navigation race a single read loses."""
+
+    def __init__(self, *args, blank_first=1, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._blank = blank_first
+
+    def call(self, name, *args):
+        if name == "elements" and self._blank > 0:
+            self._blank -= 1
+            return {"window": "UIWindow", "elements": _scaffold_rows()}
+        return super().call(name, *args)
+
+
+class FlappingHost(FakeElementHost):
+    def __init__(self, *, blank_first=1, **kwargs):
+        super().__init__(**kwargs)
+        self._blank_first = blank_first
+
+    def attach(self, name):
+        return FlapSession(
+            self._rows,
+            self._read_error,
+            self._status_fn,
+            controls=self._controls,
+            delegate_actions=self._delegate_actions,
+            invocations=self.invocations,
+            blank_first=self._blank_first,
+        )
+
+
+def test_tap_element_retries_through_a_scaffolding_read(tmp_path):
+    sock = FakeSock([_button_frame()])
+    run = RunStore(base_dir=tmp_path / "runs").create("t")
+    run_drive(
+        FakeSsh(),
+        sock,
+        FakeMitm(),
+        "com.dokimos.fixture",
+        (DriveStep("tap-element", selector="Login"),),
+        run,
+        poll_interval=0.0,
+        process_marker="VulnFixture",
+        frida=FlappingHost(blank_first=2),
+    )
+    assert sock.taps == [(600.0, 1146.0)], "the retry taps once the label appears"
+
+
+def test_resolve_tap_element_aborts_when_the_label_never_appears(tmp_path):
+    from dokimos.env.elements import ElementBridge
+
+    sock = FakeSock([_blank()])
+    with pytest.raises(DriveAborted) as exc:
+        drive.resolve_tap_element(
+            ElementBridge(FlappingHost(blank_first=99)), selector="Login", sock=sock
+        )
+    assert "within" in str(exc.value)
+    assert sock.taps == [], "no tap when the label never resolves"

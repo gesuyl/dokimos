@@ -423,7 +423,7 @@ def test_drive_abort_skips_dynamic_checks_and_records_inspection_guidance(tmp_pa
     status = data["manifest"]["drive_status"]
     assert status.startswith("aborted:") and "Inspect the VM window" in status
     assert status.endswith("…"), "truncation must be labeled, never silent"
-    assert len(status) <= 212  # "aborted: " + 200 chars + ellipsis
+    assert len(status) <= 292  # "aborted: " + the step + 280 chars + ellipsis
     report = outcome.report_path.read_text()
     assert "aborted:" in report and "Inspect the VM window" in report
 

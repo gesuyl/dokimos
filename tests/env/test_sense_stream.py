@@ -284,7 +284,11 @@ def test_stream_js_guards():
     # existence-check discipline (the forwarding-stub rule) before Interceptor.attach
     assert "class_getInstanceMethod" in STREAM_JS
     assert "method_getImplementation" in STREAM_JS
-    assert "_accessibilityElementsAndContainersDescendingFromViews" in STREAM_JS
+    # read readiness through the ELEMENTS_JS container walk, not the chisel
+    assert "accessibilityElements" in STREAM_JS
+    assert "accessibilityElementCount" in STREAM_JS
+    assert "_AXSSetAutomationEnabled" in STREAM_JS
+    assert "_accessibilityElementsAndContainersDescendingFromViews" not in STREAM_JS
 
 
 def test_lock_js_guards():

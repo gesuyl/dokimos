@@ -57,6 +57,12 @@ _BUTTON_HEIGHT_BAND = (90.0, 240.0)
 # excluded: it owns its own screen-waiting via its mid-poll relaunch recovery.
 _FOREGROUND_GATED_TAPS = ("tap", "tap-element")
 
+# A tap-element's label can be transiently absent right after a launch OR a
+# navigation (the SwiftUI accessibility tree is scaffolding for a moment): the
+# read is retried within this budget before the step gives up.
+_TAP_ELEMENT_BUDGET = 12.0
+_TAP_ELEMENT_POLL = 0.5
+
 _AMBIGUOUS_PREFIX = "UI parse ambiguous. Inspect the VM window and saved frames"
 
 DEFAULT_DRIVE_PLAN: tuple[DriveStep, ...] = (
@@ -838,9 +844,20 @@ def run_drive(
 
 
 def resolve_tap_element(
-    bridge: Any, selector: str | None, sock: Any, *, process: str | None = None
+    bridge: Any,
+    selector: str | None,
+    sock: Any,
+    *,
+    process: str | None = None,
+    budget: float = _TAP_ELEMENT_BUDGET,
+    poll: float = _TAP_ELEMENT_POLL,
 ) -> None:
-    """Resolve `selector` to a tappable element and tap its frame center."""
+    """Resolve `selector` to a tappable element and tap its frame center.
+
+    The read is RETRIED (bounded): a label can be transiently absent right after
+    a launch OR a navigation, so a SINGLE read races the same way at every step —
+    not only the first (which the readiness gate covers).
+    """
     if not selector:
         raise DriveAborted(
             "tap-element step without a selector",
@@ -849,19 +866,28 @@ def resolve_tap_element(
                 "(the accessibility label of the element to tap)"
             ),
         )
-    hit = bridge.tappable(selector, process=process)
-    if hit is None:
-        read = _safe_elements(bridge)
-        raise DriveAborted(
-            f"no tappable element labelled {selector!r}",
-            diagnosis=(
-                "A case-insensitive label match over a fresh element read found "
-                f"nothing (absent or hidden). Elements read: {_describe_elements(read)}. "
-                "No tap was sent — the VM window and a screenshot show the live screen."
-            ),
-        )
-    x, y, w, h = hit.frame
-    sock.tap(x + w / 2, y + h / 2)
+    deadline = time.monotonic() + budget
+    while True:
+        try:
+            hit = bridge.tappable(selector, process=process)
+        except Exception:  # noqa: BLE001 — a failed read is distrust input, not a crash
+            hit = None
+        if hit is not None:
+            x, y, w, h = hit.frame
+            sock.tap(x + w / 2, y + h / 2)
+            return
+        if time.monotonic() >= deadline:
+            read = _safe_elements(bridge, process=process)
+            raise DriveAborted(
+                f"no tappable element labelled {selector!r} within {budget:g}s",
+                diagnosis=(
+                    "A case-insensitive label match over repeated element reads found "
+                    f"nothing (absent or hidden) within {budget:g}s. Elements read: "
+                    f"{_describe_elements(read)}. No tap was sent — the VM window and a "
+                    "screenshot show the live screen."
+                ),
+            )
+        time.sleep(poll)
 
 
 def _button_like(elements: list[Element]) -> Element | None:
@@ -1114,10 +1140,10 @@ def _screenshot_step(sock: Any, run: RunDir, index: int) -> Path:
         return error
 
 
-def _safe_elements(bridge: Any) -> list[Element]:
+def _safe_elements(bridge: Any, *, process: str | None = None) -> list[Element]:
     """A best-effort element read for abort diagnoses; empty when it fails."""
     try:
-        return list(bridge.elements())
+        return list(bridge.elements(process=process))
     except Exception:  # noqa: BLE001 — the read failing is itself triage facts
         return []
 

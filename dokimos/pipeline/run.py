@@ -604,7 +604,13 @@ def _run_installed(
                 if getattr(exc, "app_verified", False):
                     capabilities.add(CAP_APP)
                 d = exc.diagnosis
-                manifest.drive_status = f"aborted: {d[:200]}…" if len(d) > 200 else f"aborted: {d}"
+                # The message names the step (e.g. the missing label); the
+                # diagnosis explains it. Keep both — the selector is lost if
+                # only the diagnosis is recorded.
+                detail = f"{exc} — {d}" if d else str(exc)
+                manifest.drive_status = (
+                    f"aborted: {detail[:280]}…" if len(detail) > 280 else f"aborted: {detail}"
+                )
                 partial = exc.flows
                 if partial:
                     drive_flows = partial

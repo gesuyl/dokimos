@@ -751,26 +751,95 @@ function keyWindow() {
   }
   return windows.length ? windows[windows.length - 1] : null;
 }
-function chiselAx(win) {
-  // chisel fa11y recipe (same as SENSE_JS): ask UIKit's own AX machinery.
-  const selAx = '_accessibilityElementsAndContainersDescendingFromViews:options:sorted:';
-  if (!responds(win, selAx)) return null;
-  const arr = msg_p2(clsOf('NSArray'), sel('array'));
-  const views = msg_p3(arr, sel('arrayByAddingObject:'), win);
-  const msgAx = new NativeFunction(Module.getGlobalExportByName('objc_msgSend'),
-      'pointer', ['pointer', 'pointer', 'pointer', 'uint64', 'char']);
-  return msgAx(win, sel(selAx), views, 0, 0);
+// --- accessibility readiness -------------------------------------------------
+// Reuse the ELEMENTS_JS seam (the one that actually sees SwiftUI labels), NOT
+// the chisel recipe: the chisel returns nil for the SwiftUI tree
+// (live-confirmed), while the UIAccessibilityContainer walk
+// (`accessibilityElements` / `accessibilityElementCount`) exposes it. The
+// automation flag must be on for the tree to materialise at all.
+let axEnabled = false;
+function enableAppAccessibility() {
+  if (axEnabled) return;
+  axEnabled = true;
+  try {
+    const lib = Module.load('/usr/lib/libAccessibility.dylib');
+    const names = ['_AXSApplicationAccessibilitySetEnabled', '_AXSSetAutomationEnabled',
+                   '_AXSSetAccessibilityEnabled'];
+    for (let i = 0; i < names.length; i++) {
+      try {
+        const p = lib.getExportByName(names[i]);
+        if (p) new NativeFunction(p, 'void', ['int'])(1);
+      } catch (e) {}
+    }
+  } catch (e) {}
 }
-function labelledCount() {
+function labelOf(v) {
+  try {
+    const a = msg_p2(v, sel('accessibilityLabel'));
+    if (!a.isNull()) { const s = cfStrToJs(a); if (s !== null && s.length > 0) return s; }
+  } catch (e) {}
+  try {
+    if (responds(v, 'text')) {
+      const s = cfStrToJs(msg_p2(v, sel('text')));
+      if (s !== null && s.length > 0) return s;
+    }
+  } catch (e) {}
+  try {
+    if (responds(v, 'placeholder')) {
+      const s = cfStrToJs(msg_p2(v, sel('placeholder')));
+      if (s !== null && s.length > 0) return s;
+    }
+  } catch (e) {}
+  return null;
+}
+function hiddenOf(v) { try { return !!msg_b2(v, sel('isHidden')); } catch (e) { return false; } }
+function axChildrenOf(v) {
+  try {
+    if (responds(v, 'accessibilityElementsHidden')
+        && msg_b2(v, sel('accessibilityElementsHidden'))) return null;
+  } catch (e) {}
+  try {
+    if (responds(v, 'accessibilityElements')) {
+      const els = msg_p2(v, sel('accessibilityElements'));
+      if (els && !els.isNull()) {
+        const n = countOf(els);
+        if (n > 0) { const a = []; for (let i = 0; i < n; i++) a.push(atOf(els, i)); return a; }
+      }
+    }
+  } catch (e) {}
+  try {
+    if (responds(v, 'accessibilityElementCount')) {
+      const n = Number(msg_l2(v, sel('accessibilityElementCount')));
+      if (n > 0 && n < 100000) {
+        const a = [];
+        for (let i = 0; i < n; i++) a.push(msg_p3(v, sel('accessibilityElementAtIndex:'), ptr(i)));
+        return a;
+      }
+    }
+  } catch (e) {}
+  return null;
+}
+// Count labelled, visible nodes in the key window — the readiness unit. Bounded
+// so a pathological tree never wedges the sensor.
+function countLabels() {
   const win = keyWindow();
   if (win === null) return 0;
-  const els = chiselAx(win);
-  if (els === null || els.isNull()) return 0;
-  const n = Math.min(countOf(els), 200);
   let labelled = 0;
-  for (let i = 0; i < n; i++) {
-    const l = cfStrToJs(msg_p2(atOf(els, i), sel('accessibilityLabel')));
-    if (l !== null && l.length > 0) labelled++;
+  const stack = [win];
+  let guard = 0;
+  while (stack.length && guard < 4000) {
+    guard++;
+    const v = stack.pop();
+    if (v === null || v.isNull()) continue;
+    if (labelOf(v) !== null && !hiddenOf(v)) labelled++;
+    const axels = axChildrenOf(v);
+    if (axels !== null) { for (let i = 0; i < axels.length; i++) stack.push(axels[i]); continue; }
+    let subs = null;
+    try { subs = msg_p2(v, sel('subviews')); } catch (e) {}
+    if (subs && !subs.isNull()) {
+      const n = Math.min(countOf(subs), 80);
+      for (let i = 0; i < n; i++) stack.push(atOf(subs, i));
+    }
   }
   return labelled;
 }
@@ -779,7 +848,8 @@ function labelledCount() {
 // (never inside a layout hook, which would be re-entrant), and send() ONCE.
 function checkReady() {
   if (initError !== null || state.treeReady) return;
-  const labels = labelledCount();
+  enableAppAccessibility();
+  const labels = countLabels();
   if (labels > 0) {
     state.treeReady = true;
     state.active = true;

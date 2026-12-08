@@ -182,13 +182,23 @@ function hasA11yNodes(out) {
   return false;
 }
 // Flipping the automation flag loads the .axbundle plugins ASYNCHRONOUSLY on the
-// main queue; the very first read in a fresh process can race that and see only
-// the UIKit scaffolding. Retry briefly (the tree materialises on the container
-// getter) so the first read is not silently empty.
+// main queue; a read can race that and see only the UIKit scaffolding. Retry
+// briefly so a read is not silently empty — on the FIRST read AND on every read
+// that comes back hollow (the same race recurs after each navigation).
+// The SwiftUI shell: a hosting view present but no accessibility node yet.
+function looksHollow(out) {
+  let hosting = false;
+  for (let i = 0; i < out.length; i++) {
+    const c = out[i].cls;
+    if (c && c.indexOf('AccessibilityNode') >= 0) return false;
+    if (c && c.indexOf('UIHostingView') >= 0) hosting = true;
+  }
+  return hosting;
+}
 function walkWhenReady(win, out, budget, first) {
   walk(win, 0, 0, 0, out, budget);
-  if (!first) return;
-  for (let i = 0; i < 8 && !hasA11yNodes(out); i++) {
+  const unmet = function () { return first ? !hasA11yNodes(out) : looksHollow(out); };
+  for (let i = 0; i < 8 && unmet(); i++) {
     Thread.sleep(0.25);
     out.length = 0;
     walk(win, 0, 0, 0, out, budget);
