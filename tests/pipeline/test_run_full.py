@@ -315,6 +315,45 @@ def test_full_run_confirms_dynamic_checks_over_real_check_modules(tmp_path, monk
     assert requests == DRIVE_FLOWS[1:]
 
 
+def test_full_run_records_the_guest_state_source_and_event_timeline(tmp_path, monkeypatch):
+    """Under the push stream the run records which source backed the drive and
+    appends each accepted event to evidence/sensing/events.jsonl."""
+    _hermetic(monkeypatch, tmp_path)
+
+    def streaming_drive(
+        ssh, sock, mitm, bundle_id, steps, run, *, sense_state=None, event_sink=None, **kwargs
+    ):
+        if sense_state is not None:
+            sense_state["guest_state"] = "stream"
+        if event_sink is not None:
+            from dokimos.env.sense import GuestEvent
+
+            event_sink(
+                GuestEvent(
+                    kind="tree_ready",
+                    t_guest=1.0,
+                    t_host=2.0,
+                    data={"type": "tree_ready", "labels": 3},
+                )
+            )
+        return DriveResult(flows=list(DRIVE_FLOWS), screenshots=())
+
+    outcome = run_assessment(
+        make_ipa(tmp_path),
+        DokimosConfig(guest_state="stream"),
+        deps=build_deps(drive=streaming_drive),
+    )
+    manifest = json.loads(outcome.manifest_path.read_text())
+    assert manifest["guest_state"] == "stream"
+
+    lines = (outcome.run_dir / "evidence" / "sensing" / "events.jsonl").read_text().splitlines()
+    assert len(lines) == 1
+    event = json.loads(lines[0])
+    assert event["kind"] == "tree_ready"
+    assert event["t_guest"] == 1.0 and event["t_host"] == 2.0
+    assert event["data"]["labels"] == 3
+
+
 def test_full_run_flushes_preferences_before_the_after_snapshot(tmp_path, monkeypatch):
     """The after snapshot must read the plist AFTER cfprefsd is asked to flush:
     the before snapshot runs first, then the flush, then the after snapshot."""

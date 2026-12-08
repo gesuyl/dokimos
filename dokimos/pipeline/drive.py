@@ -126,12 +126,14 @@ def ensure_unlocked(
     settle: float | None = None,
     max_presses: int = 4,
     artifact: str = "screenshots/post-unlock.png",
+    probe: Any = None,
 ) -> Path:
     """Wake and unlock the guest with bounded input, checking the lock probe."""
     wait = _UNLOCK_SETTLE if settle is None else settle
     path = run.artifact(artifact)
     base = path.with_suffix("")
-    probe = _lock_probe(ssh)
+    # A streamed lock probe arrives already built; otherwise probe the guest.
+    probe = probe if probe is not None else _lock_probe(ssh)
 
     def _converged() -> bool:
         try:
@@ -272,6 +274,9 @@ def run_drive(
     frida: Any = None,
     sudo_password: str | None = None,
     app_state: dict | None = None,
+    guest_state_mode: str = "poll",
+    sense_state: dict | None = None,
+    event_sink: Any = None,
 ) -> DriveResult:
     if not process_marker:
         raise ValueError(
@@ -280,9 +285,27 @@ def run_drive(
         )
     # One sensing layer per run: the persistent SB session (alerts +
     # event tail) and the app's mechanism channels, over the SAME frida host
-    # the checks get — one forward, one lifecycle.
-    sense = SenseLayer(frida, ssh) if frida is not None else None
+    # the checks get — one forward, one lifecycle. `guest_state_mode` selects
+    # poll (the default) or the push stream.
+    sense = (
+        SenseLayer(
+            frida,
+            ssh,
+            mode=guest_state_mode,
+            marker=process_marker,
+            bundle_id=bundle_id,
+            event_sink=event_sink,
+        )
+        if frida is not None
+        else None
+    )
     bridge = sense.bridge if sense is not None else None
+    guest_state = sense.guest_state if sense is not None else None
+    stream_on = guest_state is not None and guest_state.source.startswith("stream")
+    # A streamed lock probe replaces the per-burst notifyutil read; poll keeps it.
+    stream_lock_probe = guest_state.lock_probe() if guest_state is not None and stream_on else None
+    if sense_state is not None:
+        sense_state["guest_state"] = guest_state.source if guest_state is not None else "poll"
     if bridge is None and any(
         step.action in ("tap-prominent", "tap", "tap-element", "send-action", "call")
         for step in steps
@@ -299,7 +322,7 @@ def run_drive(
         )
     if sock is not None:
         # Wake and unlock the guest before launching the app.
-        ensure_unlocked(sock, run, ssh=ssh)
+        ensure_unlocked(sock, run, ssh=ssh, probe=stream_lock_probe)
         # Dismiss setup alerts that intercept input (best-effort: a dead sensing
         # session must not abort the drive — the ambiguity gate is the backstop).
         if sense is not None:
@@ -343,7 +366,13 @@ def run_drive(
         # rather than wasting the remaining attempts (a locked launch never
         # presents the app).
         with suppress(Exception):  # nudge is best-effort
-            ensure_unlocked(sock, run, ssh=ssh, artifact="screenshots/launch-nudge-unlock.png")
+            ensure_unlocked(
+                sock,
+                run,
+                ssh=ssh,
+                probe=stream_lock_probe,
+                artifact="screenshots/launch-nudge-unlock.png",
+            )
 
     def _drive_launch(*, marker: str | None, fallback: Any = None) -> None:
         try:
@@ -375,7 +404,13 @@ def run_drive(
         # screen out from under a merely-slow app.
         if sock is not None and not _app_frontmost():
             with suppress(Exception):  # the relaunch itself is the attempt
-                ensure_unlocked(sock, run, ssh=ssh, artifact="screenshots/relaunch-unlock.png")
+                ensure_unlocked(
+                    sock,
+                    run,
+                    ssh=ssh,
+                    probe=stream_lock_probe,
+                    artifact="screenshots/relaunch-unlock.png",
+                )
         # Bring the verified app forward without spawning another process.
         _drive_launch(marker=None)
 
@@ -401,7 +436,13 @@ def run_drive(
     # an UNLOCKED screen (a locked launch shows nothing and trips the ambiguity
     # gate). Re-assert unlock, recorded apart from the start-of-drive shot.
     if sock is not None:
-        ensure_unlocked(sock, run, ssh=ssh, artifact="screenshots/pre-launch-unlock.png")
+        ensure_unlocked(
+            sock,
+            run,
+            ssh=ssh,
+            probe=stream_lock_probe,
+            artifact="screenshots/pre-launch-unlock.png",
+        )
     _drive_launch(marker=process_marker, fallback=frida)
     if app_state is not None:
         app_state["foreground"] = _app_frontmost()
@@ -412,12 +453,17 @@ def run_drive(
     # without this wait the first coordinate tap lands on the lock/home screen
     # and the reactivity check (correctly) aborts the drive. This is the same
     # gate the fractional `tap` already used; it covers the element-guided taps
-    # (whose reads succeed on a backgrounded app) too.
+    # (whose reads succeed on a backgrounded app) too. Under the push stream the
+    # gate waits on the READINESS EVENT (active + a non-empty labelled tree) —
+    # the SwiftUI first-read race, resolved without a sleep.
     if any(step.action in _FOREGROUND_GATED_TAPS for step in steps) and bridge is not None:
         try:
-            _await_foreground(
-                sock, run, poll_interval=poll_interval, bridge=bridge, bundle_id=bundle_id
-            )
+            if stream_on:
+                _await_ready(sock, run, guest_state=guest_state, poll=poll_interval)
+            else:
+                _await_foreground(
+                    sock, run, poll_interval=poll_interval, bridge=bridge, bundle_id=bundle_id
+                )
         except DriveAborted as exc:
             exc.app_verified = True  # the process-marker launch above was verified
             raise
@@ -571,10 +617,11 @@ def run_drive(
     frames = _FrameLog(run)
     reactivity_baseline: RenderSample | None = None
 
-    # Convergence decides from the guest's notifyutil lock state; no screenshot
-    # is read to guard input. The caller gates this on `_app_frontmost()` (an
-    # awake foreground app never converges), so no frida read is needed here.
-    guard_probe = _lock_probe(ssh)
+    # Convergence decides from the guest's lock state; no screenshot is read to
+    # guard input. The caller gates this on `_app_frontmost()` (an awake
+    # foreground app never converges), so no frida read is needed here. Under the
+    # stream the lock state arrives pushed; poll keeps the notifyutil read.
+    guard_probe = stream_lock_probe if stream_lock_probe is not None else _lock_probe(ssh)
     screen_guard = ScreenGuard(
         sock,
         converge=lambda s: converge_home(
@@ -634,6 +681,7 @@ def run_drive(
                         relaunch=_relaunch,
                         relaunch_after=relaunch_after,
                         process=process_marker,
+                        guest_state=guest_state if stream_on else None,
                     )
                     sock.tap(*center)
                 elif step.action == "tap":
@@ -846,6 +894,7 @@ def _tap_prominent(
     relaunch: Any = None,
     relaunch_after: float = 20.0,
     process: str | None = None,
+    guest_state: Any = None,
 ) -> tuple[float, float]:
     """Find and tap a button from the element tree: a labelled, visible element
     whose height sits in the button band. (There is no screenshot matching — the
@@ -880,6 +929,18 @@ def _tap_prominent(
                 and (time.monotonic() - started) >= relaunch_after
             ):
                 _fire_relaunch()
+            # Under the stream, a pushed detach ends the wait the moment the
+            # process dies instead of burning the rest of the deadline.
+            if guest_state is not None and not _app_alive(guest_state):
+                raise DriveAborted(
+                    "the app process died while tap-prominent waited for a button",
+                    diagnosis=(
+                        "The guest-state stream reported the app's Frida session "
+                        "detached (process death) before any button-like element "
+                        "appeared. The app exited or crashed on launch; inspect the "
+                        "event timeline at evidence/sensing/events.jsonl."
+                    ),
+                )
             try:
                 elements = bridge.elements(process=process)
             except Exception:  # noqa: BLE001 — a failed read is distrust input, not a crash
@@ -932,6 +993,45 @@ def _tap_prominent(
             f"{frames.listing()}"
         ),
     )
+
+
+def _app_alive(guest_state: Any) -> bool:
+    """Liveness from the guest-state mirror; an unreadable read is NOT a death."""
+    try:
+        return bool(guest_state.snapshot().alive)
+    except Exception:  # noqa: BLE001 — unknown liveness never aborts on its own
+        return True
+
+
+def _await_ready(sock: Any, run: RunDir, *, guest_state: Any, poll: float) -> None:
+    """Wait for the stream's readiness event (active + a non-empty labelled
+    tree) before the first element-guided tap.
+
+    Replaces `_await_foreground`'s frontmost streak under `stream`: the
+    SwiftUI `.axbundle` first-read race is "not ready yet", which the event
+    answers directly instead of sleeping and re-reading.
+    """
+    try:
+        guest_state.wait_for(
+            lambda s: s.tree_ready and s.alive, budget=_FOREGROUND_TIMEOUT, poll=poll
+        )
+    except SenseTimeout as exc:
+        with tempfile.TemporaryDirectory(prefix="dokimos-ready-") as tmp:
+            png = _grab(sock, Path(tmp) / "frame.png")
+        if png is not None:
+            run.artifact("screenshots/drive-foreground-timeout.png").write_bytes(png)
+        raise DriveAborted(
+            f"app process verified but its element tree never became ready within "
+            f"{_FOREGROUND_TIMEOUT:g}s",
+            diagnosis=(
+                f"{exc.diagnosis} The guest-state stream never reported a non-empty "
+                "labelled element tree (active AND tree_ready), so the first tap was "
+                "not sent — blocking exactly the SwiftUI first-read race this gate "
+                "exists for. Inspect the VM window and "
+                "evidence/screenshots/drive-foreground-timeout.png; the event timeline "
+                "is at evidence/sensing/events.jsonl."
+            ),
+        ) from exc
 
 
 def _await_foreground(

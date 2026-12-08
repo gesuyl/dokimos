@@ -120,3 +120,20 @@ def test_agent_ceilings_config(tmp_path):
     assert (cfg.agent_run_max_reads, cfg.agent_run_max_taps, cfg.agent_run_wall_secs) == (10, 5, 60)
     defaults = load_config(tmp_path / "nonexistent.toml")
     assert defaults.agent_run_max_reads == 400
+
+
+def test_guest_state_defaults_to_poll(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("VPHONE_ROOT", raising=False)
+    assert load_config().guest_state == "poll"
+
+
+def test_guest_state_parses_and_validates(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "dokimos.toml").write_text('guest_state = "stream"\n')
+    assert load_config().guest_state == "stream"
+    (tmp_path / "dokimos.toml").write_text('guest_state = "auto"\n')
+    assert load_config().guest_state == "auto"
+    (tmp_path / "dokimos.toml").write_text('guest_state = "udp"\n')
+    with pytest.raises(ValueError, match="guest_state"):
+        load_config()

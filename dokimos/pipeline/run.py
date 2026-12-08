@@ -624,6 +624,29 @@ def _run_installed(
             # thread) so KeepAwake can recover a mid-drive lock instead of only
             # swiping blindly.
             app_state = {"foreground": True}
+            # Guest-state push stream: the drive reports the source it used back
+            # through sense_state (readable even on an abort); each accepted
+            # event is appended to the run's event timeline.
+            sense_state: dict[str, str] = {}
+            events_path = run.artifact("sensing/events.jsonl")
+
+            def _guest_event_sink(event: Any) -> None:
+                try:
+                    with events_path.open("a") as fh:
+                        fh.write(
+                            json.dumps(
+                                {
+                                    "kind": event.kind,
+                                    "t_guest": event.t_guest,
+                                    "t_host": event.t_host,
+                                    "data": event.data,
+                                }
+                            )
+                            + "\n"
+                        )
+                except OSError:
+                    pass  # evidence must never break the drive
+
             with (
                 KeepAwake(sock, app_foreground=lambda: app_state["foreground"])
                 if sock is not None
@@ -642,6 +665,9 @@ def _run_installed(
                         frida=frida_host,
                         sudo_password=config.ssh.password,
                         app_state=app_state,
+                        guest_state_mode=config.guest_state,
+                        sense_state=sense_state,
+                        event_sink=_guest_event_sink,
                     )
                     drive_flows = result.flows
                     capabilities.add(CAP_APP)
@@ -654,6 +680,11 @@ def _run_installed(
                         raise
                 except (AmbiguousParse, DriveAborted) as exc:
                     _degrade_drive(exc)
+
+                # Record which guest-state source backed this drive (observability,
+                # mirroring manifest.transport). Readable even after an abort.
+                if sense_state.get("guest_state"):
+                    manifest.guest_state = sense_state["guest_state"]
 
                 # The capture window has no client or process identity.
                 if trust_outcome is not None and drive_completed:

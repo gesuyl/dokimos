@@ -3,12 +3,20 @@
 from __future__ import annotations
 
 import contextlib
+import threading
 import time
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
-from typing import Any
+from dataclasses import dataclass, replace
+from typing import Any, Protocol
 
-from dokimos.env.elements import ELEMENTS_JS, Element, ElementBridge, _element
+from dokimos.env.elements import (
+    ELEMENTS_JS,
+    Element,
+    ElementBridge,
+    _element,
+    labelled_count,
+    lock_state,
+)
 from dokimos.env.frida import FridaError
 from dokimos.env.guest import _ps_hit
 
@@ -78,6 +86,138 @@ def wait_until[T](
                 history=history,
             )
         sleep(poll)
+
+
+@dataclass(frozen=True)
+class GuestSnapshot:
+    """The drive's view of the guest, however it was obtained.
+
+    `source` names the mechanism actually backing it ("poll", or
+    "poll (stream fell back: …)"); the drive never branches on it for
+    correctness, only to write the diagnosis.
+    """
+
+    source: str
+    alive: bool
+    pid: str  # '' when the marker is absent from ps
+    lock_state: bool | None  # True locked/blanked, False awake, None unknown
+    foreground: str | None  # frontmost bundle id
+    active: bool  # the target app is active
+    tree_labels: int | None  # labelled element count; None = unknown
+    tree_ready: bool  # active AND a non-empty labelled tree
+    updated_at: float  # host monotonic time of the newest backing event/read
+
+
+@dataclass(frozen=True)
+class GuestEvent:
+    """One pushed state change. Both clocks ride it; v1 does no offset math."""
+
+    kind: str  # layout | tree_ready | lifecycle | lock | detached
+    t_guest: float  # guest Date.now() ms
+    t_host: float  # host monotonic time at receive
+    data: dict
+
+
+class GuestState(Protocol):
+    """What the drive needs to know about the guest — never how it was read.
+
+    A `PollingGuestState` answers by asking; a `StreamingGuestState` folds
+    pushed events into a mirror and reconciles by asking when stale. The drive
+    depends on this, not the mechanism.
+    """
+
+    source: str
+
+    def snapshot(self) -> GuestSnapshot: ...
+
+    def wait_for(
+        self,
+        pred: Callable[[GuestSnapshot], bool],
+        *,
+        budget: float,
+        poll: float = 0.25,
+    ) -> GuestSnapshot: ...
+
+    def events(self) -> list[GuestEvent]: ...
+
+    def lock_probe(self) -> Callable[[], bool | None]: ...
+
+    def close(self) -> None: ...
+
+
+class PollingGuestState:
+    """Request/response guest state — today's reads behind the seam.
+
+    The default and the stream's fallback: liveness from the process table,
+    lock from the notifyutil probe, foreground from the frontmost query, and
+    readiness from a labelled element read.
+    """
+
+    def __init__(
+        self,
+        host: Any,
+        ssh: Any,
+        marker: str,
+        *,
+        bundle_id: str | None = None,
+        bridge: Any = None,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self._host = host
+        self._ssh = ssh
+        self._marker = marker
+        self._bundle_id = bundle_id
+        self._bridge = bridge
+        self._clock = clock
+        self.source = "poll"
+
+    def snapshot(self) -> GuestSnapshot:
+        line = _ps_hit(self._ssh, self._marker)
+        pid = line.split()[0] if line else ""
+        locked = lock_state(self._ssh)
+        foreground: str | None = None
+        labels: int | None = None
+        if self._bridge is not None:
+            try:
+                foreground = self._bridge.frontmost_bundle_id()
+            except Exception:  # noqa: BLE001 — a flake is unknown, never a guess
+                foreground = None
+            try:
+                labels = labelled_count(self._bridge.elements(process=self._marker))
+            except Exception:  # noqa: BLE001
+                labels = None
+        active = bool(pid) and (
+            self._bundle_id is None or (foreground is not None and foreground == self._bundle_id)
+        )
+        return GuestSnapshot(
+            source=self.source,
+            alive=bool(pid),
+            pid=pid,
+            lock_state=locked,
+            foreground=foreground,
+            active=active,
+            tree_labels=labels,
+            tree_ready=active and bool(labels),
+            updated_at=self._clock(),
+        )
+
+    def wait_for(
+        self,
+        pred: Callable[[GuestSnapshot], bool],
+        *,
+        budget: float,
+        poll: float = 0.25,
+    ) -> GuestSnapshot:
+        return wait_until(self.snapshot, pred, budget=budget, poll=poll)
+
+    def events(self) -> list[GuestEvent]:
+        return []
+
+    def lock_probe(self) -> Callable[[], bool | None]:
+        return lambda: lock_state(self._ssh)
+
+    def close(self) -> None:
+        return None
 
 
 RENDERED = "rendered"
@@ -547,12 +687,485 @@ class SbSession:
             self._session = None
 
 
+STREAM_JS = r"""
+'use strict';
+// Long-lived guest sensor: the same signals SENSE_JS COUNTS, but PUSHED as
+// send() deltas so the host keeps a mirror instead of polling. The host
+// reconciles from the polling provider when the mirror goes stale, so a
+// dropped send() costs one read — never a wrong answer.
+let initError = null;
+let objc_getClass, sel_registerName, class_getInstanceMethod, method_getImplementation;
+let object_getClass, class_getName, msg_p2, msg_p3, msg_b2, msg_b3, msg_l2;
+try {
+  const exp = Module.getGlobalExportByName.bind(Module);
+  objc_getClass = new NativeFunction(exp('objc_getClass'), 'pointer', ['pointer']);
+  sel_registerName = new NativeFunction(exp('sel_registerName'), 'pointer', ['pointer']);
+  class_getInstanceMethod = new NativeFunction(exp('class_getInstanceMethod'),
+      'pointer', ['pointer', 'pointer']);
+  method_getImplementation = new NativeFunction(exp('method_getImplementation'),
+      'pointer', ['pointer']);
+  object_getClass = new NativeFunction(exp('object_getClass'), 'pointer', ['pointer']);
+  class_getName = new NativeFunction(exp('class_getName'), 'pointer', ['pointer']);
+  msg_p2 = new NativeFunction(exp('objc_msgSend'), 'pointer', ['pointer', 'pointer']);
+  msg_p3 = new NativeFunction(exp('objc_msgSend'), 'pointer', ['pointer', 'pointer', 'pointer']);
+  msg_b2 = new NativeFunction(exp('objc_msgSend'), 'char', ['pointer', 'pointer']);
+  msg_b3 = new NativeFunction(exp('objc_msgSend'), 'char', ['pointer', 'pointer', 'pointer']);
+  msg_l2 = new NativeFunction(exp('objc_msgSend'), 'uint64', ['pointer', 'pointer']);
+} catch (e) { initError = 'stream JS init failed: ' + e; }
+const selCache = {};
+function sel(n) {
+  if (!(n in selCache)) selCache[n] = sel_registerName(Memory.allocUtf8String(n));
+  return selCache[n];
+}
+function clsOf(name) {
+  const c = objc_getClass(Memory.allocUtf8String(name));
+  return c.isNull() ? null : c;
+}
+function responds(o, name) { return !!msg_b3(o, sel('respondsToSelector:'), sel(name)); }
+function cfStrToJs(p) { return p.isNull() ? null : msg_p2(p, sel('UTF8String')).readCString(); }
+function countOf(a) { return Number(msg_l2(a, sel('count'))); }
+function atOf(a, i) { return msg_p3(a, sel('objectAtIndex:'), ptr(i)); }
+function emit(ev) { if (initError === null) { try { send(ev); } catch (e) {} } }
+const state = { attachedAt: Date.now(), layoutHits: 0, commitCycles: 0,
+                lastLayoutSent: 0, active: false, treeReady: false };
+function sceneWindows() {
+  const uiapp = clsOf('UIApplication');
+  if (uiapp === null) return [];
+  const app = msg_p2(uiapp, sel('sharedApplication'));
+  if (app.isNull()) return [];
+  const all = msg_p2(msg_p2(app, sel('connectedScenes')), sel('allObjects'));
+  if (all.isNull()) return [];
+  const windows = [];
+  for (let i = 0; i < countOf(all); i++) {
+    const w = msg_p2(atOf(all, i), sel('windows'));
+    if (w === null || w.isNull()) continue;
+    for (let j = 0; j < countOf(w); j++) windows.push(atOf(w, j));
+  }
+  return windows;
+}
+function keyWindow() {
+  const windows = sceneWindows();
+  for (let i = 0; i < windows.length; i++) {
+    if (responds(windows[i], 'isKeyWindow') && !!msg_b2(windows[i], sel('isKeyWindow')))
+      return windows[i];
+  }
+  return windows.length ? windows[windows.length - 1] : null;
+}
+function chiselAx(win) {
+  // chisel fa11y recipe (same as SENSE_JS): ask UIKit's own AX machinery.
+  const selAx = '_accessibilityElementsAndContainersDescendingFromViews:options:sorted:';
+  if (!responds(win, selAx)) return null;
+  const arr = msg_p2(clsOf('NSArray'), sel('array'));
+  const views = msg_p3(arr, sel('arrayByAddingObject:'), win);
+  const msgAx = new NativeFunction(Module.getGlobalExportByName('objc_msgSend'),
+      'pointer', ['pointer', 'pointer', 'pointer', 'uint64', 'char']);
+  return msgAx(win, sel(selAx), views, 0, 0);
+}
+function labelledCount() {
+  const win = keyWindow();
+  if (win === null) return 0;
+  const els = chiselAx(win);
+  if (els === null || els.isNull()) return 0;
+  const n = Math.min(countOf(els), 200);
+  let labelled = 0;
+  for (let i = 0; i < n; i++) {
+    const l = cfStrToJs(msg_p2(atOf(els, i), sel('accessibilityLabel')));
+    if (l !== null && l.length > 0) labelled++;
+  }
+  return labelled;
+}
+// Readiness: no iOS notification says "the tree is complete", so compose it —
+// the first layout whose accessibility tree carries a label. Probed on a timer
+// (never inside a layout hook, which would be re-entrant), and send() ONCE.
+function checkReady() {
+  if (initError !== null || state.treeReady) return;
+  const labels = labelledCount();
+  if (labels > 0) {
+    state.treeReady = true;
+    state.active = true;
+    emit({ type: 'tree_ready', t: Date.now(), labels: labels });
+  }
+}
+function maybeSendLayout() {
+  const now = Date.now();
+  if (now - state.lastLayoutSent < 100) return;  // coalesce: layout fires ~1000s/s
+  state.lastLayoutSent = now;
+  emit({ type: 'layout', t: now, layoutHits: state.layoutHits, commitCycles: state.commitCycles });
+}
+function armLayout() {
+  const c = clsOf('UIView');
+  if (c === null) return;
+  const m = class_getInstanceMethod(c, sel('layoutSubviews'));
+  if (m.isNull()) return;
+  Interceptor.attach(method_getImplementation(m), {
+    onEnter: function () { state.layoutHits++; maybeSendLayout(); },
+  });
+}
+function armRender() {
+  const c = clsOf('CALayer');
+  if (c === null) return;
+  const m = class_getInstanceMethod(c, sel('layoutSublayers'));
+  if (m.isNull()) return;
+  Interceptor.attach(method_getImplementation(m), {
+    onEnter: function () { state.commitCycles++; },
+  });
+}
+function armLifecycle() {
+  // Scene-update completion ≈ the app became active. EXISTENCE-CHECKED before
+  // attach (the forwarding-stub rule).
+  const pairs = [
+    ['UIApplication', '_reportMainSceneUpdateFinished:'],
+    ['_UISceneLifecycleMultiplexer',
+     'completeApplicationLaunchWithFBSScene:transitionContext:'],
+  ];
+  for (const pair of pairs) {
+    const c = clsOf(pair[0]);
+    if (c === null) continue;
+    const m = class_getInstanceMethod(c, sel(pair[1]));
+    if (m.isNull()) continue;
+    Interceptor.attach(method_getImplementation(m), {
+      onEnter: function () {
+        if (!state.active) {
+          state.active = true;
+          emit({ type: 'lifecycle', t: Date.now(), active: true });
+        }
+      },
+    });
+  }
+}
+if (initError === null) {
+  armLayout(); armRender(); armLifecycle();
+  setInterval(checkReady, 200);
+}
+rpc.exports = {
+  status: function () {
+    if (initError !== null) return { error: initError };
+    return { attachedAt: state.attachedAt, layoutHits: state.layoutHits,
+             commitCycles: state.commitCycles, active: state.active,
+             treeReady: state.treeReady };
+  },
+  probe: function () {
+    if (initError !== null) return { error: initError };
+    checkReady();
+    return { treeReady: state.treeReady };
+  },
+};
+"""
+
+
+LOCK_JS = r"""
+'use strict';
+// Push lock/blank state from SpringBoard: notify_get_state on a guest-side
+// timer, send() only on change (a genuine push — the host never asks). The
+// host reconciles with `notifyutil -g` when the mirror is stale, so lock is
+// never worse than the polling probe if this never fires.
+let initError = null;
+let check, get;
+try {
+  const exp = Module.getGlobalExportByName.bind(Module);
+  check = new NativeFunction(exp('notify_register_check'), 'uint32', ['pointer', 'pointer']);
+  get = new NativeFunction(exp('notify_get_state'), 'uint32', ['int', 'pointer']);
+} catch (e) { initError = 'lock JS init failed: ' + e; }
+function tokenOf(name) {
+  try {
+    const out = Memory.alloc(4);
+    if (check(Memory.allocUtf8String(name), out) !== 0) return null;
+    return out.readInt();
+  } catch (e) { return null; }
+}
+const lockToken = (initError === null) ? tokenOf('com.apple.springboard.lockstate') : null;
+const blankToken = (initError === null) ? tokenOf('com.apple.springboard.hasBlankedScreen') : null;
+function readState(token) {
+  if (token === null) return null;
+  try {
+    const buf = Memory.alloc(8);
+    if (get(token, buf) !== 0) return null;
+    return Number(buf.readU64());
+  } catch (e) { return null; }
+}
+let last = -1;
+function tick() {
+  if (initError !== null) return;
+  const lock = readState(lockToken);
+  const blank = readState(blankToken);
+  if (lock === null && blank === null) return;  // unknown is never a guess
+  const locked = (lock === 1 || blank === 1) ? 1 : 0;
+  if (locked !== last) {
+    last = locked;
+    try { send({ type: 'lock', t: Date.now(), state: locked }); } catch (e) {}
+  }
+}
+if (initError === null) setInterval(tick, 250);
+"""
+
+
+class StreamingSensor:
+    """One process's push stream: load a JS sensor, route its send()s to a sink.
+
+    ``start()`` reports what happened, so the caller can tell "the process is
+    not up yet" (retry) from "the mechanism is broken" (fall back):
+
+    - ``STARTED``   — attached and streaming.
+    - ``NO_ATTACH`` — the process was not found; retry later (pre-launch).
+    - ``NO_STREAM`` — attached but the script would not load; a real failure.
+    """
+
+    STARTED = "started"
+    NO_ATTACH = "no-attach"
+    NO_STREAM = "no-stream"
+
+    def __init__(
+        self,
+        host: Any,
+        process: str,
+        js: str,
+        *,
+        on_event: Callable[[dict], None],
+    ) -> None:
+        self._host = host
+        self._process = process
+        self._js = js
+        self._on_event = on_event
+        self._session: Any = None
+        self._handle: Any = None
+
+    @property
+    def started(self) -> bool:
+        return self._handle is not None
+
+    def start(self) -> str:
+        if self._handle is not None:
+            return self.STARTED
+        try:
+            session = self._host.attach(self._process)
+        except Exception:  # noqa: BLE001 — pre-launch: the process is not up yet
+            return self.NO_ATTACH
+        self._session = session
+        with contextlib.suppress(Exception):  # detach is a bonus; liveness reconciles
+            session.on_detached(self._on_detached)
+        try:
+            self._handle = session.stream(self._js, self._emit)
+        except Exception:  # noqa: BLE001 — attached but the script would not load
+            self._close_session()
+            return self.NO_STREAM
+        return self.STARTED
+
+    def _emit(self, payload: Any) -> None:
+        if isinstance(payload, dict):
+            self._on_event(payload)
+
+    def _on_detached(self, reason: str) -> None:
+        self._on_event({"type": "detached", "reason": reason, "t": 0})
+
+    def _close_session(self) -> None:
+        if self._session is not None:
+            with contextlib.suppress(Exception):
+                self._session.close()
+            self._session = None
+
+    def close(self) -> None:
+        if self._handle is not None:
+            with contextlib.suppress(Exception):
+                self._handle.close()
+            self._handle = None
+        self._close_session()
+
+
+# A stream snapshot is trusted only while its newest event is within this many
+# seconds; older triggers a reconcile read (a stale mirror answers by asking).
+STREAM_FRESHNESS = 2.0
+
+
+class StreamingGuestState:
+    """Push-first guest state: a mirror folded from guest send()s, reconciled by
+    polling when stale, with polling as the fallback.
+
+    ``mode`` is "stream" (a fallback is recorded loudly) or "auto" (quietly); a
+    wedge never aborts — the drive's own gates stay authoritative.
+    """
+
+    def __init__(
+        self,
+        host: Any,
+        ssh: Any,
+        marker: str,
+        *,
+        bundle_id: str | None = None,
+        bridge: Any = None,
+        mode: str = "auto",
+        event_sink: Callable[[GuestEvent], None] | None = None,
+        freshness: float = STREAM_FRESHNESS,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self._clock = clock
+        self._freshness = freshness
+        self._event_sink = event_sink
+        self._mode = mode
+        self._bundle_id = bundle_id
+        self._poll = PollingGuestState(
+            host, ssh, marker, bundle_id=bundle_id, bridge=bridge, clock=clock
+        )
+        self._lock = threading.Lock()
+        self._mirror: dict[str, dict] = {}
+        self._events: list[GuestEvent] = []
+        self._updated = 0.0
+        self._fallback_reason: str | None = None
+        self._last_pid = ""
+        self.source = "stream"
+        self._app = StreamingSensor(host, marker, STREAM_JS, on_event=self._ingest)
+        self._springboard = StreamingSensor(host, "SpringBoard", LOCK_JS, on_event=self._ingest)
+        self._app_started = False
+        # The drive builds this layer BEFORE the app launches, so an eager app
+        # attach legitimately finds no process (NO_ATTACH) and is retried on the
+        # first read after launch; a script that will not load is a real failure.
+        self._start_app()
+        # SpringBoard is always up; the lock stream is a bonus, never fatal.
+        if self._fallback_reason is None:
+            self._springboard.start()
+
+    def _start_app(self) -> None:
+        if self._app_started or self._fallback_reason is not None:
+            return
+        status = self._app.start()
+        if status == StreamingSensor.STARTED:
+            self._app_started = True
+        elif status == StreamingSensor.NO_STREAM:
+            self._fallback("the app sensor could not load its stream script")
+
+    def _fallback(self, reason: str) -> None:
+        self._fallback_reason = reason
+        self.source = f"poll (stream fell back: {reason})"
+        self._app.close()
+        self._springboard.close()
+
+    def _ingest(self, payload: dict) -> None:
+        kind = str(payload.get("type") or "")
+        if not kind:
+            return
+        now = self._clock()
+        event = GuestEvent(
+            kind=kind,
+            t_guest=float(payload.get("t") or 0.0),
+            t_host=now,
+            data=payload,
+        )
+        with self._lock:
+            self._mirror[kind] = payload
+            self._updated = now
+            self._events.append(event)
+        if self._event_sink is not None:
+            with contextlib.suppress(Exception):  # evidence must never break the stream
+                self._event_sink(event)
+
+    def snapshot(self) -> GuestSnapshot:
+        # Retry the app attach here: the drive's first read happens after launch.
+        self._start_app()
+        if self._fallback_reason is not None:
+            return self._poll.snapshot()
+        now = self._clock()
+        with self._lock:
+            updated = self._updated
+            mirror = dict(self._mirror)
+        if updated == 0.0 or (now - updated) > self._freshness:
+            return self._reconcile(now)
+        detached = mirror.get("detached")
+        lock_ev = mirror.get("lock")
+        ready_ev = mirror.get("tree_ready")
+        life_ev = mirror.get("lifecycle")
+        locked: bool | None = None
+        if lock_ev is not None:
+            state = lock_ev.get("state")
+            locked = True if state == 1 else (False if state == 0 else None)
+        labels = int(ready_ev.get("labels") or 0) if ready_ev else None
+        active = bool(ready_ev) or bool(life_ev and life_ev.get("active"))
+        return GuestSnapshot(
+            source=self.source,
+            alive=detached is None,
+            pid=self._last_pid,
+            lock_state=locked,
+            foreground=None,
+            active=active,
+            tree_labels=labels,
+            tree_ready=bool(ready_ev),
+            updated_at=updated,
+        )
+
+    def _reconcile(self, now: float) -> GuestSnapshot:
+        snap = self._poll.snapshot()
+        self._last_pid = snap.pid
+        # A reconcile does not change the source story — the run is still on the
+        # stream; this read just freshened a stale field.
+        return replace(snap, source=self.source, updated_at=now)
+
+    def wait_for(
+        self,
+        pred: Callable[[GuestSnapshot], bool],
+        *,
+        budget: float,
+        poll: float = 0.25,
+    ) -> GuestSnapshot:
+        deadline = self._clock() + budget
+        while True:
+            snap = self.snapshot()
+            if pred(snap):
+                return snap
+            remaining = deadline - self._clock()
+            if remaining <= 0:
+                raise SenseTimeout(
+                    f"condition not met within {budget:g}s (guest-state stream)",
+                    diagnosis=(
+                        f"waited {budget:g}s on the guest-state stream; the condition "
+                        "never held. The event timeline is at "
+                        "evidence/sensing/events.jsonl."
+                    ),
+                    history=self.events(),
+                )
+            time.sleep(min(poll, remaining))
+
+    def events(self) -> list[GuestEvent]:
+        with self._lock:
+            return list(self._events)
+
+    def lock_probe(self) -> Callable[[], bool | None]:
+        poll_probe = self._poll.lock_probe()
+
+        def _probe() -> bool | None:
+            if self._fallback_reason is not None:
+                return poll_probe()
+            with self._lock:
+                lock_ev = self._mirror.get("lock")
+                updated = self._updated
+            if lock_ev is not None and (self._clock() - updated) <= self._freshness:
+                state = lock_ev.get("state")
+                if state == 1:
+                    return True
+                if state == 0:
+                    return False
+            return poll_probe()
+
+        return _probe
+
+    def close(self) -> None:
+        self._app.close()
+        self._springboard.close()
+
+
 class SenseLayer:
     """The drive's single sensing handle: owns the SB session and one
     AppSensor per marker. Constructed from the run's frida host; close() at
     drive end. A frontmost transport failure raises SenseError (abort)."""
 
-    def __init__(self, host: Any, ssh: Any, *, bridge: Any | None = None) -> None:
+    def __init__(
+        self,
+        host: Any,
+        ssh: Any,
+        *,
+        bridge: Any | None = None,
+        mode: str = "poll",
+        marker: str = "",
+        bundle_id: str | None = None,
+        event_sink: Callable[[GuestEvent], None] | None = None,
+    ) -> None:
         self._host = host
         self._ssh = ssh
         # The default bridge shares SSH for session recovery and detaches on close.
@@ -560,10 +1173,36 @@ class SenseLayer:
         self._bridge = bridge if bridge is not None else ElementBridge(host, ssh=ssh)
         self._sb = SbSession(host)
         self._app: AppSensor | None = None
+        self._guest_state: GuestState = self._build_guest_state(mode, marker, bundle_id, event_sink)
+
+    def _build_guest_state(
+        self,
+        mode: str,
+        marker: str,
+        bundle_id: str | None,
+        event_sink: Callable[[GuestEvent], None] | None,
+    ) -> GuestState:
+        if mode in ("stream", "auto"):
+            return StreamingGuestState(
+                self._host,
+                self._ssh,
+                marker,
+                bundle_id=bundle_id,
+                bridge=self._bridge,
+                mode=mode,
+                event_sink=event_sink,
+            )
+        return PollingGuestState(
+            self._host, self._ssh, marker, bundle_id=bundle_id, bridge=self._bridge
+        )
 
     @property
     def bridge(self) -> Any:
         return self._bridge
+
+    @property
+    def guest_state(self) -> GuestState:
+        return self._guest_state
 
     def alert_rows(self) -> tuple[list[Element] | None, list[Element]]:
         return self._sb.alert_rows()
@@ -590,6 +1229,8 @@ class SenseLayer:
         return self._app.sample(frontmost=frontmost)
 
     def close(self) -> None:
+        with contextlib.suppress(Exception):  # teardown never masks results
+            self._guest_state.close()
         self._sb.close()
         if self._owns_bridge:
             # detach the default bridge's persistent element-read sessions

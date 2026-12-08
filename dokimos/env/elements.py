@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 from contextlib import suppress
 from dataclasses import dataclass
 from typing import Any
@@ -745,6 +746,16 @@ def _element(row: dict) -> Element:
         hidden=bool(row.get("hidden")),
         ptr=row.get("ptr"),
     )
+
+
+def labelled_count(rows: Sequence[Element]) -> int:
+    """Labelled, non-hidden elements — the readiness probe's unit.
+
+    The SwiftUI first read can return only UIKit scaffolding (no labels); a
+    nonzero labelled count is the signal that the accessibility tree has
+    materialised and a `tap-element` can resolve.
+    """
+    return sum(1 for element in rows if element.label and not element.hidden)
 
 
 # Recovery-seam timeout: a SIGCONT over ssh must never hang a healing read.

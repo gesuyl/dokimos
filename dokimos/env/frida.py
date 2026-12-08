@@ -378,6 +378,36 @@ class FridaSession:
     def rpc(self, js_source: str, *, timeout: float = RPC_CALL_TIMEOUT) -> RpcHandle:
         return RpcHandle(self._session, self._script_factory, js_source, timeout=timeout)
 
+    def stream(self, js_source: str, on_event: Callable[[Any], None]) -> StreamHandle:
+        """Load a long-lived script whose guest ``send()``s arrive on
+        ``on_event`` (the caller's thread) — the PUSH half of this wrapper,
+        beside ``rpc()``'s request/response. Load is eager (a stream exists to
+        run); teardown is ``StreamHandle.close()``.
+        """
+        return StreamHandle(
+            self._session, self._script_factory, js_source, on_event=on_event
+        ).start()
+
+    def on_detached(self, handler: Callable[[str], None]) -> None:
+        """Run ``handler(reason)`` the instant the session detaches (process
+        death, frida-server restart). This is a SIGNAL, not a poll: liveness
+        arrives when it happens and carries the reason a ``ps`` poll never did.
+        """
+
+        def _on_detached(reason: Any, *_rest: Any) -> None:
+            handler(str(reason))
+
+        try:
+            self._session.on("detached", _on_detached)
+        except Exception as exc:
+            raise FridaError(
+                f"registering the detach handler failed: {exc}",
+                diagnosis=(
+                    f"{exc}. The session may already be detached; a stream that "
+                    "cannot observe detach should fall back to the process-table probe."
+                ),
+            ) from exc
+
     def close(self) -> None:
         try:
             self._session.detach()
@@ -490,3 +520,76 @@ class RpcHandle:
                 ),
             ) from exc
         self._script = script
+
+
+class StreamHandle:
+    """A loaded, long-lived Frida script that PUSHES messages to the host.
+
+    Guest ``send()`` arrives on ``on_event`` (Frida's own message thread, so
+    the consumer must be thread-safe); ``post()`` sends host→guest. Load is
+    eager — a stream exists to run. Teardown mirrors ``RpcHandle`` (unload,
+    never mask results); closing the session is the caller's.
+    """
+
+    def __init__(
+        self,
+        session: Any,
+        script_factory: ScriptFactory,
+        js_source: str,
+        *,
+        on_event: Callable[[Any], None],
+    ) -> None:
+        self._session = session
+        self._script_factory = script_factory
+        self._js_source = js_source
+        self._on_event = on_event
+        self._script: Any = None
+
+    def start(self) -> StreamHandle:
+        try:
+            script = self._script_factory(self._session, self._js_source)
+            # Register BEFORE load: a script that sends during load must not
+            # land before the handler is wired.
+            script.on("message", self._on_message)
+            script.load()
+        except Exception as exc:
+            self._script = None
+            raise FridaError(
+                f"creating/loading stream script failed: {exc}",
+                diagnosis=(
+                    f"{exc}. The injected JS failed to compile or load — check the script "
+                    "source and the guest frida-server version."
+                ),
+            ) from exc
+        self._script = script
+        return self
+
+    def _on_message(self, message: Any, _data: Any) -> None:
+        # A guest send() arrives as {"type": "send", "payload": ...}. Anything
+        # else (error/log) is not a state event, and a consumer bug must never
+        # take down Frida's own callback thread.
+        if isinstance(message, dict) and message.get("type") == "send":
+            with suppress(Exception):  # a bad consumer must not kill the stream
+                self._on_event(message.get("payload"))
+
+    def post(self, payload: dict) -> None:
+        """Send a host→guest message (`recv()` on the script side)."""
+        if self._script is not None:
+            self._script.post(payload)
+
+    def unload(self) -> None:
+        script = self._script
+        if script is None:
+            return
+        self._script = None
+        try:
+            script.unload()
+        except Exception as exc:
+            raise FridaError(
+                f"unloading stream script failed: {exc}",
+                diagnosis=f"{exc}. The script stays loaded guest-side; the session can "
+                "still be closed.",
+            ) from exc
+
+    def close(self) -> None:
+        self.unload()

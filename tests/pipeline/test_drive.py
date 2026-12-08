@@ -281,7 +281,15 @@ class FakeElementHost:
         )
 
 
-def _run(tmp_path, sock, steps=DEFAULT_DRIVE_PLAN, frida=None, ssh=None):
+def _run(
+    tmp_path,
+    sock,
+    steps=DEFAULT_DRIVE_PLAN,
+    frida=None,
+    ssh=None,
+    guest_state_mode="poll",
+    sense_state=None,
+):
     run = RunStore(base_dir=tmp_path / "runs").create("t")
     if frida is None:
         frida = FakeElementHost()  # the button host unless a test overrides
@@ -295,6 +303,8 @@ def _run(tmp_path, sock, steps=DEFAULT_DRIVE_PLAN, frida=None, ssh=None):
         process_marker="VulnFixture",
         poll_interval=0.0,
         frida=frida,
+        guest_state_mode=guest_state_mode,
+        sense_state=sense_state,
     )
     return result, run
 
@@ -1654,3 +1664,208 @@ def test_action_discovery_is_skipped_for_black_box_plans(tmp_path):
         frida=FakeElementHost(),
     )
     assert not (run.root / "evidence" / "drive" / "actions.json").exists()
+
+
+# --- subscription-based guest state (the push stream) ----------------------
+
+
+class _StreamHandle:
+    def post(self, payload):
+        pass
+
+    def close(self):
+        pass
+
+
+class StreamingSession(FakeElementsSession):
+    """An element session that also serves the guest-state push stream: it
+    pushes a `tree_ready` event the moment the stream loads (the guest already
+    has a ready tree), which is what the drive's readiness gate waits on."""
+
+    def __init__(self, *args, push_ready=False, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.on_event = lambda _p: None
+        self.push_ready = push_ready
+        self.detached_handler = None
+
+    def on_detached(self, handler):
+        self.detached_handler = handler
+
+    def stream(self, js, on_event):
+        self.on_event = on_event
+        if self.push_ready:
+            on_event({"type": "tree_ready", "t": 1, "labels": 5})
+        return _StreamHandle()
+
+
+class StreamingElementHost(FakeElementHost):
+    """FakeElementHost + the push stream: attach() serves a StreamingSession, so
+    SenseLayer(mode='stream') starts a real StreamingGuestState instead of
+    falling back to polling."""
+
+    def __init__(self, *, push_ready=True, **kwargs):
+        super().__init__(**kwargs)
+        self.push_ready = push_ready
+
+    def attach(self, name):
+        return StreamingSession(
+            self._rows,
+            self._read_error,
+            self._status_fn,
+            controls=self._controls,
+            delegate_actions=self._delegate_actions,
+            invocations=self.invocations,
+            push_ready=self.push_ready and name == "VulnFixture",
+        )
+
+
+class FakeGuestState:
+    """A minimal GuestState for the readiness-gate unit tests."""
+
+    def __init__(self, *, ready=True, source="stream"):
+        self.source = source
+        self._ready = ready
+
+    def snapshot(self):
+        return SimpleNamespace(tree_ready=self._ready, alive=True, source=self.source)
+
+    def wait_for(self, pred, *, budget, poll=0.25):
+        from dokimos.env.sense import SenseTimeout
+
+        if pred(self.snapshot()):
+            return self.snapshot()
+        raise SenseTimeout("not ready", diagnosis="fake", history=[])
+
+    def events(self):
+        return []
+
+    def lock_probe(self):
+        return lambda: False
+
+    def close(self):
+        pass
+
+
+def test_stream_readiness_gate_replaces_the_foreground_gate(tmp_path, monkeypatch):
+    calls: list[str] = []
+    monkeypatch.setattr(drive, "_await_ready", lambda *a, **k: calls.append("ready"))
+    monkeypatch.setattr(drive, "_await_foreground", lambda *a, **k: calls.append("fg"))
+    steps = (DriveStep("tap-element", selector="Login"),)
+    _, run = _run(
+        tmp_path,
+        FakeSock([_button_frame()]),
+        steps=steps,
+        frida=StreamingElementHost(),
+        guest_state_mode="stream",
+    )
+    assert calls == ["ready"], "stream mode gates on readiness, not a frontmost streak"
+
+
+def test_stream_fallback_uses_the_poll_gate(tmp_path, monkeypatch):
+    calls: list[str] = []
+    monkeypatch.setattr(drive, "_await_ready", lambda *a, **k: calls.append("ready"))
+    monkeypatch.setattr(drive, "_await_foreground", lambda *a, **k: calls.append("fg"))
+    steps = (DriveStep("tap-element", selector="Login"),)
+    # FakeElementHost cannot stream (no on_detached/stream) → fallback to poll.
+    _, run = _run(
+        tmp_path,
+        FakeSock([_button_frame()]),
+        steps=steps,
+        frida=FakeElementHost(),
+        guest_state_mode="stream",
+    )
+    assert calls == ["fg"], "a stream that cannot start falls back to the poll gate"
+
+
+def test_run_drive_records_the_guest_state_source(tmp_path):
+    sense_state: dict = {}
+    _run(
+        tmp_path,
+        FakeSock([_button_frame()]),
+        steps=(DriveStep("tap-element", selector="Login"),),
+        frida=StreamingElementHost(),
+        guest_state_mode="stream",
+        sense_state=sense_state,
+    )
+    assert sense_state["guest_state"] == "stream"
+
+
+def test_await_ready_returns_on_a_ready_tree(tmp_path):
+    run = RunStore(base_dir=tmp_path / "runs").create("t")
+    drive._await_ready(FakeSock([_blank()]), run, guest_state=FakeGuestState(ready=True), poll=0.0)
+
+
+def test_await_ready_aborts_on_timeout(tmp_path):
+    run = RunStore(base_dir=tmp_path / "runs").create("t")
+    with pytest.raises(DriveAborted) as exc:
+        drive._await_ready(
+            FakeSock([_blank()]), run, guest_state=FakeGuestState(ready=False), poll=0.0
+        )
+    assert "never became ready" in str(exc.value)
+    assert (run.root / "evidence" / "screenshots" / "drive-foreground-timeout.png").is_file()
+
+
+def test_tap_prominent_aborts_when_the_stream_reports_death(tmp_path, monkeypatch):
+    class DeadState(FakeGuestState):
+        def snapshot(self):
+            return SimpleNamespace(tree_ready=False, alive=False, source="stream")
+
+    class ElementsOnly:
+        def elements(self, *, process=None):
+            return []
+
+    run = RunStore(base_dir=tmp_path / "runs").create("t")
+    frames = drive._FrameLog(run)
+    with pytest.raises(DriveAborted) as exc:
+        drive._tap_prominent(
+            FakeSock([_blank()]),
+            DriveStep("tap-prominent", secs=5.0),
+            bridge=ElementsOnly(),
+            poll_interval=0.0,
+            frames=frames,
+            guest_state=DeadState(),
+        )
+    assert "died" in str(exc.value)
+
+
+class LateAttachHost(StreamingElementHost):
+    """The app is not visible to Frida for the first N attaches — the
+    pre-launch / just-spawned window the lazy retry exists for."""
+
+    def __init__(self, *, fail_attaches=2, **kwargs):
+        super().__init__(**kwargs)
+        self._remaining = fail_attaches
+
+    def attach(self, name):
+        if name == "VulnFixture" and self._remaining > 0:
+            self._remaining -= 1
+            raise RuntimeError("app not up yet")
+        return super().attach(name)
+
+
+def test_stream_readiness_gate_passes_on_a_pushed_ready_event(tmp_path):
+    # Real `_await_ready` + real StreamingGuestState: the stream pushes
+    # tree_ready at start, so the gate passes without a sleep.
+    steps = (DriveStep("tap-element", selector="Login"),)
+    result, _run_dir = _run(
+        tmp_path,
+        FakeSock([_button_frame()]),
+        steps=steps,
+        frida=StreamingElementHost(),
+        guest_state_mode="stream",
+    )
+    assert result.foregrounded is True
+
+
+def test_stream_app_attach_retries_until_launch(tmp_path):
+    # The layer is built before the app process exists; the attach must be
+    # retried on later reads rather than falling back to poll.
+    steps = (DriveStep("tap-element", selector="Login"),)
+    result, _run_dir = _run(
+        tmp_path,
+        FakeSock([_button_frame()]),
+        steps=steps,
+        frida=LateAttachHost(fail_attaches=2),
+        guest_state_mode="stream",
+    )
+    assert result.foregrounded is True

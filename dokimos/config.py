@@ -41,6 +41,10 @@ DRIVE_ACTIONS = (
     "screenshot",
 )
 
+# Guest-state model: poll (request/response, the default) | stream (push, the
+# Frida sensor stream) | auto (stream, fall back to poll on a wedge).
+GUEST_STATE_MODES = ("poll", "stream", "auto")
+
 
 @dataclass(frozen=True)
 class DriveStep:
@@ -104,6 +108,8 @@ class DokimosConfig:
     # Guest transport: auto (direct, fall back to the Apple-ssh relay on a
     # Local Network Privacy EHOSTUNREACH) | direct (never relay) | relay.
     transport: str = "auto"
+    # Guest state: poll (request/response; the default) | stream (push) | auto.
+    guest_state: str = "poll"
     ssh: SshConfig = field(default_factory=SshConfig)
     proxy: ProxyConfig = field(default_factory=ProxyConfig)
     vphone_root: Path | None = None
@@ -142,6 +148,11 @@ def load_config(path: Path | None = None) -> DokimosConfig:
                 agent_run_wall_secs=int(agent_data.get("run_wall_secs", 3600)),
             )
             break
+    if cfg.guest_state not in GUEST_STATE_MODES:
+        raise ValueError(
+            f"guest_state {cfg.guest_state!r} is not one of {GUEST_STATE_MODES} — "
+            "poll (request/response) | stream (push) | auto"
+        )
     env_root = os.environ.get("VPHONE_ROOT")
     if env_root:
         cfg = replace(cfg, vphone_root=Path(env_root))

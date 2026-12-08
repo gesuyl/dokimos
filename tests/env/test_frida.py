@@ -51,12 +51,24 @@ class FakeScript:
         self.source = ""
         self.load_count = 0
         self.unload_count = 0
+        self.handlers: dict = {}
+        self.posts: list = []
 
     def load(self):
         self.load_count += 1
 
     def unload(self):
         self.unload_count += 1
+
+    def on(self, name: str, handler):
+        self.handlers[name] = handler
+
+    def post(self, payload):
+        self.posts.append(payload)
+
+    def emit(self, payload):
+        """Simulate a guest send(): deliver it to the message handler."""
+        self.handlers["message"]({"type": "send", "payload": payload}, None)
 
 
 class FakeSession:
@@ -65,6 +77,7 @@ class FakeSession:
         self.scripts: list[FakeScript] = []
         self.detached = False
         self.fail_create: Exception | None = None
+        self.handlers: dict = {}
 
     def create_script(self, source: str) -> FakeScript:
         if self.fail_create is not None:
@@ -73,6 +86,12 @@ class FakeSession:
         script.source = source
         self.scripts.append(script)
         return script
+
+    def on(self, name: str, handler):
+        self.handlers[name] = handler
+
+    def detach_with(self, reason):
+        self.handlers["detached"](reason, None)
 
     def detach(self):
         self.detached = True
@@ -424,6 +443,62 @@ def test_session_create_script_is_a_passthrough_the_caller_owns():
     assert script.load_count == 0, "passthrough returns an UNLOADED script; the caller loads"
     assert script.unload_count == 0
     assert session.detached is False, "creating a script must not detach anything"
+
+
+# --- stream(): the push half — guest send() → on_event, post() → guest ---
+
+
+def test_session_stream_routes_send_messages_to_the_consumer():
+    session = FakeSession()
+    events: list = []
+    FridaSession(session).stream(JS, events.append)
+    script = session.scripts[0]
+    assert script.source == JS and script.load_count == 1
+
+    script.emit({"type": "tree_ready", "labels": 3})
+    assert events == [{"type": "tree_ready", "labels": 3}]
+
+    # A non-send message (error/log) is not a state event.
+    script.handlers["message"]({"type": "error", "description": "boom"}, None)
+    assert events == [{"type": "tree_ready", "labels": 3}]
+
+
+def test_stream_consumer_exception_never_kills_the_frida_callback():
+    session = FakeSession()
+    FridaSession(session).stream(JS, lambda _p: (_ for _ in ()).throw(RuntimeError("bad")))
+    # Must not raise out of the message handler.
+    session.scripts[0].emit({"type": "layout"})
+
+
+def test_stream_post_sends_host_to_guest():
+    session = FakeSession()
+    handle = FridaSession(session).stream(JS, lambda _p: None)
+    handle.post({"type": "reconcile"})
+    assert session.scripts[0].posts == [{"type": "reconcile"}]
+
+
+def test_stream_unload_unloads_the_script():
+    session = FakeSession()
+    handle = FridaSession(session).stream(JS, lambda _p: None)
+    handle.unload()
+    assert session.scripts[0].unload_count == 1
+    handle.unload()  # idempotent — no second unload on a dropped script
+
+
+def test_stream_creation_failure_is_frida_error():
+    session = FakeSession()
+    session.fail_create = RuntimeError("SyntaxError: nope")
+    with pytest.raises(FridaError) as exc:
+        FridaSession(session).stream(JS, lambda _p: None)
+    assert "SyntaxError" in exc.value.diagnosis
+
+
+def test_session_on_detached_delegates_the_reason():
+    session = FakeSession()
+    reasons: list[str] = []
+    FridaSession(session).on_detached(reasons.append)
+    session.detach_with("process-terminated")
+    assert reasons == ["process-terminated"]
 
 
 # --- dependency hygiene: the heavy native wheel stays out of unrelated imports ---
