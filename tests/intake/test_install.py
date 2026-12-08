@@ -109,28 +109,40 @@ def test_one_file_server_binds_the_requested_host(tmp_path):
         _OneFileServer(ipa, "203.0.113.99")
 
 
-def _png(color: tuple[int, int, int], size: tuple[int, int] = (1290, 2796)) -> bytes:
-    """Minimal PNG of one solid color for dialog-detection tests."""
-    import io
+def test_trollstore_sheet_tap_is_blind_and_panel_scaled(monkeypatch):
+    """The sheet tap is screenshot-free: one fixed panel-scaled coordinate, no
+    frame read, stopping early once the registry settles."""
+    import dokimos.intake.install as install_mod
+    from dokimos.env.screen import PANEL_FALLBACK
 
-    from PIL import Image
+    monkeypatch.setattr(install_mod.time, "sleep", lambda _: None)
+    taps: list[tuple[int, int]] = []
 
-    buf = io.BytesIO()
-    Image.new("RGB", size, color).save(buf, format="PNG")
-    return buf.getvalue()
+    class Sock:
+        def tap(self, x, y):
+            taps.append((x, y))
+
+    class Ssh:
+        def __init__(self):
+            self.reads = 0
+
+        def run(self, cmd, timeout=None):
+            self.reads += 1
+            if self.reads >= 2:  # the app appears on the registry's 2nd read
+                return 0, "com.example.demo : /path/Demo.app\n", ""
+            return 1, "", ""
+
+    install_mod._tap_trollstore_install(Sock(), Ssh(), "com.example.demo")
+    x, y = int(0.744 * PANEL_FALLBACK[0]), int(0.901 * PANEL_FALLBACK[1])
+    assert taps and all(t == (x, y) for t in taps)
+    assert len(taps) == 2, "stops as soon as the registry shows the app"
 
 
-def test_install_button_region_detected_on_blue():
-    from dokimos.intake.install import _install_button_present
+def test_trollstore_sheet_tap_no_socket_is_a_noop(monkeypatch):
+    import dokimos.intake.install as install_mod
 
-    # TrollStore's Install button is the system blue in the lower-right region
-    assert _install_button_present(_png((10, 132, 255))) is True
-
-
-def test_install_button_region_absent_on_gray():
-    from dokimos.intake.install import _install_button_present
-
-    assert _install_button_present(_png((118, 118, 128))) is False
+    monkeypatch.setattr(install_mod.time, "sleep", lambda _: None)
+    install_mod._tap_trollstore_install(None, object(), "com.example.demo")  # must not raise
 
 
 def test_trollstorehelper_primary_route(tmp_path):

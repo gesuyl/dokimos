@@ -4,7 +4,6 @@
 
 from __future__ import annotations
 
-import io
 import plistlib
 import re
 import tempfile
@@ -17,10 +16,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
-from PIL import Image
-
+from dokimos.env.screen import PANEL_FALLBACK
 from dokimos.env.ssh import ReconnectingSsh
-from dokimos.env.vision import install_sheet_button_present as _install_button_present
 
 TROLLSTORE_INSTALL = "apple-magnifier://install?url={url}"
 TROLLSTORE_HELPER = "/var/jb/Applications/TrollStoreLite.app/trollstorehelper"
@@ -83,25 +80,36 @@ def _handler_for(file_path: Path) -> type[BaseHTTPRequestHandler]:
     return Handler
 
 
-def _tap_trollstore_install(sock: Any) -> None:
-    """Confirm TrollStore’s installation dialog through the VM input socket."""
-    import tempfile
-    import time
+# TrollStore's install sheet renders its system Install button at this
+# fractional position (verified on TrollStore Lite 2.1, 1290x2796). The sheet
+# has no runtime handle to query, so the tap is blind — the guest registry is
+# the oracle, checked after each tap.
+_SHEET_BUTTON = (0.744, 0.901)
+_SHEET_TAPS = 6
+_SHEET_TAP_INTERVAL = 2.0
 
+
+def _tap_trollstore_install(sock: Any, ssh: Any = None, bundle_id: str | None = None) -> None:
+    """Tap TrollStore’s install sheet at its known button — no screenshot.
+
+    The sheet has no handle to query, so this is a blind, self-verifying tap: it
+    stops early once the registry shows the app installed. The caller still runs
+    `verify_container` to let the install settle. A tap sent before the sheet is
+    up lands on SpringBoard (the app under test is not launched yet).
+    """
     if sock is None:
         return
-    deadline = time.monotonic() + 45
-    with tempfile.NamedTemporaryFile(suffix=".png") as tmp:
-        while time.monotonic() < deadline:
-            sock.call({"t": "screenshot", "path": tmp.name})
-            data = Path(tmp.name).read_bytes()
-            image = Image.open(io.BytesIO(data))
-            width, height = image.size
-            if width and height and _install_button_present(data):
-                sock.tap(int(width * 0.744), int(height * 0.901))
-                time.sleep(2)
-                return
-            time.sleep(2)
+    width, height = PANEL_FALLBACK
+    x, y = int(_SHEET_BUTTON[0] * width), int(_SHEET_BUTTON[1] * height)
+    for _ in range(_SHEET_TAPS):
+        sock.tap(x, y)
+        time.sleep(_SHEET_TAP_INTERVAL)
+        if (
+            ssh is not None
+            and bundle_id is not None
+            and registered_app_path(ssh, bundle_id) is not None
+        ):
+            return
 
 
 def _trollstore_install(
@@ -130,14 +138,14 @@ def _trollstore_install(
                 f"trollstorehelper rc={rc}: {err.strip()[:150]} | uiopen failed "
                 f"(rc={rc}) — helper missing: {helper_missing}",
             )
-        _tap_trollstore_install(sock)
+        _tap_trollstore_install(sock, ssh, bundle_id)
         container = verify_container(ssh, bundle_id)
         if container is None:
             return InstallResult(
                 False,
                 "trollstore",
                 "TrollStore did not install within timeout — helper route failed "
-                f"(rc={rc}) and the URL-scheme sheet was not confirmed. Needs a "
+                f"(rc={rc}) and the URL-scheme sheet tap did not confirm. Needs a "
                 "WINDOWED launch for the tap fallback; the helper binary lives at "
                 f"{TROLLSTORE_HELPER} (root).",
             )

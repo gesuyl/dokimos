@@ -3,7 +3,7 @@ name = "dokimos"
 version = "0.1.0"
 description = "MSTG/MASTG-style iOS assessment framework on a pinned vphone-cli jailbroken VM"
 requires-python = ">=3.12"
-dependencies = ["frida>=17,<18", "mcp>=1.2,<2", "mitmproxy>=11", "paramiko>=3.5", "pillow>=11"]
+dependencies = ["frida>=17,<18", "mcp>=1.2,<2", "mitmproxy>=11", "paramiko>=3.5"]
 
 [project.scripts]
 dokimos = "dokimos.cli:main"
@@ -13,6 +13,9 @@ dev = [
     "pytest>=8.3",
     "ruff>=0.8",
     "mypy>=1.13",
+    # Runtime no longer touches pixels (screen.py/watches use probes); PNG
+    # fixtures in the tests do, so Pillow is a dev dependency.
+    "pillow>=11",
 ]
 
 [build-system]

@@ -475,12 +475,12 @@ dependencies = [
     { name = "mcp" },
     { name = "mitmproxy" },
     { name = "paramiko" },
-    { name = "pillow" },
 ]
 
 [package.dev-dependencies]
 dev = [
     { name = "mypy" },
+    { name = "pillow" },
     { name = "pytest" },
     { name = "ruff" },
 ]
@@ -491,12 +491,12 @@ requires-dist = [
     { name = "mcp", specifier = ">=1.2,<2" },
     { name = "mitmproxy", specifier = ">=11" },
     { name = "paramiko", specifier = ">=3.5" },
-    { name = "pillow", specifier = ">=11" },
 ]
 
 [package.metadata.requires-dev]
 dev = [
     { name = "mypy", specifier = ">=1.13" },
+    { name = "pillow", specifier = ">=11" },
     { name = "pytest", specifier = ">=8.3" },
     { name = "ruff", specifier = ">=0.8" },
 ]
