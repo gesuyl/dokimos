@@ -47,14 +47,6 @@ def _blank() -> bytes:
     return buf.getvalue()
 
 
-def _black() -> bytes:
-    """A solid-black frame (the asleep oracle's reference: measured, not
-    interpreted — screen-state-converge-guard spec)."""
-    buf = io.BytesIO()
-    Image.new("RGB", (400, 800), (0, 0, 0)).save(buf, format="PNG")
-    return buf.getvalue()
-
-
 def _sliver() -> bytes:
     """The canonical ambiguous-band sample: a 4x4 blue sliver on gray
     (readable, blue above the noise floor, nothing button-shaped)."""
@@ -289,12 +281,12 @@ class FakeElementHost:
         )
 
 
-def _run(tmp_path, sock, steps=DEFAULT_DRIVE_PLAN, frida=None):
+def _run(tmp_path, sock, steps=DEFAULT_DRIVE_PLAN, frida=None, ssh=None):
     run = RunStore(base_dir=tmp_path / "runs").create("t")
     if frida is None:
         frida = FakeElementHost()  # the button host unless a test overrides
     result = run_drive(
-        FakeSsh(),
+        ssh if ssh is not None else FakeSsh(),
         sock,
         FakeMitm(),
         "com.dokimos.fixture",
@@ -439,26 +431,26 @@ def test_aborted_drive_flows_ride_the_exception(tmp_path, monkeypatch):
     )
 
 
-def test_ensure_unlocked_presses_until_the_frame_is_awake(tmp_path, monkeypatch):
+def test_ensure_unlocked_presses_until_awake(tmp_path, monkeypatch):
     import dokimos.pipeline.drive as drive_mod
     from dokimos.pipeline.drive import ensure_unlocked
 
     sleeps: list[float] = []
     monkeypatch.setattr(drive_mod.time, "sleep", lambda s: sleeps.append(s))
-    sock = FakeSock([_black(), _black(), _blank()])  # asleep, asleep, awake
+    sock = FakeSock([_blank()])
     run = RunStore(base_dir=tmp_path / "runs").create("t")
-    path = ensure_unlocked(sock, run, settle=1.5)
-    assert sock.keys.count("home") == 2, "a black frame is woken with a HOME press"
-    assert sleeps and sleeps[0] == 1.5, "the settle is slept between press and read"
-    assert len(sock.swipes) == 1, "the awake frame gets the unlock swipe (HOME cannot unlock)"
+    path = ensure_unlocked(sock, run, ssh=ProbeSsh([1, 1, 0]), settle=1.5)
+    assert sock.keys.count("home") == 2, "each locked read is woken with a HOME press"
+    assert sleeps and sleeps[0] == 1.5, "the settle is slept between press and swipe"
+    assert len(sock.swipes) == 1, "the awake read gets the unlock swipe (HOME cannot unlock)"
     assert path.name == "post-unlock.png" and path.is_file()
     assert not (path.parent / "post-unlock.note.txt").exists(), (
-        "no failure note when the frame proved awake"
+        "no failure note when the probe proved awake"
     )
 
 
 def test_ensure_unlocked_bounded_when_the_screen_never_wakes(tmp_path, monkeypatch):
-    """A screen that never leaves black must not spin forever — bounded
+    """A screen whose lock probe never clears must not spin forever — bounded
     press BLOCKS (4 per convergence attempt, whole blocks only — the state
     machine is monotonic, so retrying the block only helps a transient sock),
     the failure RECORDED (never an abort), and the drive proceeds: the
@@ -466,9 +458,9 @@ def test_ensure_unlocked_bounded_when_the_screen_never_wakes(tmp_path, monkeypat
     from dokimos.pipeline.drive import ensure_unlocked
 
     monkeypatch.setattr(drive, "_UNLOCK_BUDGET", 0.0)
-    sock = FakeSock([_black()])
+    sock = FakeSock([_blank()])
     run = RunStore(base_dir=tmp_path / "runs").create("t")
-    path = ensure_unlocked(sock, run, settle=0.0)
+    path = ensure_unlocked(sock, run, ssh=ProbeSsh([1]), settle=0.0)
     assert sock.keys and set(sock.keys) == {"home"}
     assert len(sock.keys) % 4 == 0, "presses come in whole convergence blocks"
     assert path.name == "post-unlock.png" and path.is_file()
@@ -478,16 +470,17 @@ def test_ensure_unlocked_bounded_when_the_screen_never_wakes(tmp_path, monkeypat
     )
 
 
-def test_converge_home_swipes_an_awake_frame_and_wakes_a_black_one(tmp_path):
-    """A black frame means asleep (HOME wakes it); an awake frame may be the
-    LOCK screen, which only a swipe dismisses (HOME would not)."""
+def test_converge_home_wakes_when_locked_then_swipes_when_awake(tmp_path):
+    """A locked/blanked read (True) is woken with HOME; an awake read (False)
+    may be the LOCK screen, which only a swipe dismisses (HOME would not)."""
     from dokimos.env.screen import converge_home
 
-    sock = FakeSock([_black(), _blank()])  # asleep, then awake
-    out = converge_home(sock, settle=0.0)
+    sock = FakeSock([_blank()])
+    states = iter([True, False])
+    out = converge_home(sock, probe=lambda: next(states, False), settle=0.0)
     assert out["converged"] is True
-    assert sock.keys.count("home") == 1, "the black frame is woken with a HOME press"
-    assert len(sock.swipes) == 1, "the awake frame is unlocked with a swipe"
+    assert sock.keys.count("home") == 1, "the locked read is woken with a HOME press"
+    assert len(sock.swipes) == 1, "the awake read is unlocked with a swipe"
 
 
 def test_ensure_unlocked_writes_the_named_artifact(tmp_path):
@@ -499,33 +492,35 @@ def test_ensure_unlocked_writes_the_named_artifact(tmp_path):
     assert path.name == "pre-launch-unlock.png" and path.is_file()
 
 
-def test_ensure_unlocked_swipe_fallback_sized_from_frame(tmp_path):
+def test_ensure_unlocked_swipe_fallback_sized_from_panel(tmp_path):
     """When the input channel is dead (keys raise) convergence fails and the
-    best-effort fallback swipes up, sized from the readable frame."""
+    best-effort fallback swipes up, sized from the panel constant — no frame."""
+    from dokimos.env.screen import PANEL_FALLBACK
     from dokimos.pipeline.drive import ensure_unlocked
 
-    sock = KeyDeadSock([_black()])  # 400x800 readable frame, key channel dead
+    sock = KeyDeadSock([_blank()])  # key channel dead
     run = RunStore(base_dir=tmp_path / "runs").create("t")
     path = ensure_unlocked(sock, run, settle=0.0)
     assert sock.keys == [], "the dead key never lands a HOME press"
     assert len(sock.swipes) == 2
     assert sock.swipes[0] == sock.swipes[1]
     x1, y1, x2, y2, ms = sock.swipes[0]
-    assert (x1, y1) == (0.5 * 400, 0.85 * 800)  # vertical swipe up, mid-screen
-    assert (x2, y2) == (0.5 * 400, 0.15 * 800)
+    assert (x1, y1) == (0.5 * PANEL_FALLBACK[0], 0.85 * PANEL_FALLBACK[1])  # swipe up, mid-screen
+    assert (x2, y2) == (0.5 * PANEL_FALLBACK[0], 0.15 * PANEL_FALLBACK[1])
     assert ms == 150
     assert path.name == "post-unlock.png" and path.is_file()
 
 
 def test_ensure_unlocked_fallback_survives_dead_encoder(tmp_path):
-    from dokimos.pipeline.drive import _FALLBACK_FRAME, ensure_unlocked
+    from dokimos.env.screen import PANEL_FALLBACK
+    from dokimos.pipeline.drive import ensure_unlocked
 
-    sock = KeyDeadSock([None])  # encoder not settled: no readable frame at all
+    sock = KeyDeadSock([None])  # encoder not settled: no readable frame
     run = RunStore(base_dir=tmp_path / "runs").create("t")
     path = ensure_unlocked(sock, run, settle=0.0)
     assert len(sock.swipes) == 2, "swipes still sent — any input wakes the screen"
     x1, y1, _, _, _ = sock.swipes[0]
-    assert (x1, y1) == (0.5 * _FALLBACK_FRAME[0], 0.85 * _FALLBACK_FRAME[1])
+    assert (x1, y1) == (0.5 * PANEL_FALLBACK[0], 0.85 * PANEL_FALLBACK[1])
     assert path.name == "post-unlock.ERROR.txt" and path.is_file()
 
 
@@ -566,7 +561,7 @@ def test_run_drive_unlocks_before_launching(tmp_path):
     before_launch = order[:first_launch]
     assert before_launch.count("swipe") >= 1, "the unlock swipe precedes launch"
     assert before_launch.count("screenshot") >= 2, (
-        "the luminance read AND the post-unlock / pre-launch evidence precede launch"
+        "the post-unlock and pre-launch evidence shots precede launch"
     )
     assert order.index("swipe") < first_launch
     assert run.artifact("screenshots/pre-launch-unlock.png").is_file(), (
@@ -1040,7 +1035,7 @@ def test_fractional_tap_waits_for_foreground_signature(tmp_path):
             ]
         ),
     )
-    assert sock.taps == [(200, 400)], "coords resolved from the APP frame dims"
+    assert sock.taps == [(645, 1398)], "coords resolved from the panel constant"
     # The tap consumed the two mismatching reads (and their evidence frames)
     # BEFORE firing.
     assert all(n >= 4 for n in sock.tap_after_frames)
@@ -1189,6 +1184,7 @@ def test_input_steps_converge_screen_state_first(tmp_path):
         tmp_path,
         sock,
         steps=(DriveStep(action="screenshot"), DriveStep(action="tap", x=0.5, y=0.5)),
+        ssh=ProbeSsh([0]),  # the lock probe reports awake (unlocked)
         frida=FakeElementHost(
             # reads: streak(2x fixture) → baseline(fixture) → guard-check
             # sees springboard (app not frontmost → converge) → later
@@ -1206,7 +1202,7 @@ def test_input_steps_converge_screen_state_first(tmp_path):
         ),
     )
     assert result.flows, "the drive completed"
-    assert sock.keys.count("home") == 0, "an awake frame converges by swipe, never HOME"
+    assert sock.keys.count("home") == 0, "an awake (unlocked) read converges by swipe, never HOME"
     assert sock.swipes, "the guard's converge (unlock swipe) ran"
     assert len(sock.taps) == 1, "exactly the plan tap"
 
@@ -1257,7 +1253,10 @@ def test_guard_never_backgrounds_a_foregrounded_app(tmp_path):
             order.append("tap")
             return super().tap(x, y)
 
-    class OrderedSsh(FakeSsh):
+    class OrderedSsh(ProbeSsh):
+        def __init__(self):
+            super().__init__([0])  # awake/unlocked: converge by swipe, never HOME
+
         def run(self, cmd, timeout=None):
             order.append("uiopen" if "uiopen" in cmd else "run")
             return super().run(cmd, timeout)
@@ -1350,7 +1349,11 @@ def test_silent_tap_on_a_wedged_channel_raises_input_channel_dead(tmp_path):
         )
     assert "fresh clone" in exc.value.diagnosis.lower()
     assert "home" in sock.keys, "the differential pressed home"
-    assert sock.taps == [((0.5 * 400), (0.5 * 800))], "only the plan tap fired"
+    from dokimos.env.screen import PANEL_FALLBACK
+
+    assert sock.taps == [(0.5 * PANEL_FALLBACK[0], 0.5 * PANEL_FALLBACK[1])], (
+        "only the plan tap fired, sized from the panel constant"
+    )
 
 
 def test_silent_tap_on_a_live_channel_keeps_the_app_side_abort(tmp_path):

@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from dokimos.config import DokimosConfig, load_config
-from dokimos.env.elements import Element, ElementBridge, classify_screen
+from dokimos.env.elements import Element, ElementBridge, classify_screen, lock_state
 from dokimos.env.guest import (
     VmMetadataCollector,
     _ps_hit,
@@ -151,12 +151,17 @@ class VmSession:
 
     def screen_guard(self) -> Any:
         # Recreate the input guard when adopting a VM.
-        from dokimos.env.screen import ScreenGuard
+        from dokimos.env.screen import ScreenGuard, converge_home
+
+        def probe() -> str:
+            return str(classify_screen(self.bridge(), self.ssh())["screen"])
 
         return self._handle(
             "screen_guard",
             lambda: ScreenGuard(
-                self.sock(), screen=lambda: classify_screen(self.bridge(), self.ssh())["screen"]
+                self.sock(),
+                screen=probe,
+                converge=lambda sock: converge_home(sock, probe=lambda: lock_state(self.ssh())),
             ),
         )
 
@@ -264,9 +269,9 @@ class VmSession:
                 run_logs=self._scratch_dir() / "logs",
             )
             self._adopt(name, ip)
-            # Converge the screen to HOME (wake + insurance press)
+            # Converge the screen to HOME (wake + unlock) from the lock probe.
             sock = self.sock()
-            converge_home(sock, settle=2.0)
+            converge_home(sock, probe=lambda: lock_state(self.ssh()), settle=2.0)
             # Dismiss any setup nag
             try:
                 overlay = dismiss_setup_overlay(self.bridge(), self.sock())

@@ -71,20 +71,13 @@ def test_drive_steps_require_a_selector_for_action_steps(tmp_path, monkeypatch):
         load_config()
 
 
-def test_drive_steps_tap_requires_a_prior_screenshot(tmp_path, monkeypatch):
+def test_drive_steps_tap_needs_no_prior_screenshot(tmp_path, monkeypatch):
+    # A fractional tap resolves against the panel constant — no screenshot step
+    # is required (screenshots are evidence, not an oracle).
     monkeypatch.chdir(tmp_path)
     (tmp_path / "dokimos.toml").write_text('[[drive.steps]]\naction = "tap"\nx = 0.5\ny = 0.5\n')
-    with pytest.raises(ValueError, match="prior 'screenshot' step"):
-        load_config()
-
-
-def test_drive_steps_tap_after_a_screenshot_is_ok(tmp_path, monkeypatch):
-    monkeypatch.chdir(tmp_path)
-    (tmp_path / "dokimos.toml").write_text(
-        '[[drive.steps]]\naction = "screenshot"\n\n'
-        '[[drive.steps]]\naction = "tap"\nx = 0.5\ny = 0.5\n'
-    )
-    assert [s.action for s in load_config().drive_steps] == ["screenshot", "tap"]
+    steps = load_config().drive_steps
+    assert steps[0].action == "tap" and steps[0].x == 0.5
 
 
 def test_toml_deep_merge(tmp_path, monkeypatch):

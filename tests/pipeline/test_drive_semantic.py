@@ -27,8 +27,8 @@ class SockStub:
         return {"ok": True}
 
     def screenshot(self, path=None):
-        # Default: a real gray frame (awake); frames=[b"dead"] raises like a
-        # not-yet-settled encoder. Black/gray PNGs gate the luminance oracle.
+        # Default: a real gray frame (evidence capture); frames=[b"dead"]
+        # raises like a not-yet-settled encoder. Convergence reads no frame.
         from pathlib import Path as _P
 
         if self._frames is None:
@@ -86,41 +86,30 @@ def test_band_constants_are_gone():
     assert not hasattr(drive, "_HOME_BAND_BYTES")
 
 
-def test_ensure_unlocked_converges_on_luminance(tmp_path, monkeypatch):
-    import io
-
-    from PIL import Image
-
+def test_ensure_unlocked_converges_from_the_lock_probe(tmp_path, monkeypatch):
     from dokimos.evidence.store import RunStore
 
-    def _solid(rgb):
-        buf = io.BytesIO()
-        Image.new("RGB", (400, 800), rgb).save(buf, format="PNG")
-        return buf.getvalue()
-
     run = RunStore(base_dir=tmp_path / "runs").create("t")
-    sock = SockStub([_solid((60, 60, 60))])  # awake immediately
-    path = drive.ensure_unlocked(sock, run, settle=0.0)
-    assert path.is_file() and len(sock.swipes) >= 1  # an awake frame unlocks by swipe
-    assert sock.keys.count("home") == 0, "no HOME press on an awake (possibly locked) frame"
+    sock = SockStub()  # the lock probe, not the frame, drives convergence
+    path = drive.ensure_unlocked(sock, run, ssh=SshStub(), settle=0.0)
+    assert path.is_file() and len(sock.swipes) == 1  # an awake probe unlocks by swipe
+    assert sock.keys.count("home") == 0, "no HOME press on an awake (unlocked) probe"
     monkeypatch.setattr(drive, "_UNLOCK_BUDGET", 0.0)
-    monkeypatch.setattr(drive, "_REACTIVITY_WINDOW", 0.2)
-    sock2 = SockStub([_solid((0, 0, 0))])  # black forever
-    drive.ensure_unlocked(sock2, run, settle=0.0, max_presses=2)
-    assert len(sock2.keys) >= 2  # bounded wake blocks (all HOME, screen never awake)
+    sock2 = SockStub()
+    locked = SshStub(out="com.apple.springboard.hasBlankedScreen 1\n")
+    drive.ensure_unlocked(sock2, run, ssh=locked, settle=0.0, max_presses=2)
+    assert len(sock2.keys) >= 2  # bounded wake blocks (all HOME, probe never clears)
 
 
 def test_ensure_unlocked_dead_encoder_records_and_proceeds(tmp_path):
-    # The retired "unknown probe" note's successor: a transport that cannot
-    # even serve frames is RECORDED (never an abort) with the fallback sent.
+    # Convergence needs no frame; a transport that cannot serve the evidence
+    # screenshot still converges and RECORDS the capture loss (never an abort).
     from dokimos.evidence.store import RunStore
 
     run = RunStore(base_dir=tmp_path / "runs").create("t")
     sock = SockStub([b"dead"])
     path = drive.ensure_unlocked(sock, run, settle=0.0)
-    note = path.parent / "post-unlock.note.txt"
-    assert note.is_file() and "did not converge" in note.read_text()
-    assert len(sock.swipes) == 2, "best-effort wake swipes still sent"
+    assert sock.keys == ["home"] and len(sock.swipes) == 1, "convergence never reads a frame"
     assert path.name == "post-unlock.ERROR.txt"
 
 

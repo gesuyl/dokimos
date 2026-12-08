@@ -845,7 +845,7 @@ def test_ensure_clears_a_stale_install_failure_from_vm_status(tmp_path, monkeypa
         "clone_for_assessment",
         lambda vphone, cfg, label, run_logs=None: ("vm-c", "9.9.9.9"),
     )
-    monkeypatch.setattr(screen_mod, "converge_home", lambda sock, settle=2.0: None)
+    monkeypatch.setattr(screen_mod, "converge_home", lambda sock, **kw: None)
     monkeypatch.setattr(
         session_mod,
         "dismiss_setup_overlay",
@@ -900,8 +900,8 @@ def test_type_text_miss_attaches_the_fresh_rows_not_stale(tmp_path):
 
 class NullGuard:
     """Existing session tests: screen-state convergence is not under test —
-    inject a no-op so the real ScreenGuard never runs (its luminance read
-    needs decodable frames the fakes do not carry)."""
+    inject a no-op so the real ScreenGuard never runs (its lock probe would
+    hit the guest over ssh)."""
 
     def before_input(self):
         return None
@@ -1255,8 +1255,8 @@ def test_rebind_clears_stale_async_results_from_vm_status(tmp_path, monkeypatch)
 
 
 class FrameSock(FakeSock):
-    """FakeSock whose screenshots decode — the real default guard's asleep
-    oracle reads them. A solid non-black frame, or black when `black`."""
+    """FakeSock whose screenshots decode (evidence capture the input tools may
+    write); the default guard now decides from the ssh lock probe."""
 
     def __init__(self, *, black=False):
         super().__init__()

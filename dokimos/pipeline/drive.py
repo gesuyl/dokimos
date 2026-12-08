@@ -2,24 +2,21 @@
 
 from __future__ import annotations
 
-import io
 import json
 import shlex
 import tempfile
 import time
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from PIL import Image
-
 from dokimos.config import DokimosConfig, DriveStep
-from dokimos.env.elements import Element
+from dokimos.env.elements import Element, lock_state
 from dokimos.env.frida import FridaError
 from dokimos.env.guest import GuestError, _ps_hit, launch_app, refocus_app
-from dokimos.env.screen import ScreenGuard, converge_home
+from dokimos.env.screen import PANEL_FALLBACK, ScreenGuard, converge_home
 from dokimos.env.sense import (
     RenderSample,
     SenseError,
@@ -104,8 +101,12 @@ def load_drive_steps(config: DokimosConfig) -> tuple[DriveStep, ...]:
     return config.drive_steps or DEFAULT_DRIVE_PLAN
 
 
-# Use the VM’s panel dimensions until a frame is available.
-_FALLBACK_FRAME = (1290, 2796)
+def _lock_probe(ssh: Any) -> Callable[[], bool | None] | None:
+    """A convergence lock probe (the guest's notifyutil state), or None when no
+    ssh channel is available — unknown is never a screenshot."""
+    if ssh is None:
+        return None
+    return lambda: lock_state(ssh)
 
 
 def ensure_unlocked(
@@ -113,19 +114,19 @@ def ensure_unlocked(
     run: RunDir,
     *,
     ssh: Any = None,
-    bridge: Any = None,
     settle: float | None = None,
     max_presses: int = 4,
     artifact: str = "screenshots/post-unlock.png",
 ) -> Path:
-    """Wake and unlock the guest with bounded input and screenshot checks."""
+    """Wake and unlock the guest with bounded input, checking the lock probe."""
     wait = _UNLOCK_SETTLE if settle is None else settle
     path = run.artifact(artifact)
     base = path.with_suffix("")
+    probe = _lock_probe(ssh)
 
     def _converged() -> bool:
         try:
-            converge_home(sock, max_presses=max_presses, settle=wait)
+            converge_home(sock, probe=probe, max_presses=max_presses, settle=wait)
         except Exception:  # noqa: BLE001 — recorded, never aborts
             return False
         return True
@@ -137,9 +138,8 @@ def ensure_unlocked(
         # swipe fallback below still runs (the launch verification and
         # ambiguity gate are the backstops). The key channel being dead
         # (vphoned down) keeps the fallback: any input can wake the screen.
-        with tempfile.TemporaryDirectory(prefix="dokimos-unlock-") as tmp:
-            frame = _grab(sock, Path(tmp) / "frame.png")
-            width, height = _png_size(frame or b"") or _FALLBACK_FRAME
+        # Sized from the panel constant, never a screenshot.
+        width, height = PANEL_FALLBACK
         for _ in range(2):
             sock.swipe(0.5 * width, 0.85 * height, 0.5 * width, 0.15 * height, ms=150)
             time.sleep(wait)
@@ -290,7 +290,7 @@ def run_drive(
         )
     if sock is not None:
         # Wake and unlock the guest before launching the app.
-        ensure_unlocked(sock, run, ssh=ssh, bridge=bridge)
+        ensure_unlocked(sock, run, ssh=ssh)
         # Dismiss setup alerts that intercept input (best-effort: a dead sensing
         # session must not abort the drive — the ambiguity gate is the backstop).
         if sense is not None:
@@ -334,9 +334,7 @@ def run_drive(
         # rather than wasting the remaining attempts (a locked launch never
         # presents the app).
         with suppress(Exception):  # nudge is best-effort
-            ensure_unlocked(
-                sock, run, ssh=ssh, bridge=bridge, artifact="screenshots/launch-nudge-unlock.png"
-            )
+            ensure_unlocked(sock, run, ssh=ssh, artifact="screenshots/launch-nudge-unlock.png")
 
     def _drive_launch(*, marker: str | None, fallback: Any = None) -> None:
         try:
@@ -368,13 +366,7 @@ def run_drive(
         # screen out from under a merely-slow app.
         if sock is not None and not _app_frontmost():
             with suppress(Exception):  # the relaunch itself is the attempt
-                ensure_unlocked(
-                    sock,
-                    run,
-                    ssh=ssh,
-                    bridge=bridge,
-                    artifact="screenshots/relaunch-unlock.png",
-                )
+                ensure_unlocked(sock, run, ssh=ssh, artifact="screenshots/relaunch-unlock.png")
         # Bring the verified app forward without spawning another process.
         _drive_launch(marker=None)
 
@@ -400,9 +392,7 @@ def run_drive(
     # an UNLOCKED screen (a locked launch shows nothing and trips the ambiguity
     # gate). Re-assert unlock, recorded apart from the start-of-drive shot.
     if sock is not None:
-        ensure_unlocked(
-            sock, run, ssh=ssh, bridge=bridge, artifact="screenshots/pre-launch-unlock.png"
-        )
+        ensure_unlocked(sock, run, ssh=ssh, artifact="screenshots/pre-launch-unlock.png")
     _drive_launch(marker=process_marker, fallback=frida)
     if app_state is not None:
         app_state["foreground"] = _app_frontmost()
@@ -565,11 +555,16 @@ def run_drive(
     screenshots: list[Path] = []
     frames = _FrameLog(run)
     reactivity_baseline: RenderSample | None = None
-    last_size: tuple[int, int] | None = None
 
+    # Convergence decides from the guest's notifyutil lock state; no screenshot
+    # is read to guard input. The caller gates this on `_app_frontmost()` (an
+    # awake foreground app never converges), so no frida read is needed here.
+    guard_probe = _lock_probe(ssh)
     screen_guard = ScreenGuard(
         sock,
-        converge=lambda s: converge_home(s, settle=_UNLOCK_SETTLE, max_presses=4),
+        converge=lambda s: converge_home(
+            s, probe=guard_probe, settle=_UNLOCK_SETTLE, max_presses=4
+        ),
     )
 
     # Gray-box steps resolve app-specific names; write the action map (controls'
@@ -627,7 +622,7 @@ def run_drive(
                     )
                     sock.tap(*center)
                 elif step.action == "tap":
-                    sock.tap(*_resolve_tap(step, last_size))
+                    sock.tap(*_resolve_tap(step))
                 elif step.action == "tap-element":
                     resolve_tap_element(bridge, step.selector, sock, process=process_marker)
                 elif step.action == "send-action":
@@ -727,14 +722,12 @@ def run_drive(
                     time.sleep(step.secs)
                 elif step.action == "screenshot":
                     screenshots.append(_screenshot_step(sock, run, index))
-                    size = _png_size(screenshots[-1].read_bytes())
-                    if size is not None:
-                        last_size = size
                 else:  # config validates actions; this is a programmatic caller
                     raise DriveAborted(
                         f"unknown drive action {step.action!r}",
                         diagnosis=(
-                            "valid actions: tap-prominent, tap, tap-element, wait, screenshot"
+                            "valid actions: tap-prominent, tap, tap-element, send-action, "
+                            "call, discover, wait, screenshot"
                         ),
                     )
                 if (
@@ -979,21 +972,15 @@ def _grab(sock: Any, tmp_png: Path) -> bytes | None:
         return None
 
 
-def _resolve_tap(step: DriveStep, last_size: tuple[int, int] | None) -> tuple[int, int]:
+def _resolve_tap(step: DriveStep) -> tuple[int, int]:
+    """Fractional (0.0-1.0) coords → guest pixels, sized from the panel
+    constant — no screenshot step (and no frame read) is required."""
     if step.x is None or step.y is None:
         raise DriveAborted(
             f"tap step without fractional coords (x={step.x}, y={step.y})",
             diagnosis="drive.steps tap entries need both x and y in 0.0-1.0 fractional coords",
         )
-    if last_size is None:
-        raise DriveAborted(
-            "tap step has no frame to resolve its coords against",
-            diagnosis=(
-                "no readable frame was captured before this tap — put a screenshot step "
-                "first so the fractional coords have frame dimensions"
-            ),
-        )
-    width, height = last_size
+    width, height = PANEL_FALLBACK
     return int(step.x * width), int(step.y * height)
 
 
@@ -1010,16 +997,6 @@ def _screenshot_step(sock: Any, run: RunDir, index: int) -> Path:
             f"diagnosis: {getattr(exc, 'diagnosis', '(none)')}\n"
         )
         return error
-
-
-def _png_size(png: bytes) -> tuple[int, int] | None:
-    """Frame dimensions for coordinate math (swipe sizing, fractional taps) —
-    geometry extraction, never screen-state classification."""
-    try:
-        with Image.open(io.BytesIO(png)) as image:
-            return image.size
-    except Exception:
-        return None
 
 
 def _safe_elements(bridge: Any) -> list[Element]:

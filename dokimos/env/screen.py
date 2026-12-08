@@ -1,17 +1,24 @@
-"""Classify guest screen state and guard input delivery."""
+"""Classify guest screen state and guard input delivery.
+
+Convergence decides from a state PROBE — the guest's notifyutil lock state —
+never from a screenshot. The display's pixels are evidence, not an oracle.
+"""
 
 from __future__ import annotations
 
-import tempfile
 import threading
 import time
 from collections.abc import Callable
 from typing import Any
 
-# Mean luminance (0–255) below which a frame is BLACK/asleep. A solid black
-# frame measures 0; the dimmest real content observed (lock screen) is an
-# order of magnitude above this. Measurement only — never interpretation.
-BLACK_MEAN_THRESHOLD = 8.0
+# The vphone golden VM's panel dimensions. Geometry only — it sizes unlock
+# swipes and fractional taps when the guest reports no frame; the screen is
+# never read to obtain it.
+PANEL_FALLBACK = (1290, 2796)
+
+# A lock-state probe: a zero-arg callable returning True (locked or blanked),
+# False (awake and unlocked), or None (unknown — never guessed).
+LockProbe = Callable[[], bool | None]
 
 
 class ScreenStateError(Exception):
@@ -20,26 +27,15 @@ class ScreenStateError(Exception):
         self.diagnosis = diagnosis
 
 
-# Panel dimensions used to size an unlock swipe when no frame is readable.
-PANEL_FALLBACK = (1290, 2796)
-
-
-def _read_frame(sock: Any) -> tuple[bool, tuple[int, int]]:
-    """One screenshot → (is_black, (w, h)). Raises if no frame can be read."""
-    with tempfile.NamedTemporaryFile(suffix=".png") as tmp:
-        sock.screenshot(path=tmp.name)
-        from PIL import Image
-
-        with Image.open(tmp.name) as img:
-            size = img.size
-            small = img.convert("L").resize((64, 128))
-            mean = sum(small.tobytes()) / (64 * 128)
-    return mean < BLACK_MEAN_THRESHOLD, size
-
-
-def screen_black(sock: Any) -> bool:
-    """True when the display's current frame is black (asleep oracle)."""
-    return _read_frame(sock)[0]
+def locked_state(probe: LockProbe | None) -> bool | None:
+    """Run the lock probe; a dead probe (or none) is None — unknown is never
+    guessed."""
+    if probe is None:
+        return None
+    try:
+        return probe()
+    except Exception:  # noqa: BLE001 — notifyutil/ssh down ⇒ unknown, not a guess
+        return None
 
 
 def unlock_swipe(sock: Any, *, frame_size: tuple[int, int] | None = None) -> None:
@@ -54,39 +50,45 @@ def unlock_swipe(sock: Any, *, frame_size: tuple[int, int] | None = None) -> Non
 def converge_home(
     sock: Any,
     *,
+    probe: LockProbe | None = None,
     max_presses: int = 4,
     settle: float = 1.5,
     verify: Callable[[], bool] | None = None,
 ) -> dict[str, Any]:
-    """Wake and unlock, checking the screen between attempts.
+    """Wake and unlock the guest from the lock probe — no screenshot.
 
-    A black frame is the asleep oracle: press HOME to wake the display. An
-    awake frame can still be the LOCK screen (luminance cannot tell lock from
-    home) and a HOME press does NOT dismiss it — so an awake frame gets the
-    unlock swipe. Callers must not invoke this while an app is in the
-    foreground (the swipe would background it); `ScreenGuard` already gates on
-    that.
+    A locked/blanked read (True) is woken with HOME. An awake read (False) and
+    an unknown one (None) both get the unlock swipe: it dismisses a lock if one
+    is up and is inert from the home screen, and its touch wakes a display the
+    probe could not classify. Callers must not invoke this with an app
+    foregrounded unless the probe says so; `ScreenGuard` gates on that (and the
+    drive gates `ScreenGuard` on `frontmost`).
     """
     presses = 0
     while presses < max_presses:
-        black, size = _read_frame(sock)
-        if black:
-            sock.key("home")
+        locked = locked_state(probe)
+        if locked is True:
+            sock.key("home")  # wake a blanked/asleep display
             presses += 1
             time.sleep(settle)
             continue
-        unlock_swipe(sock, frame_size=size)
+        if locked is None:
+            # No lock probe: press HOME first (a touch that lands mid-wake may
+            # not complete the unlock), then dismiss a lock with the swipe.
+            sock.key("home")
+            time.sleep(settle)
+        unlock_swipe(sock)
         presses += 1
         time.sleep(settle)
         if verify is None or verify():
-            return {"converged": True, "presses": presses}
+            return {"converged": True, "presses": presses, "locked": locked}
     raise ScreenStateError(
         f"display did not converge to verified home within {max_presses} presses",
         diagnosis=(
-            "The screen stayed black or never passed verification after "
-            f"{max_presses} wake/unlock attempts. Sock input may be un-armed (click "
-            "the VM window once) or vphoned's input channel is wedged — check the "
-            "VM window and vphoned on the guest."
+            "The lock probe never reported awake across "
+            f"{max_presses} wake/unlock attempts. Sock input may be un-armed "
+            "(click the VM window once) or vphoned's input channel is wedged — "
+            "check the VM window, vphoned, and notifyutil on the guest."
         ),
     )
 
@@ -104,14 +106,12 @@ class ScreenGuard:
         clock: Callable[[], float] = time.monotonic,
         converge: Callable[..., dict] = converge_home,
         screen: Callable[[], str] | None = None,
-        black: Callable[[Any], bool] = screen_black,
     ) -> None:
         self._sock = sock
         self._stale_after = stale_after
         self._clock = clock
         self._converge = converge
         self._screen = screen
-        self._black = black
         self._last_ok: float | None = None
         self._dirty = True
 
@@ -128,15 +128,17 @@ class ScreenGuard:
         self._dirty = False
 
     def _app_is_up(self) -> bool:
-        """A real app frontmost on an awake display — the one state HOME
-        would hurt. Unknown is never a reason to skip convergence."""
+        """A real app foreground on an awake display — the one state HOME would
+        hurt. A blanked/locked display reports "locked" (never "app:"), so a
+        foreground app over an asleep screen still converges. Unknown (or a
+        dead probe) is never a reason to skip convergence."""
         if self._screen is None:
             return False
         try:
             state = self._screen()
         except Exception:  # noqa: BLE001 — frida/ssh down: converge, as before
             return False
-        return state.startswith("app:") and not self._black(self._sock)
+        return state.startswith("app:")
 
     def report_effect(self, ok: bool) -> None:
         if not ok:

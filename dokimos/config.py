@@ -44,13 +44,13 @@ DRIVE_ACTIONS = (
 
 @dataclass(frozen=True)
 class DriveStep:
-    """One scripted drive action. `x`/`y` are FRACTIONAL (0.0-1.0) frame coords so
-    a plan written against one screen size survives another; `secs` is the poll
-    deadline for `tap-prominent` and the sleep for `wait`; `selector` is the
-    accessibility label a `tap-element` step taps the frame center of, the action
-    selector a `send-action` step fires, or the method a `call` step invokes;
-    `target` is the class name a `call` resolves its receiver from (`"app"` = the
-    app delegate); `index` picks the nth match."""
+    """One scripted drive action. `x`/`y` are FRACTIONAL (0.0-1.0) panel coords
+    (resolved against the VM panel size) so a plan survives a different screen;
+    `secs` is the poll deadline for `tap-prominent` and the sleep for `wait`;
+    `selector` is the accessibility label a `tap-element` step taps the frame
+    center of, the action selector a `send-action` step fires, or the method a
+    `call` step invokes; `target` is the class name a `call` resolves its
+    receiver from (`"app"` = the app delegate); `index` picks the nth match."""
 
     action: str
     x: float | None = None
@@ -63,7 +63,6 @@ class DriveStep:
 
 def _drive_steps(drive_data: dict) -> tuple[DriveStep, ...]:
     steps = []
-    seen_screenshot = False
     for item in drive_data.get("steps", []):
         action = str(item.get("action", ""))
         if action not in DRIVE_ACTIONS:
@@ -80,14 +79,6 @@ def _drive_steps(drive_data: dict) -> tuple[DriveStep, ...]:
                 "— tap-element matches an accessibility label; send-action a target-action "
                 "selector; call a method name"
             )
-        if action == "tap" and not seen_screenshot:
-            raise ValueError(
-                "drive.steps 'tap' entry needs a prior 'screenshot' step — a fractional "
-                "tap resolves against the last frame's size, and only a screenshot step "
-                "records it (otherwise the drive aborts with 'no frame to resolve coords')"
-            )
-        if action == "screenshot":
-            seen_screenshot = True
         steps.append(
             DriveStep(
                 action=action,
