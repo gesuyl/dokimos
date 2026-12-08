@@ -148,15 +148,107 @@ function contentOffsetOf(v, cls) {
     return { x: buf.readDouble(), y: buf.add(8).readDouble() };
   } catch (e) { return null; }
 }
+// --- accessibility tree -----------------------------------------------------
+// SwiftUI renders into a single _UIHostingView and publishes Text/Button/Label
+// as SwiftUI.AccessibilityNode objects exposed through the UIAccessibilityContainer
+// protocol (accessibilityElements / accessibilityElementCount) — NOT through
+// `subviews`. That tree is built lazily, only when the process-wide accessibility
+// automation flag XCUITest flips is on; without it _UIHostingView.accessibilityElements
+// is permanently empty and only the UIKit scaffolding reads. Turn it on once.
+let axEnabled = false;
+function enableAppAccessibility() {
+  if (axEnabled) return false;
+  axEnabled = true;
+  try {
+    const lib = Module.load('/usr/lib/libAccessibility.dylib');
+    const names = ['_AXSApplicationAccessibilitySetEnabled', '_AXSSetAutomationEnabled',
+                   '_AXSSetAccessibilityEnabled'];
+    for (let i = 0; i < names.length; i++) {
+      try {
+        const p = lib.getExportByName(names[i]);
+        if (p) new NativeFunction(p, 'void', ['int'])(1);
+      } catch (e) {}
+    }
+  } catch (e) {}
+  return true;
+}
+// Did the walk produce any SwiftUI/accessibility nodes (vs only UIKit scaffolding)?
+function hasA11yNodes(out) {
+  for (let i = 0; i < out.length; i++) {
+    const c = out[i].cls;
+    if (c && c.indexOf('AccessibilityNode') >= 0) return true;
+  }
+  return false;
+}
+// Flipping the automation flag loads the .axbundle plugins ASYNCHRONOUSLY on the
+// main queue; the very first read in a fresh process can race that and see only
+// the UIKit scaffolding. Retry briefly (the tree materialises on the container
+// getter) so the first read is not silently empty.
+function walkWhenReady(win, out, budget, first) {
+  walk(win, 0, 0, 0, out, budget);
+  if (!first) return;
+  for (let i = 0; i < 8 && !hasA11yNodes(out); i++) {
+    Thread.sleep(0.25);
+    out.length = 0;
+    walk(win, 0, 0, 0, out, budget);
+  }
+}
+// The object's declared accessibility children, or null when it declares none
+// (UIKit views fall back to `subviews`).
+function axChildrenOf(v) {
+  try {
+    if (responds(v, 'accessibilityElementsHidden')
+        && msg_b2(v, sel('accessibilityElementsHidden'))) return null;
+  } catch (e) {}
+  try {
+    if (responds(v, 'accessibilityElements')) {
+      const els = msg_p2(v, sel('accessibilityElements'));
+      if (els && !els.isNull()) {
+        const n = countOf(els);
+        if (n > 0) { const a = []; for (let i = 0; i < n; i++) a.push(atOf(els, i)); return a; }
+      }
+    }
+  } catch (e) {}
+  try {
+    if (responds(v, 'accessibilityElementCount')) {
+      const n = Number(msg_l2(v, sel('accessibilityElementCount')));
+      // NSNotFound (NSUIntegerMax) means "not a container" — never iterate it.
+      if (n > 0 && n < 100000) {
+        const a = [];
+        for (let i = 0; i < n; i++) a.push(msg_p3(v, sel('accessibilityElementAtIndex:'), ptr(i)));
+        return a;
+      }
+    }
+  } catch (e) {}
+  return null;
+}
+// accessibilityFrame is in screen POINTS (absolute); valueForKey boxes the CGRect.
+function axFrameOf(v) {
+  try {
+    const nv = msg_p3(v, sel('valueForKey:'), nsStr('accessibilityFrame'));
+    if (nv.isNull()) return null;
+    const buf = Memory.alloc(32);
+    msg_v3(nv, sel('getValue:'), buf);
+    return { x: buf.readDouble(), y: buf.add(8).readDouble(),
+             w: buf.add(16).readDouble(), h: buf.add(24).readDouble() };
+  } catch (e) { return null; }
+}
 function walk(v, d, ax, ay, out, budget) {
-  if (!v || v.isNull() || d > 22 || out.length >= budget) return;
+  if (!v || v.isNull() || d > 40 || out.length >= budget) return;
   const cls = (function () {
     try { return class_getName(object_getClass(v)).readCString(); } catch (e) { return null; }
   })();
-  const f = frameOf(v);
+  const isView = responds(v, 'subviews');
+  const f = isView ? frameOf(v) : null;
   let abs = null;
-  if (f !== null) abs = { x: (ax + f.x) * pixScale, y: (ay + f.y) * pixScale,
-                          w: f.w * pixScale, h: f.h * pixScale };
+  if (isView && f !== null) {
+    abs = { x: (ax + f.x) * pixScale, y: (ay + f.y) * pixScale,
+            w: f.w * pixScale, h: f.h * pixScale };
+  } else if (!isView) {
+    const af = axFrameOf(v);  // already absolute screen points
+    if (af !== null) abs = { x: af.x * pixScale, y: af.y * pixScale,
+                             w: af.w * pixScale, h: af.h * pixScale };
+  }
   out.push({
     label: labelOf(v),
     cls: cls,
@@ -167,6 +259,14 @@ function walk(v, d, ax, ay, out, budget) {
     frame: abs,
     ptr: v.toString(),
   });
+  // Accessibility children (SwiftUI and custom a11y containers) are not in the
+  // subview tree; when a node declares them, they replace the subviews.
+  const axels = axChildrenOf(v);
+  if (axels !== null) {
+    for (let i = 0; i < axels.length; i++) walk(axels[i], d + 1, 0, 0, out, budget);
+    return;
+  }
+  if (!isView) return;
   let subs = null;
   try { subs = msg_p2(v, sel('subviews')); } catch (e) {}
   if (!subs || subs.isNull()) return;
@@ -505,6 +605,7 @@ rpc.exports = {
   elements: function () {
     if (initError !== null) return { error: initError };
     pixScale = screenScale();
+    const first = enableAppAccessibility();
     const out = [];
     const windows = sceneWindows();
     let win = null;
@@ -514,7 +615,7 @@ rpc.exports = {
     }
     if (win === null && windows.length > 0) win = windows[windows.length - 1];
     if (win === null) return { window: null, elements: out };
-    walk(win, 0, 0, 0, out, 200);
+    walkWhenReady(win, out, 200, first);
     let cls = null;
     try { cls = class_getName(object_getClass(win)).readCString(); } catch (e) {}
     return { window: cls, elements: out };
@@ -522,11 +623,12 @@ rpc.exports = {
   allwindows: function () {
     if (initError !== null) return { error: initError };
     pixScale = screenScale();
+    const first = enableAppAccessibility();
     const out = [];
     const windows = sceneWindows();
     for (let k = 0; k < windows.length; k++) {
       const rows = [];
-      walk(windows[k], 0, 0, 0, rows, 200);
+      walkWhenReady(windows[k], rows, 200, first && k === 0);
       let cls = null;
       try { cls = class_getName(object_getClass(windows[k])).readCString(); } catch (e) {}
       out.push({ window: cls, elements: rows });

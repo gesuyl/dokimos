@@ -656,3 +656,19 @@ def test_classify_screen_locked_app_and_unconfirmed():
     unknown = classify_screen(Bridge("com.dokimos.fixturev2"), FakeSsh(rc=1))
     assert unknown["screen"] == "unconfirmed"
     assert unknown["lock_state"] is None
+
+
+def test_elements_js_carries_the_swiftui_accessibility_walk():
+    """Regression guard for the SwiftUI fix: the rendered tree only exists behind
+    the accessibility automation flag and is reached via the container protocol,
+    never `subviews` — losing either half silently returns UIKit-only elements."""
+    from dokimos.env.elements import ELEMENTS_JS
+
+    # the process-wide switch XCUITest flips (without it accessibilityElements is [])
+    assert "_AXSSetAutomationEnabled" in ELEMENTS_JS
+    assert "enableAppAccessibility" in ELEMENTS_JS
+    # the UIAccessibilityContainer walk, not just the UIView subview walk
+    assert "accessibilityElements" in ELEMENTS_JS
+    assert "accessibilityElementAtIndex:" in ELEMENTS_JS
+    # a11y leaves are not views — their frame comes from accessibilityFrame
+    assert "accessibilityFrame" in ELEMENTS_JS
