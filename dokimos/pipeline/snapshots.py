@@ -29,6 +29,14 @@ _FIND_RC_PREFIX = "FIND_RC:"
 PLIST_ENCODING = "tagged-v1"
 _PLIST_TAG = "$plist"
 
+# cfprefsd keeps NSUserDefaults writes in memory and flushes the plist on its
+# own schedule; a client-side -synchronize does NOT force the disk write. SIGTERM
+# flushes the daemon before it exits (launchd restarts it on demand), so the
+# on-disk plist reflects a just-written value. `sleep` lets the flush land before
+# the caller reads the container.
+_PREFS_FLUSH = "killall -TERM cfprefsd 2>/dev/null; sleep 1"
+_PREFS_FLUSH_TIMEOUT = 15.0
+
 
 class SnapshotError(Exception):
     def __init__(self, message: str, *, diagnosis: str):
@@ -61,6 +69,21 @@ def locate_data_container(ssh: Any, bundle_id: str, timeout: float = 60.0) -> st
         if (found := _container_if_match(directory, hex_parts, bundle_id)) is not None:
             return found
     return None
+
+
+def flush_preferences(ssh: Any, *, timeout: float = _PREFS_FLUSH_TIMEOUT) -> None:
+    """Best-effort: force cfprefsd to persist buffered preferences to disk.
+
+    The guest's preference daemon holds NSUserDefaults writes in memory and
+    flushes them lazily, so a container snapshot taken right after a drive can
+    read a stale plist — the app's write not yet on disk — and miss a
+    plaintext-storage finding (apps that call -synchronize still rely on the
+    daemon for the actual write). SIGTERM flushes the daemon before it exits;
+    launchd restarts it. Never raises: a failed flush degrades the snapshot, it
+    does not fail the run.
+    """
+    with contextlib.suppress(Exception):
+        ssh.run(_PREFS_FLUSH, timeout=timeout)
 
 
 def snapshot_container(ssh: Any, container: str, out: Path, *, max_text_bytes: int = 65536) -> Path:

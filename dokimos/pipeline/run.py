@@ -671,6 +671,15 @@ def _run_installed(
                         )
                     )
 
+                # Persist the app's buffered preferences before the container is
+                # read: the drive's UserDefaults writes (e.g. plaintext
+                # credentials) can still sit in cfprefsd's memory, and a snapshot
+                # taken now would read a stale plist and miss them. Best-effort —
+                # a failed flush degrades the snapshot, never the run.
+                from dokimos.pipeline.snapshots import flush_preferences
+
+                flush_preferences(ssh)
+
                 # Post-abort state is still evidence: snapshot regardless.
                 after = _snapshot_or_none(
                     snapshot, ssh, container, run.artifact("storage/after.json")

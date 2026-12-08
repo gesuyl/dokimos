@@ -48,6 +48,15 @@ _DISCOVER_SETTLE = 15.0
 # Button candidates are measured in guest pixels.
 _BUTTON_HEIGHT_BAND = (90.0, 240.0)
 
+# Steps that resolve an element and then tap its frame — and so must wait for
+# the app to be foregrounded first. The element bridge attaches by process NAME
+# and reads a backgrounded app's tree, so a resolved label is NOT proof the app
+# is on screen: on a fresh clone the launch falls back to a frida spawn (uiopen
+# is dropped while the device is locked), the app takes a moment to front, and
+# an early tap lands on the lock/home screen. `tap-prominent` is deliberately
+# excluded: it owns its own screen-waiting via its mid-poll relaunch recovery.
+_FOREGROUND_GATED_TAPS = ("tap", "tap-element")
+
 _AMBIGUOUS_PREFIX = "UI parse ambiguous. Inspect the VM window and saved frames"
 
 DEFAULT_DRIVE_PLAN: tuple[DriveStep, ...] = (
@@ -398,7 +407,13 @@ def run_drive(
         app_state["foreground"] = _app_frontmost()
 
     # Wait for the target to be foregrounded before sending coordinate taps.
-    if any(step.action == "tap" for step in steps) and bridge is not None:
+    # The launch falls back to a frida spawn on a fresh clone (uiopen is dropped
+    # while the device is locked), and the spawned app takes a moment to front:
+    # without this wait the first coordinate tap lands on the lock/home screen
+    # and the reactivity check (correctly) aborts the drive. This is the same
+    # gate the fractional `tap` already used; it covers the element-guided taps
+    # (whose reads succeed on a backgrounded app) too.
+    if any(step.action in _FOREGROUND_GATED_TAPS for step in steps) and bridge is not None:
         try:
             _await_foreground(
                 sock, run, poll_interval=poll_interval, bridge=bridge, bundle_id=bundle_id

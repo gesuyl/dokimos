@@ -10,6 +10,7 @@ import pytest
 from dokimos.pipeline.snapshots import (
     MAX_PULL_BYTES,
     SnapshotError,
+    flush_preferences,
     locate_data_container,
     snapshot_container,
 )
@@ -58,6 +59,30 @@ class FakeSsh:
 
     def close(self):
         pass
+
+
+def test_flush_preferences_sends_the_daemon_a_term(tmp_path):
+    """A just-written UserDefaults value lives in cfprefsd's memory until the
+    daemon flushes; the snapshot must signal a flush (SIGTERM) first."""
+    commands: list[str] = []
+
+    class RecordingSsh:
+        def run(self, cmd, timeout=None):
+            commands.append(cmd)
+            return 0, "", ""
+
+    flush_preferences(RecordingSsh())
+    assert len(commands) == 1
+    assert "killall" in commands[0] and "cfprefsd" in commands[0]
+    assert "-TERM" in commands[0], "the flush is SIGTERM; -9 would drop the write"
+
+
+def test_flush_preferences_never_raises_on_a_dead_ssh():
+    class DeadSsh:
+        def run(self, cmd, timeout=None):
+            raise TimeoutError("ssh stalled")
+
+    flush_preferences(DeadSsh())  # degraded flush, never a run failure
 
 
 def test_locate_matches_bundle_id(tmp_path):

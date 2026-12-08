@@ -315,6 +315,36 @@ def test_full_run_confirms_dynamic_checks_over_real_check_modules(tmp_path, monk
     assert requests == DRIVE_FLOWS[1:]
 
 
+def test_full_run_flushes_preferences_before_the_after_snapshot(tmp_path, monkeypatch):
+    """The after snapshot must read the plist AFTER cfprefsd is asked to flush:
+    the before snapshot runs first, then the flush, then the after snapshot."""
+    _hermetic(monkeypatch, tmp_path)
+
+    class RecordingSsh(FakeSsh):
+        def __init__(self):
+            super().__init__()
+            self.commands: list[str] = []
+
+        def run(self, cmd, timeout=None):
+            self.commands.append(cmd)
+            return 0, "", ""
+
+    ssh = RecordingSsh()
+    flushes_at_snapshot: list[int] = []
+
+    def snapshot(ssh_, container, out):
+        flushes_at_snapshot.append(sum(1 for c in ssh.commands if "cfprefsd" in c))
+        return fake_snapshot(ssh_, container, out)
+
+    deps = build_deps(ssh=ssh)
+    deps.snapshot = snapshot
+    run_assessment(make_ipa(tmp_path), DokimosConfig(), deps=deps)
+
+    assert flushes_at_snapshot == [0, 1], (
+        "the before snapshot runs before the flush; the after snapshot after it"
+    )
+
+
 def test_drive_abort_skips_dynamic_checks_and_records_inspection_guidance(tmp_path, monkeypatch):
     _hermetic(monkeypatch, tmp_path)
 

@@ -1093,6 +1093,57 @@ def test_tap_prominent_plan_skips_the_foreground_gate(tmp_path, monkeypatch):
     assert calls == [], "no foreground gate on the element-guided plan"
 
 
+def test_tap_element_waits_for_the_foreground_gate(tmp_path, monkeypatch):
+    """Regression: a `tap-element` plan (no fractional `tap`) must still wait
+    for the app to be foregrounded before the first tap. On a fresh clone the
+    launch frida-spawns the app (uiopen is dropped while the device is locked);
+    without the gate the first label tap lands on the lock/home screen and the
+    reactivity check aborts the drive."""
+    import dokimos.pipeline.drive as drive_mod
+
+    monkeypatch.setattr(drive_mod, "_FOREGROUND_TIMEOUT", 0.1)
+    sock = FakeSock([_button_frame()])
+    run = RunStore(base_dir=tmp_path / "runs").create("t")
+    with pytest.raises(DriveAborted) as exc:
+        run_drive(
+            FakeSsh(),
+            sock,
+            FakeMitm(),
+            "com.dokimos.fixture",
+            (DriveStep("tap-element", selector="Login"),),
+            run,
+            poll_interval=0.01,
+            process_marker="VulnFixture",
+            frida=FakeElementHost(frontmost_seq=["com.apple.springboard"]),
+        )
+    assert "never showed it" in str(exc.value)
+    assert sock.taps == [], "no tap is sent on an unconfirmed screen"
+
+
+def test_tap_element_taps_once_the_app_is_foreground(tmp_path):
+    sock = FakeSock([_button_frame()])
+    run = RunStore(base_dir=tmp_path / "runs").create("t")
+    run_drive(
+        FakeSsh(),
+        sock,
+        FakeMitm(),
+        "com.dokimos.fixture",
+        (DriveStep("tap-element", selector="Login"),),
+        run,
+        poll_interval=0.0,
+        process_marker="VulnFixture",
+        frida=FakeElementHost(
+            frontmost_seq=[
+                "com.apple.springboard",
+                "com.apple.springboard",
+                "com.dokimos.fixture",
+                "com.dokimos.fixture",
+            ]
+        ),
+    )
+    assert sock.taps == [(600.0, 1146.0)], "the label tap fires once the app fronts"
+
+
 def test_launch_path_execs_carry_timeouts(tmp_path):
     seen: list[tuple[str, float | None]] = []
 
