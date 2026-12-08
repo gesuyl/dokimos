@@ -620,7 +620,15 @@ def _run_installed(
                         )
 
             progress("driving the app")
-            with KeepAwake(sock) if sock is not None else nullcontext():
+            # The drive updates this plain flag (no frida/ssh from the keep-awake
+            # thread) so KeepAwake can recover a mid-drive lock instead of only
+            # swiping blindly.
+            app_state = {"foreground": True}
+            with (
+                KeepAwake(sock, app_foreground=lambda: app_state["foreground"])
+                if sock is not None
+                else nullcontext()
+            ):
                 try:
                     result = drive(
                         ssh,
@@ -633,6 +641,7 @@ def _run_installed(
                         process_marker=bundle.binary_path.name,
                         frida=frida_host,
                         sudo_password=config.ssh.password,
+                        app_state=app_state,
                     )
                     drive_flows = result.flows
                     capabilities.add(CAP_APP)

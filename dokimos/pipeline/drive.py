@@ -262,6 +262,7 @@ def run_drive(
     process_marker: str = "",
     frida: Any = None,
     sudo_password: str | None = None,
+    app_state: dict | None = None,
 ) -> DriveResult:
     if not process_marker:
         raise ValueError(
@@ -403,6 +404,8 @@ def run_drive(
             sock, run, ssh=ssh, bridge=bridge, artifact="screenshots/pre-launch-unlock.png"
         )
     _drive_launch(marker=process_marker, fallback=frida)
+    if app_state is not None:
+        app_state["foreground"] = _app_frontmost()
 
     # Wait for the target to be foregrounded before sending coordinate taps.
     if any(step.action == "tap" for step in steps) and bridge is not None:
@@ -598,6 +601,8 @@ def run_drive(
                     # Skip Home presses when the target is foregrounded, since Home would
                     # background it.
                     app_foregrounded = _app_frontmost()
+                    if app_state is not None:
+                        app_state["foreground"] = app_foregrounded
                     if not app_foregrounded:
                         try:
                             screen_guard.before_input()

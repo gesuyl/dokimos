@@ -344,3 +344,59 @@ def test_converge_home_unlocks_an_awake_frame_with_a_swipe(tmp_path):
         f"exactly one HOME (wake) press; got {sock.keys.count('home')}"
     )
     assert len(sock.swipes) == 1, "one unlock swipe dismisses the lock screen"
+
+
+def test_keep_awake_recovers_a_lock_when_not_foreground():
+    import time as time_mod
+
+    from dokimos.env.screen import KeepAwake
+
+    class Sock:
+        def __init__(self):
+            self.swipes: list[tuple] = []
+
+        def swipe(self, *a, ms=300):
+            self.swipes.append(a)
+
+        def key(self, name):
+            pass
+
+        def screenshot(self, path=None):
+            import io
+
+            from PIL import Image
+
+            buf = io.BytesIO()
+            Image.new("RGB", (400, 800), (60, 60, 60)).save(buf, format="PNG")
+            from pathlib import Path
+
+            Path(path).write_bytes(buf.getvalue())
+
+    sock = Sock()
+    ka = KeepAwake(sock, interval=0.05, app_foreground=lambda: False)
+    ka.start()
+    time_mod.sleep(0.2)
+    ka.stop()
+    assert any(abs(s[1] - 0.85 * 800) < 1 for s in sock.swipes), (
+        f"converge's full-height unlock swipe flowed: {sock.swipes}"
+    )
+
+
+def test_keep_awake_uses_the_inert_swipe_when_foreground():
+    import time as time_mod
+
+    from dokimos.env.screen import KeepAwake
+
+    class Sock:
+        def __init__(self):
+            self.swipes: list[tuple] = []
+
+        def swipe(self, *a, ms=300):
+            self.swipes.append(a)
+
+    sock = Sock()
+    ka = KeepAwake(sock, interval=0.05, app_foreground=lambda: True)
+    ka.start()
+    time_mod.sleep(0.2)
+    ka.stop()
+    assert sock.swipes and all(s[1] == 1500 for s in sock.swipes), sock.swipes

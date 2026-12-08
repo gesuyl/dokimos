@@ -193,6 +193,7 @@ def _ok_drive(
     process_marker=None,
     frida=None,
     sudo_password=None,
+    **kwargs,
 ):
     return DriveResult(flows=list(DRIVE_FLOWS), screenshots=())
 
@@ -328,6 +329,7 @@ def test_drive_abort_skips_dynamic_checks_and_records_inspection_guidance(tmp_pa
         process_marker=None,
         frida=None,
         sudo_password=None,
+        **kwargs,
     ):
         exc = AmbiguousParse(
             "screen sat in the ambiguous band for 5 consecutive readable frames",
@@ -380,6 +382,7 @@ def test_drive_abort_with_verified_app_still_runs_app_checks(tmp_path, monkeypat
         process_marker=None,
         frida=None,
         sudo_password=None,
+        **kwargs,
     ):
         exc = AmbiguousParse("screen sat in the ambiguous band", diagnosis="UI parse ambiguous")
         exc.flows = list(DRIVE_FLOWS[:1])
@@ -633,6 +636,7 @@ def test_trust_seam_runs_between_install_and_drive_and_records_outcome(tmp_path,
             process_marker=None,
             frida=None,
             sudo_password=None,
+            **kwargs,
         ):
             order.append("drive")
             return _ok_drive(ssh, sock, mitm, bundle_id, steps, run)
@@ -784,6 +788,7 @@ def test_run_passes_process_marker_and_frida_handle_to_drive(tmp_path, monkeypat
         process_marker=None,
         frida=None,
         sudo_password=None,
+        **kwargs,
     ):
         seen["marker"] = process_marker
         seen["frida"] = frida
@@ -815,6 +820,7 @@ def test_abort_flow_stash_write_failure_degrades_not_aborts(tmp_path, monkeypatc
         process_marker=None,
         frida=None,
         sudo_password=None,
+        **kwargs,
     ):
         exc = AmbiguousParse("ambiguous", diagnosis="UI parse ambiguous. Inspect")
         exc.flows = list(DRIVE_FLOWS[:1])

@@ -144,11 +144,27 @@ class ScreenGuard:
 
 
 class KeepAwake:
-    """Send periodic inert input to keep the guest display awake."""
+    """Send periodic input to keep the guest display awake.
 
-    def __init__(self, sock: Any, *, interval: float = 8.0) -> None:
+    With `app_foreground` (a zero-arg callable returning the LAST-KNOWN app
+    foreground state — a plain flag, never frida/ssh from this thread), a tick
+    where the app is NOT foreground wakes and UNLOCKS the screen instead of the
+    inert swipe: that recovers a mid-drive lock the old blind swipe could not,
+    and `converge_home` is inert from the home screen. When it reports
+    foreground (or no probe is given), the inert mid-screen swipe never
+    backgrounds the app.
+    """
+
+    def __init__(
+        self,
+        sock: Any,
+        *,
+        interval: float = 8.0,
+        app_foreground: Callable[[], bool] | None = None,
+    ) -> None:
         self._sock = sock
         self._interval = interval
+        self._app_foreground = app_foreground
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
 
@@ -161,7 +177,10 @@ class KeepAwake:
     def _run(self) -> None:
         while not self._stop.wait(self._interval):
             try:
-                self._sock.swipe(645, 1500, 645, 1510, ms=50)
+                if self._app_foreground is not None and not self._app_foreground():
+                    converge_home(self._sock, settle=0.5, max_presses=2)
+                else:
+                    self._sock.swipe(645, 1500, 645, 1510, ms=50)
             except Exception:  # noqa: BLE001 — a dead sock ends with the run
                 continue
 

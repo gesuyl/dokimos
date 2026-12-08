@@ -63,6 +63,7 @@ class DriveStep:
 
 def _drive_steps(drive_data: dict) -> tuple[DriveStep, ...]:
     steps = []
+    seen_screenshot = False
     for item in drive_data.get("steps", []):
         action = str(item.get("action", ""))
         if action not in DRIVE_ACTIONS:
@@ -79,6 +80,14 @@ def _drive_steps(drive_data: dict) -> tuple[DriveStep, ...]:
                 "— tap-element matches an accessibility label; send-action a target-action "
                 "selector; call a method name"
             )
+        if action == "tap" and not seen_screenshot:
+            raise ValueError(
+                "drive.steps 'tap' entry needs a prior 'screenshot' step — a fractional "
+                "tap resolves against the last frame's size, and only a screenshot step "
+                "records it (otherwise the drive aborts with 'no frame to resolve coords')"
+            )
+        if action == "screenshot":
+            seen_screenshot = True
         steps.append(
             DriveStep(
                 action=action,
