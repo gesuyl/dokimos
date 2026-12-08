@@ -844,16 +844,19 @@ function countLabels() {
   return labelled;
 }
 // Readiness: no iOS notification says "the tree is complete", so compose it —
-// the first layout whose accessibility tree carries a label. Probed on a timer
-// (never inside a layout hook, which would be re-entrant), and send() ONCE.
-function checkReady() {
-  if (initError !== null || state.treeReady) return;
+// the accessibility tree carries a label. Probed on a timer (never inside a
+// layout hook, which would be re-entrant) as a LEVEL: emit only on the
+// ready<->not-ready TRANSITION, so the host always knows the current state —
+// including when a navigation drops it back to hollow.
+function checkTreeState() {
+  if (initError !== null) return;
   enableAppAccessibility();
   const labels = countLabels();
-  if (labels > 0) {
-    state.treeReady = true;
-    state.active = true;
-    emit({ type: 'tree_ready', t: Date.now(), labels: labels });
+  const ready = labels > 0;
+  if (ready !== state.treeReady) {
+    state.treeReady = ready;
+    if (ready) state.active = true;
+    emit({ type: 'tree_ready', t: Date.now(), labels: labels, ready: ready });
   }
 }
 function maybeSendLayout() {
@@ -905,7 +908,7 @@ function armLifecycle() {
 }
 if (initError === null) {
   armLayout(); armRender(); armLifecycle();
-  setInterval(checkReady, 200);
+  setInterval(checkTreeState, 200);
 }
 rpc.exports = {
   status: function () {
@@ -916,7 +919,7 @@ rpc.exports = {
   },
   probe: function () {
     if (initError !== null) return { error: initError };
-    checkReady();
+    checkTreeState();
     return { treeReady: state.treeReady };
   },
 };
@@ -1147,7 +1150,8 @@ class StreamingGuestState:
             state = lock_ev.get("state")
             locked = True if state == 1 else (False if state == 0 else None)
         labels = int(ready_ev.get("labels") or 0) if ready_ev else None
-        active = bool(ready_ev) or bool(life_ev and life_ev.get("active"))
+        ready = bool(ready_ev and ready_ev.get("ready"))
+        active = ready or bool(life_ev and life_ev.get("active"))
         return GuestSnapshot(
             source=self.source,
             alive=detached is None,
@@ -1156,7 +1160,7 @@ class StreamingGuestState:
             foreground=None,
             active=active,
             tree_labels=labels,
-            tree_ready=bool(ready_ev),
+            tree_ready=ready,
             updated_at=updated,
         )
 

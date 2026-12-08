@@ -175,7 +175,7 @@ def test_streaming_folds_pushed_events():
     gs = _streaming(host)
     assert gs.source == "stream"
 
-    host.emit("App", {"type": "tree_ready", "t": 1, "labels": 3})
+    host.emit("App", {"type": "tree_ready", "t": 1, "labels": 3, "ready": True})
     snap = gs.snapshot()
     assert snap.tree_ready is True and snap.active is True and snap.alive is True
     assert snap.tree_labels == 3
@@ -193,9 +193,23 @@ def test_streaming_folds_pushed_events():
 def test_streaming_wait_for_returns_when_already_ready():
     host = FakeStreamHost()
     gs = _streaming(host)
-    host.emit("App", {"type": "tree_ready", "t": 1, "labels": 2})
+    host.emit("App", {"type": "tree_ready", "t": 1, "labels": 2, "ready": True})
     snap = gs.wait_for(lambda s: s.tree_ready and s.alive, budget=5.0, poll=0.01)
     assert snap.tree_ready is True
+
+
+def test_streaming_readiness_is_a_level_not_a_latch():
+    """The stream re-arms readiness: a navigation that drops the tree back to
+    hollow must flip the level to not-ready, or the per-step gate would tap a
+    scaffolding read."""
+    host = FakeStreamHost()
+    gs = _streaming(host)
+    host.emit("App", {"type": "tree_ready", "t": 1, "labels": 78, "ready": True})
+    assert gs.snapshot().tree_ready is True
+    host.emit("App", {"type": "tree_ready", "t": 2, "labels": 0, "ready": False})
+    assert gs.snapshot().tree_ready is False
+    host.emit("App", {"type": "tree_ready", "t": 3, "labels": 40, "ready": True})
+    assert gs.snapshot().tree_ready is True
 
 
 def test_streaming_wait_for_times_out():
@@ -226,7 +240,7 @@ def test_streaming_reconciles_a_stale_mirror():
     clock = FakeClock(1000.0)
     host = FakeStreamHost()
     gs = _streaming(host, clock=clock, freshness=2.0)
-    host.emit("App", {"type": "tree_ready", "t": 1, "labels": 2})
+    host.emit("App", {"type": "tree_ready", "t": 1, "labels": 2, "ready": True})
     assert gs.snapshot().updated_at == 1000.0
 
     clock.advance(5.0)  # the mirror is now stale
@@ -239,7 +253,7 @@ def test_streaming_event_sink_receives_events():
     seen: list[GuestEvent] = []
     host = FakeStreamHost()
     gs = _streaming(host, event_sink=seen.append)
-    host.emit("App", {"type": "tree_ready", "t": 1, "labels": 2})
+    host.emit("App", {"type": "tree_ready", "t": 1, "labels": 2, "ready": True})
     host.emit("App", {"type": "lock", "t": 2, "state": 1})
     assert [e.kind for e in seen] == ["tree_ready", "lock"]
     assert [e.kind for e in gs.events()] == ["tree_ready", "lock"]
@@ -289,6 +303,9 @@ def test_stream_js_guards():
     assert "accessibilityElementCount" in STREAM_JS
     assert "_AXSSetAutomationEnabled" in STREAM_JS
     assert "_accessibilityElementsAndContainersDescendingFromViews" not in STREAM_JS
+    # readiness is a re-armed LEVEL (emit on transition), not a one-shot latch
+    assert "checkTreeState" in STREAM_JS
+    assert "ready: ready" in STREAM_JS
 
 
 def test_lock_js_guards():

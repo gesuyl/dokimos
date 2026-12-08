@@ -31,6 +31,7 @@ def _fast_drive_delays(monkeypatch):
     monkeypatch.setattr(drive, "_REACTIVITY_WINDOW", 0.3)
     monkeypatch.setattr(drive, "_TAP_ELEMENT_BUDGET", 0.05)
     monkeypatch.setattr(drive, "_TAP_ELEMENT_POLL", 0.01)
+    monkeypatch.setattr(drive, "_STEP_READY_BUDGET", 0.05)
 
 
 def _button_frame() -> bytes:
@@ -1696,7 +1697,7 @@ class StreamingSession(FakeElementsSession):
     def stream(self, js, on_event):
         self.on_event = on_event
         if self.push_ready:
-            on_event({"type": "tree_ready", "t": 1, "labels": 5})
+            on_event({"type": "tree_ready", "t": 1, "labels": 5, "ready": True})
         return _StreamHandle()
 
 
@@ -1763,6 +1764,25 @@ def test_stream_readiness_gate_replaces_the_foreground_gate(tmp_path, monkeypatc
     assert calls == ["ready"], "stream mode gates on readiness, not a frontmost streak"
 
 
+def test_stream_gates_readiness_per_step(tmp_path, monkeypatch):
+    """Readiness is re-checked before EVERY gated tap, not only the first — the
+    navigation-hollow race recurs at each step."""
+    calls: list[str] = []
+    monkeypatch.setattr(drive, "_await_ready", lambda *a, **k: calls.append("ready"))
+    steps = (
+        DriveStep("tap-element", selector="Login"),
+        DriveStep("tap-element", selector="Login"),
+    )
+    _, _run_dir = _run(
+        tmp_path,
+        FakeSock([_button_frame()]),
+        steps=steps,
+        frida=StreamingElementHost(),
+        guest_state_mode="stream",
+    )
+    assert calls == ["ready", "ready"]
+
+
 def test_stream_fallback_uses_the_poll_gate(tmp_path, monkeypatch):
     calls: list[str] = []
     monkeypatch.setattr(drive, "_await_ready", lambda *a, **k: calls.append("ready"))
@@ -1794,14 +1814,20 @@ def test_run_drive_records_the_guest_state_source(tmp_path):
 
 def test_await_ready_returns_on_a_ready_tree(tmp_path):
     run = RunStore(base_dir=tmp_path / "runs").create("t")
-    drive._await_ready(FakeSock([_blank()]), run, guest_state=FakeGuestState(ready=True), poll=0.0)
+    drive._await_ready(
+        FakeSock([_blank()]), run, guest_state=FakeGuestState(ready=True), poll=0.0, budget=0.05
+    )
 
 
 def test_await_ready_aborts_on_timeout(tmp_path):
     run = RunStore(base_dir=tmp_path / "runs").create("t")
     with pytest.raises(DriveAborted) as exc:
         drive._await_ready(
-            FakeSock([_blank()]), run, guest_state=FakeGuestState(ready=False), poll=0.0
+            FakeSock([_blank()]),
+            run,
+            guest_state=FakeGuestState(ready=False),
+            poll=0.0,
+            budget=0.05,
         )
     assert "never became ready" in str(exc.value)
     assert (run.root / "evidence" / "screenshots" / "drive-foreground-timeout.png").is_file()

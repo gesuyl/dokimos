@@ -63,6 +63,13 @@ _FOREGROUND_GATED_TAPS = ("tap", "tap-element")
 _TAP_ELEMENT_BUDGET = 12.0
 _TAP_ELEMENT_POLL = 0.5
 
+# Under the stream, each gated tap waits for the readiness EVENT (active + a
+# non-empty labelled tree). The stream re-arms readiness on every transition, so
+# a navigation that drops the tree back to hollow makes the gate WAIT rather than
+# tap a scaffolding read. Bounded per step (was one module-wide wait before the
+# first tap).
+_STEP_READY_BUDGET = 30.0
+
 _AMBIGUOUS_PREFIX = "UI parse ambiguous. Inspect the VM window and saved frames"
 
 DEFAULT_DRIVE_PLAN: tuple[DriveStep, ...] = (
@@ -460,16 +467,16 @@ def run_drive(
     # and the reactivity check (correctly) aborts the drive. This is the same
     # gate the fractional `tap` already used; it covers the element-guided taps
     # (whose reads succeed on a backgrounded app) too. Under the push stream the
-    # gate waits on the READINESS EVENT (active + a non-empty labelled tree) —
-    # the SwiftUI first-read race, resolved without a sleep.
-    if any(step.action in _FOREGROUND_GATED_TAPS for step in steps) and bridge is not None:
+    # gate is RE-ARMED PER STEP (below), so it is not done once here.
+    if (
+        any(step.action in _FOREGROUND_GATED_TAPS for step in steps)
+        and bridge is not None
+        and not stream_on
+    ):
         try:
-            if stream_on:
-                _await_ready(sock, run, guest_state=guest_state, poll=poll_interval)
-            else:
-                _await_foreground(
-                    sock, run, poll_interval=poll_interval, bridge=bridge, bundle_id=bundle_id
-                )
+            _await_foreground(
+                sock, run, poll_interval=poll_interval, bridge=bridge, bundle_id=bundle_id
+            )
         except DriveAborted as exc:
             exc.app_verified = True  # the process-marker launch above was verified
             raise
@@ -677,6 +684,22 @@ def run_drive(
                                 f"diagnosis: {getattr(exc, 'diagnosis', '(none)')}\n"
                                 "the step's own verification is the backstop\n"
                             )
+                # Under the stream, every element-guided tap waits for the tree to
+                # be READY again — readiness is re-armed on each transition, so a
+                # navigation that drops the tree back to hollow is waited out here
+                # instead of tapping a scaffolding read.
+                if stream_on and guest_state is not None and step.action in _FOREGROUND_GATED_TAPS:
+                    try:
+                        _await_ready(
+                            sock,
+                            run,
+                            guest_state=guest_state,
+                            poll=poll_interval,
+                            budget=_STEP_READY_BUDGET,
+                        )
+                    except DriveAborted as exc:
+                        exc.app_verified = True  # the process-marker launch was verified
+                        raise
                 if step.action == "tap-prominent":
                     center = _tap_prominent(
                         sock,
@@ -1029,33 +1052,31 @@ def _app_alive(guest_state: Any) -> bool:
         return True
 
 
-def _await_ready(sock: Any, run: RunDir, *, guest_state: Any, poll: float) -> None:
+def _await_ready(sock: Any, run: RunDir, *, guest_state: Any, poll: float, budget: float) -> None:
     """Wait for the stream's readiness event (active + a non-empty labelled
-    tree) before the first element-guided tap.
+    tree).
 
     Replaces `_await_foreground`'s frontmost streak under `stream`: the
     SwiftUI `.axbundle` first-read race is "not ready yet", which the event
-    answers directly instead of sleeping and re-reading.
+    answers directly instead of sleeping and re-reading. Re-armed by the stream
+    on every transition, so it also rides out a navigation that drops the tree
+    back to hollow.
     """
     try:
-        guest_state.wait_for(
-            lambda s: s.tree_ready and s.alive, budget=_FOREGROUND_TIMEOUT, poll=poll
-        )
+        guest_state.wait_for(lambda s: s.tree_ready and s.alive, budget=budget, poll=poll)
     except SenseTimeout as exc:
         with tempfile.TemporaryDirectory(prefix="dokimos-ready-") as tmp:
             png = _grab(sock, Path(tmp) / "frame.png")
         if png is not None:
             run.artifact("screenshots/drive-foreground-timeout.png").write_bytes(png)
         raise DriveAborted(
-            f"app process verified but its element tree never became ready within "
-            f"{_FOREGROUND_TIMEOUT:g}s",
+            f"app process verified but its element tree never became ready within {budget:g}s",
             diagnosis=(
-                f"{exc.diagnosis} The guest-state stream never reported a non-empty "
-                "labelled element tree (active AND tree_ready), so the first tap was "
-                "not sent — blocking exactly the SwiftUI first-read race this gate "
-                "exists for. Inspect the VM window and "
-                "evidence/screenshots/drive-foreground-timeout.png; the event timeline "
-                "is at evidence/sensing/events.jsonl."
+                f"{exc.diagnosis} The guest-state stream reported no non-empty labelled "
+                "element tree (active AND tree_ready) for the whole budget, so the tap "
+                "was not sent — the SwiftUI tree stayed hollow. Inspect the VM window and "
+                "evidence/screenshots/drive-foreground-timeout.png; the event timeline is "
+                "at evidence/sensing/events.jsonl."
             ),
         ) from exc
 
