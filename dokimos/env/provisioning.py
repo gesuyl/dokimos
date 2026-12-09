@@ -62,14 +62,14 @@ def _urls() -> list[str]:
     return [ln.strip() for ln in lines if ln.strip() and not ln.lstrip().startswith("#")]
 
 
-def supervisor_deb_paths(build_dir: Path | None = None) -> list[Path]:
-    """The locally-built supervisor .deb(s) to bake into the golden (may be empty).
+def golden_deb_paths(build_dir: Path | None = None) -> list[Path]:
+    """Every locally-built ``re.dokimos.*`` package to bake into the golden.
 
     Built by ``guest/build.sh``; found under ``guest/build``. Empty until built,
     which is why :func:`stage_extra_debs` takes ``require_local`` at the call site.
     """
     build = build_dir or (_REPO_ROOT / "guest" / "build")
-    return sorted(build.glob("re.dokimos.guestd_*.deb"))
+    return sorted(build.glob("re.dokimos.*.deb"))
 
 
 def _verify_ar(path: Path, label: str) -> None:

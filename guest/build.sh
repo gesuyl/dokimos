@@ -24,12 +24,19 @@ clang++ $flags -fobjc-arc -o "$out/dokimos-guestd" \
   "$here/supervisor/main.mm" "$here/supervisor/daemon.mm" \
   -framework Foundation -framework CoreFoundation
 
+# The preference merger the config package's postinst uses (no guest defaults).
+# shellcheck disable=SC2086
+clang++ $flags -fobjc-arc -o "$out/dokimos-pref" "$here/tools/pref.mm" -framework Foundation
+
 codesign --force --sign - "$out/dokimos-agent.dylib"
 codesign --force --sign - "$out/dokimos-guestd"
+codesign --force --sign - "$out/dokimos-pref"
 
 echo "built:"
 echo "  $out/dokimos-guestd"
 echo "  $out/dokimos-agent.dylib"
+echo "  $out/dokimos-pref"
 
-# Also package the golden-VM provisioning .deb (binaries are now present).
-"$here/build-deb.sh"
+# Package the golden-image debs (binaries are now present).
+"$here/build-deb.sh" re.dokimos.guestd
+"$here/build-deb.sh" re.dokimos.config

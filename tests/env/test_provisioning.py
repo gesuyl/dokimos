@@ -5,8 +5,8 @@ import pytest
 from dokimos.config import DokimosConfig
 from dokimos.env.provisioning import (
     DebError,
+    golden_deb_paths,
     stage_extra_debs,
-    supervisor_deb_paths,
     verify_guest_tools,
 )
 
@@ -92,13 +92,16 @@ def test_verify_guest_tools():
     assert verify_guest_tools(FakeSsh({"curl"}))["uiopen"] is False
 
 
-def test_supervisor_deb_paths_globs_the_build_dir(tmp_path):
+def test_golden_deb_paths_globs_every_dokimos_package(tmp_path):
     build = tmp_path / "build"
     build.mkdir()
-    deb = build / "re.dokimos.guestd_0.1.0_iphoneos-arm64.deb"
-    deb.write_bytes(AR_DEB)
-    assert supervisor_deb_paths(build) == [deb]
-    assert supervisor_deb_paths(tmp_path / "missing") == []
+    guestd = build / "re.dokimos.guestd_0.1.0_iphoneos-arm64.deb"
+    config = build / "re.dokimos.config_0.1.0_iphoneos-arm64.deb"
+    guestd.write_bytes(AR_DEB)
+    config.write_bytes(AR_DEB)
+    (build / "other_1.0.deb").write_bytes(AR_DEB)  # not ours
+    assert golden_deb_paths(build) == [config, guestd]
+    assert golden_deb_paths(tmp_path / "missing") == []
 
 
 def test_stage_extra_debs_stages_a_local_deb(tmp_path):

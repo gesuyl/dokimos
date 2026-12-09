@@ -1,0 +1,46 @@
+#!/bin/sh
+# Runs as root at golden first boot. Merges determinism keys into the `mobile`
+# user's preferences (never clobbering the rest), then makes cfprefsd/SpringBoard
+# re-read. Baked at image time = every clone inherits it.
+#
+# Keys marked [verify on target] are plausible but not yet confirmed to change
+# behavior on the pinned iOS build; the value write itself is safe.
+set -e
+
+PREFIX=/var/jb
+PREF="$PREFIX/usr/libexec/dokimos-pref"
+PREFS=/var/mobile/Library/Preferences
+mkdir -p "$PREFS"
+
+# A. Let a fresh device boot to Home instead of Setup Assistant.
+"$PREF" merge "$PREFS/com.apple.purplebuddy.plist" \
+  SetupDone:bool:1 SetupFinishedAllSteps:bool:1
+
+# B. Less motion / compositing churn so the accessibility tree settles sooner.
+"$PREF" merge "$PREFS/com.apple.Accessibility.plist" \
+  ReduceMotionEnabled:bool:1 ReduceTransparencyEnabled:bool:1
+
+# E. Deterministic typing (no autocorrect/prediction). [verify on target]
+"$PREF" merge "$PREFS/com.apple.keyboard.preferences.plist" \
+  KeyboardAutocorrection:bool:0 KeyboardPrediction:bool:0
+
+chown mobile:mobile \
+  "$PREFS/com.apple.purplebuddy.plist" \
+  "$PREFS/com.apple.Accessibility.plist" \
+  "$PREFS/com.apple.keyboard.preferences.plist" 2>/dev/null || true
+chmod 600 \
+  "$PREFS/com.apple.purplebuddy.plist" \
+  "$PREFS/com.apple.Accessibility.plist" \
+  "$PREFS/com.apple.keyboard.preferences.plist" 2>/dev/null || true
+
+killall -9 cfprefsd 2>/dev/null || true
+killall -9 SpringBoard 2>/dev/null || true
+
+MANIFEST="$PREFIX/var/dokimos/config-manifest.json"
+cat > "$MANIFEST" <<EOF
+{"package":"re.dokimos.config","version":"@VERSION@","knobs":["setup-skip","reduce-motion","keyboard"]}
+EOF
+chown root:wheel "$MANIFEST" 2>/dev/null || true
+chmod 644 "$MANIFEST"
+
+exit 0

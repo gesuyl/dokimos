@@ -1,52 +1,46 @@
 #!/bin/sh
-# Package the built supervisor + agent as a .deb for the golden VM's first-boot
-# debs drop-in (~/.vphone/debs). Requires guest/build.sh to have run first.
+# Build one golden-image package from guest/pkgs/<name>/.
 #
-#   ./guest/build.sh                 # binaries + this .deb
-#   ./guest/build-deb.sh             # just the .deb
-#   DOKIMOS_VERSION=0.2.0 ./guest/build-deb.sh
+#   ./guest/build.sh                 # binaries + every package
+#   ./guest/build-deb.sh re.dokimos.config
+#   DOKIMOS_VERSION=0.2.0 ./guest/build-deb.sh re.dokimos.guestd
+#
+# A package dir holds `control`, `postinst`, and optionally `files/` (a static
+# tree copied to the rootless filesystem) and/or `payload.sh <data-dir>` (to
+# stage build products). Assembled by hand in Python: macOS has no dpkg-deb and
+# its `ar` drops non-object members; bsdtar must not emit AppleDouble/xattrs.
 set -eu
+
+pkg=${1:-}
+[ -n "$pkg" ] || { echo "usage: build-deb.sh <package> (a dir under guest/pkgs/)" >&2; exit 2; }
 
 here=$(cd "$(dirname "$0")" && pwd)
 out="$here/build"
 version=${DOKIMOS_VERSION:-0.1.0}
-deb="$out/re.dokimos.guestd_${version}_iphoneos-arm64.deb"
+pkgdir="$here/pkgs/$pkg"
+deb="$out/${pkg}_${version}_iphoneos-arm64.deb"
 
-for artifact in dokimos-guestd dokimos-agent.dylib; do
-  [ -f "$out/$artifact" ] || { echo "missing $out/$artifact; run guest/build.sh first" >&2; exit 1; }
-done
+[ -d "$pkgdir" ] || { echo "no such package: $pkgdir" >&2; exit 1; }
+[ -f "$pkgdir/control" ] || { echo "missing $pkgdir/control" >&2; exit 1; }
+[ -f "$pkgdir/postinst" ] || { echo "missing $pkgdir/postinst" >&2; exit 1; }
 command -v python3 >/dev/null 2>&1 || { echo "python3 is required to assemble the .deb" >&2; exit 1; }
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
+mkdir -p "$work/data" "$work/control"
+[ -d "$pkgdir/files" ] && cp -R "$pkgdir/files/." "$work/data/"
+[ -f "$pkgdir/payload.sh" ] && sh "$pkgdir/payload.sh" "$work/data"
 
-# data.tar — rootless paths carry the /var/jb prefix (Procursus convention).
-mkdir -p "$work/data/var/jb/usr/libexec" "$work/data/var/jb/usr/lib" \
-         "$work/data/var/jb/Library/LaunchDaemons"
-cp "$out/dokimos-guestd" "$work/data/var/jb/usr/libexec/dokimos-guestd"
-cp "$out/dokimos-agent.dylib" "$work/data/var/jb/usr/lib/dokimos-agent.dylib"
-cp "$here/launchd/re.dokimos.guestd.plist" \
-   "$work/data/var/jb/Library/LaunchDaemons/re.dokimos.guestd.plist"
-chmod 755 "$work/data/var/jb/usr/libexec/dokimos-guestd" \
-          "$work/data/var/jb/usr/lib/dokimos-agent.dylib"
-chmod 644 "$work/data/var/jb/Library/LaunchDaemons/re.dokimos.guestd.plist"
-
-# control.tar
-mkdir -p "$work/control"
-sed "s/@VERSION@/$version/" "$here/deb/control" > "$work/control/control"
-sed "s/@VERSION@/$version/" "$here/deb/postinst" > "$work/control/postinst"
+sed "s/@VERSION@/$version/" "$pkgdir/control" > "$work/control/control"
+sed "s/@VERSION@/$version/" "$pkgdir/postinst" > "$work/control/postinst"
 chmod 755 "$work/control/postinst"
 
 printf '2.0\n' > "$work/debian-binary"
-# COPYFILE_DISABLE / --no-mac-metadata / --no-xattrs: keep macOS AppleDouble (._)
-# entries and xattr headers out of the archive, or dpkg refuses the unpack.
 COPYFILE_DISABLE=1 tar --uid 0 --gid 0 --no-mac-metadata --no-xattrs \
   -czf "$work/control.tar.gz" -C "$work/control" .
 COPYFILE_DISABLE=1 tar --uid 0 --gid 0 --no-mac-metadata --no-xattrs \
   -czf "$work/data.tar.gz" -C "$work/data" .
 
-# Assemble the ar archive in Python: macOS ships no dpkg-deb, and its `ar` will
-# not pack non-object members (it emits a __.SYMDEF symbol table and drops them).
 python3 - "$deb" "$work/debian-binary" "$work/control.tar.gz" "$work/data.tar.gz" <<'PY'
 import pathlib
 import sys

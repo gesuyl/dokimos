@@ -1,0 +1,11 @@
+Package: re.dokimos.config
+Name: Dokimos Golden Configuration
+Version: @VERSION@
+Architecture: iphoneos-arm64
+Maintainer: Dokimos <dokimos@localhost>
+Section: Development
+Priority: optional
+Depends: firmware (>= 15.0)
+Description: Deterministic device configuration for the Dokimos golden image.
+ Skips Setup Assistant and pins motion / input preferences so assessments run
+ against a known, quiet device.

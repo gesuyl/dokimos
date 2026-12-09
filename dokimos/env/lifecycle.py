@@ -14,8 +14,8 @@ from dokimos.env.golden import GoldenReport, verify_golden
 from dokimos.env.guest import GuestLocator
 from dokimos.env.provisioning import (
     ProvisioningError,
+    golden_deb_paths,
     stage_extra_debs,
-    supervisor_deb_paths,
     verify_guest_tools,
 )
 from dokimos.env.ssh import SshClient, wait_ssh_ready
@@ -43,7 +43,7 @@ def ensure_golden(
     ssh_wait: SshWait | None = None,
     locator_factory: LocatorFactory | None = None,
 ) -> VmReport:
-    stage_extra_debs(config, local=supervisor_deb_paths(), require_local=True)
+    stage_extra_debs(config, local=golden_deb_paths(), require_local=True)
     assert config.vphone_root is not None
     if not vphone.vm_exists(config.golden_name):
         # Foreground + interactive on purpose: vm create needs the sudo password
