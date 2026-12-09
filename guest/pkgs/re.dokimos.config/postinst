@@ -1,37 +1,39 @@
 #!/bin/sh
-# Runs as root at golden first boot. Applies the determinism knobs (knobs.sh) by
-# merging keys into the `mobile` user's preferences, then makes cfprefsd /
-# SpringBoard re-read. Baked at image time = every clone inherits it.
+# Runs as root at golden first boot. Applies the determinism knobs (knobs.sh)
+# through cfprefsd as the `mobile` user, blocks OTA, then restarts the readers
+# (cfprefsd, SpringBoard) so the new values take. Baked at image time = every
+# clone inherits it.
 set -e
 
 PREFIX=/var/jb
 PREF="$PREFIX/usr/libexec/dokimos-pref"
-PREFS=/var/mobile/Library/Preferences
-TOUCHED=""
-mkdir -p "$PREFS"
 
-# PREF_MERGE <domain>.plist key:type:value ...  (defined for knobs.sh)
-PREF_MERGE() {
+# PREF_SET <domain> key:type:value ...  (defined for knobs.sh)
+PREF_SET() {
     domain=$1
     shift
-    "$PREF" merge "$PREFS/$domain" "$@"
-    TOUCHED="$TOUCHED $PREFS/$domain"
+    "$PREF" set "$domain" "$@"
 }
 
 # shellcheck source=/dev/null
 . "$PREFIX/var/dokimos/knobs.sh"
 
-# shellcheck disable=SC2086
-chown mobile:mobile $TOUCHED 2>/dev/null || true
-# shellcheck disable=SC2086
-chmod 600 $TOUCHED 2>/dev/null || true
+# D: never check for, download, or install an OTA. `launchctl disable` writes a
+# durable override to the data volume; keep com.apple.mobileassetd (not OTA-only).
+for label in \
+    com.apple.mobile.softwareupdated \
+    com.apple.softwareupdateservicesd \
+    com.apple.OTATaskingAgent; do
+    launchctl disable "system/$label" 2>/dev/null || true
+done
 
+# Make the readers pick up the new values (both read once, at start).
 killall -9 cfprefsd 2>/dev/null || true
 killall -9 SpringBoard 2>/dev/null || true
 
 MANIFEST="$PREFIX/var/dokimos/config-manifest.json"
 cat > "$MANIFEST" <<EOF
-{"package":"re.dokimos.config","version":"@VERSION@","knobs":"knobs.sh"}
+{"package":"re.dokimos.config","version":"@VERSION@","knobs":"knobs.sh","ota_blocked":true}
 EOF
 chown root:wheel "$MANIFEST" 2>/dev/null || true
 chmod 644 "$MANIFEST"
