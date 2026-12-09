@@ -36,6 +36,7 @@ def test_parser_exposes_env_subcommands():
     args = parser.parse_args(["env", "clone", "demoapp"])
     assert (args.command, args.env_command, args.app_label) == ("env", "clone", "demoapp")
     assert parser.parse_args(["env", "ensure"]).env_command == "ensure"
+    assert parser.parse_args(["env", "verify"]).env_command == "verify"
     assert parser.parse_args(["env", "list"]).env_command == "list"
     clean = parser.parse_args(["env", "clean", "--include-golden"])
     assert clean.env_command == "clean" and clean.include_golden is True
@@ -199,6 +200,35 @@ def test_env_diagnosed_errors_abort_instead_of_traceback(monkeypatch, capsys, er
     err = capsys.readouterr().err
     assert "ABORTED: vm create exited 1" in err
     assert "re-run `dokimos preflight`" in err
+
+
+def test_env_verify_ok_prints_contract(monkeypatch, capsys):
+    import dokimos.cli as cli
+    from dokimos.env.golden import GoldenReport
+
+    monkeypatch.setattr(cli, "load_config", lambda: DokimosConfig())
+    monkeypatch.setattr(cli, "VphoneCLI", _NoopVphoneCli)
+    monkeypatch.setattr(
+        cli,
+        "launch_and_verify_golden",
+        lambda vphone, cfg: GoldenReport(True, "0.1.0", 1, True),
+    )
+    assert cli.main(["env", "verify"]) == 0
+    assert "golden contract OK" in capsys.readouterr().out
+
+
+def test_env_verify_failure_lists_problems(monkeypatch, capsys):
+    import dokimos.cli as cli
+    from dokimos.env.golden import GoldenReport
+
+    report = GoldenReport(False, None, None, False, ("supervisor is not listening on :29100",))
+    monkeypatch.setattr(cli, "load_config", lambda: DokimosConfig())
+    monkeypatch.setattr(cli, "VphoneCLI", _NoopVphoneCli)
+    monkeypatch.setattr(cli, "launch_and_verify_golden", lambda vphone, cfg: report)
+    assert cli.main(["env", "verify"]) == 1
+    err = capsys.readouterr().err
+    assert "golden contract FAILED" in err
+    assert "not listening" in err
 
 
 def test_env_clone_diagnosed_error_aborts(monkeypatch, capsys, tmp_path):

@@ -4,6 +4,7 @@ import pytest
 
 from dokimos.config import DokimosConfig
 from dokimos.env import lifecycle
+from dokimos.env.golden import GoldenReport
 from dokimos.env.lifecycle import (
     ProvisioningError,
     clean_assessments,
@@ -83,6 +84,9 @@ def test_ensure_golden_skips_create_when_present(tmp_path, monkeypatch):
     from dokimos.env import lifecycle
 
     monkeypatch.setattr(lifecycle, "stage_extra_debs", lambda *a, **k: [])
+    monkeypatch.setattr(
+        lifecycle, "verify_golden", lambda ssh, **k: GoldenReport(True, "0.1.0", 1, True)
+    )
     monkeypatch.setattr(lifecycle, "wait_ssh_ready", lambda ip, cfg, timeout=180: FakeSsh())
     monkeypatch.setattr(lifecycle, "GuestLocator", lambda vphone, vm_root: _locator_double())
     vphone = FakeVphone()
@@ -99,6 +103,9 @@ def test_ensure_golden_prints_stage_lines(tmp_path, monkeypatch, capsys):
     from dokimos.env import lifecycle
 
     monkeypatch.setattr(lifecycle, "stage_extra_debs", lambda *a, **k: [])
+    monkeypatch.setattr(
+        lifecycle, "verify_golden", lambda ssh, **k: GoldenReport(True, "0.1.0", 1, True)
+    )
     monkeypatch.setattr(lifecycle, "wait_ssh_ready", lambda ip, cfg, timeout=180: FakeSsh())
     monkeypatch.setattr(lifecycle, "GuestLocator", lambda vphone, vm_root: _locator_double())
     vphone = FakeVphone()
@@ -120,6 +127,9 @@ def test_ensure_golden_prints_stage_lines(tmp_path, monkeypatch, capsys):
 @pytest.mark.parametrize("fails", [False, True])
 def test_ensure_golden_replaces_backup_only_after_export(tmp_path, monkeypatch, fails):
     monkeypatch.setattr(lifecycle, "stage_extra_debs", lambda *a, **k: [])
+    monkeypatch.setattr(
+        lifecycle, "verify_golden", lambda ssh, **k: GoldenReport(True, "0.1.0", 1, True)
+    )
     vphone = FakeVphone()
     cfg = DokimosConfig(vphone_root=tmp_path)
     archive = tmp_path / "exports" / f"{cfg.golden_name}.tzst"
@@ -159,6 +169,9 @@ def test_ensure_golden_creates_when_missing(tmp_path, monkeypatch):
     from dokimos.env import lifecycle
 
     monkeypatch.setattr(lifecycle, "stage_extra_debs", lambda *a, **k: [])
+    monkeypatch.setattr(
+        lifecycle, "verify_golden", lambda ssh, **k: GoldenReport(True, "0.1.0", 1, True)
+    )
     monkeypatch.setattr(lifecycle, "wait_ssh_ready", lambda ip, cfg, timeout=180: FakeSsh())
     monkeypatch.setattr(lifecycle, "GuestLocator", lambda vphone, vm_root: _locator_double())
     vphone = FakeVphone(existing=())
@@ -177,6 +190,9 @@ def test_ensure_golden_missing_tools_raises_rebuild_diagnosis(tmp_path, monkeypa
         return ssh
 
     monkeypatch.setattr(lifecycle, "stage_extra_debs", lambda *a, **k: [])
+    monkeypatch.setattr(
+        lifecycle, "verify_golden", lambda ssh, **k: GoldenReport(True, "0.1.0", 1, True)
+    )
     monkeypatch.setattr(lifecycle, "verify_guest_tools", lambda ssh: {"uiopen": False})
     monkeypatch.setattr(lifecycle, "wait_ssh_ready", fake_wait)
     monkeypatch.setattr(lifecycle, "GuestLocator", lambda vphone, vm_root: _locator_double())
@@ -391,6 +407,9 @@ def test_ensure_golden_waits_for_jb_setup_completion(tmp_path, monkeypatch):
             return 0, "/usr/bin/x\n", ""
 
     monkeypatch.setattr(lifecycle, "stage_extra_debs", lambda *a, **k: [])
+    monkeypatch.setattr(
+        lifecycle, "verify_golden", lambda ssh, **k: GoldenReport(True, "0.1.0", 1, True)
+    )
     monkeypatch.setattr(lifecycle, "verify_guest_tools", fake_verify)
     monkeypatch.setattr(lifecycle, "wait_ssh_ready", lambda ip, cfg, timeout=180: MarkerSsh())
     monkeypatch.setattr(lifecycle, "GuestLocator", lambda vphone, vm_root: _locator_double())
@@ -401,3 +420,28 @@ def test_ensure_golden_waits_for_jb_setup_completion(tmp_path, monkeypatch):
     )
     assert report is not None
     assert checks["verify"] >= 2
+
+
+def test_launch_and_verify_golden_reports_the_contract(tmp_path, monkeypatch):
+    from dokimos.env import lifecycle
+    from dokimos.env.lifecycle import launch_and_verify_golden
+
+    monkeypatch.setattr(
+        lifecycle, "verify_golden", lambda ssh, **k: GoldenReport(True, "0.1.0", 1, True)
+    )
+    monkeypatch.setattr(lifecycle, "wait_ssh_ready", lambda ip, cfg, timeout=180: FakeSsh())
+    monkeypatch.setattr(lifecycle, "GuestLocator", lambda vphone, vm_root: _locator_double())
+    vphone = FakeVphone()
+    cfg = DokimosConfig(vphone_root=tmp_path)
+    report = launch_and_verify_golden(vphone, cfg)
+    assert report.ok
+    assert ("launch", cfg.golden_name, True) in vphone.calls
+    assert ("stop", cfg.golden_name) in vphone.calls
+
+
+def test_launch_and_verify_golden_requires_the_golden(tmp_path):
+    from dokimos.env.lifecycle import launch_and_verify_golden
+
+    vphone = FakeVphone(existing=())
+    with pytest.raises(ProvisioningError):
+        launch_and_verify_golden(vphone, DokimosConfig(vphone_root=tmp_path))

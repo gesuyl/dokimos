@@ -28,4 +28,12 @@ if [ ! -s "$VARDIR/token" ]; then
   chmod 600 "$VARDIR/token"
 fi
 
+# Golden contract: what the host verifies the image against (dokimos/env/golden.py).
+MANIFEST="$VARDIR/golden-manifest.json"
+cat > "$MANIFEST" <<EOF
+{"package":"re.dokimos.guestd","version":"@VERSION@","protocol":1,"kind":"supervisor"}
+EOF
+chown root:wheel "$MANIFEST" 2>/dev/null || true
+chmod 644 "$MANIFEST"
+
 exit 0

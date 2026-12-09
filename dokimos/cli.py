@@ -11,7 +11,12 @@ from pathlib import Path
 import dokimos
 from dokimos.config import DokimosConfig, load_config
 from dokimos.env.guest import GuestError
-from dokimos.env.lifecycle import clean_assessments, clone_for_assessment, ensure_golden
+from dokimos.env.lifecycle import (
+    clean_assessments,
+    clone_for_assessment,
+    ensure_golden,
+    launch_and_verify_golden,
+)
 from dokimos.env.provisioning import ProvisioningError
 from dokimos.env.ssh import SshError
 from dokimos.env.vphone_cli import VphoneCLI, VphoneError
@@ -54,6 +59,7 @@ def build_parser() -> argparse.ArgumentParser:
     env_sub = p_env.add_subparsers(dest="env_command", required=True)
     p_ensure = env_sub.add_parser("ensure", help="Build and verify the golden VM")
     p_ensure.add_argument("--export", action="store_true", help="Export the verified golden VM")
+    env_sub.add_parser("verify", help="Launch the golden and check the supervisor contract")
     p_clone = env_sub.add_parser("clone", help="Clone golden for one assessment and boot it")
     p_clone.add_argument("app_label")
     p_prepare = env_sub.add_parser("prepare-app", help="Save a stopped VM with one IPA installed")
@@ -166,6 +172,15 @@ def _cmd_env(args: argparse.Namespace) -> int:
             report = ensure_golden(vphone, cfg, export=args.export)
             print(f"golden ready: {report.name} ios={report.ios_version} variant={report.variant}")
             return 0
+        if args.env_command == "verify":
+            golden = launch_and_verify_golden(vphone, cfg)
+            if golden.ok:
+                print(f"golden contract OK: version={golden.version} protocol={golden.protocol}")
+                return 0
+            print("golden contract FAILED:", file=sys.stderr)
+            for problem in golden.problems:
+                print(f"  - {problem}", file=sys.stderr)
+            return 1
         if args.env_command == "clone":
             # clone outside a run dir: park logs under ./runs/_env/
             name, ip = clone_for_assessment(vphone, cfg, args.app_label, run_logs=Path("runs/_env"))

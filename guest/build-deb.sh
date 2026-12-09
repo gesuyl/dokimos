@@ -34,7 +34,7 @@ chmod 644 "$work/data/var/jb/Library/LaunchDaemons/re.dokimos.guestd.plist"
 # control.tar
 mkdir -p "$work/control"
 sed "s/@VERSION@/$version/" "$here/deb/control" > "$work/control/control"
-cp "$here/deb/postinst" "$work/control/postinst"
+sed "s/@VERSION@/$version/" "$here/deb/postinst" > "$work/control/postinst"
 chmod 755 "$work/control/postinst"
 
 printf '2.0\n' > "$work/debian-binary"

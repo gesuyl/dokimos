@@ -10,6 +10,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from dokimos.config import DokimosConfig, SshConfig
+from dokimos.env.golden import GoldenReport, verify_golden
 from dokimos.env.guest import GuestLocator
 from dokimos.env.provisioning import (
     ProvisioningError,
@@ -98,6 +99,18 @@ def ensure_golden(
                     ),
                 )
 
+        print("golden: verifying the supervisor contract", flush=True)
+        golden = verify_golden(ssh)
+        if not golden.ok:
+            raise ProvisioningError(
+                "golden contract failed: " + "; ".join(golden.problems),
+                diagnosis=(
+                    "The golden does not match the current tool. Build the supervisor "
+                    "package and rebuild: `./guest/build.sh && dokimos env clean "
+                    "--include-golden && dokimos env ensure`."
+                ),
+            )
+
     print(f"golden: stopping {config.golden_name}", flush=True)
     vphone.vm_stop(config.golden_name)
     if export:
@@ -109,6 +122,32 @@ def ensure_golden(
             vphone.vm_export(config.golden_name, staged_archive)
             staged_archive.replace(archive)
     return vphone.vm_info(config.golden_name)
+
+
+def launch_and_verify_golden(
+    vphone: VphoneCLI,
+    config: DokimosConfig,
+    *,
+    ssh_wait: SshWait | None = None,
+    locator_factory: LocatorFactory | None = None,
+) -> GoldenReport:
+    """Launch the golden, check its supervisor contract, stop it."""
+    root = config.vphone_root or Path.home() / ".vphone"
+    if not vphone.vm_exists(config.golden_name):
+        raise ProvisioningError(
+            f"golden VM missing: {config.golden_name}",
+            diagnosis="Run `dokimos env ensure` first — it builds the golden VM.",
+        )
+    log_path = root / "logs" / f"{config.golden_name}-verify.log"
+    print(f"golden: launching headless to verify (log: {log_path})", flush=True)
+    vphone.vm_launch(config.golden_name, headless=True, log_path=log_path)
+    locator = (locator_factory or GuestLocator)(vphone, root / "VMs")
+    ip = locator.resolve(config.golden_name, log_path, timeout=300)
+    ssh = (ssh_wait or wait_ssh_ready)(ip, config.ssh)
+    with ssh:
+        report = verify_golden(ssh)
+    vphone.vm_stop(config.golden_name)
+    return report
 
 
 def app_template_path(config: DokimosConfig, ipa_path: Path) -> Path:
