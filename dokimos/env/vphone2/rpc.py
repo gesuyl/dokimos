@@ -1,0 +1,123 @@
+"""Direct client of a machine's ``vphone.sock`` for the vphone 2.x vphoned API.
+
+Every launch serves ``<library>/<name>/vphone.sock``: one JSON object per
+connection, one JSON line back. The ``rpc`` request type calls any vphoned
+method (``{"t":"rpc","method":...,"params":{...}}``), which on 2.x is the full
+guest-control plane -- ``device.*``, ``apps.*``, ``ui.*``, ``input.*``,
+``files.*``, ``keychain.*``, ``settings.*``, ``bootstrap.*`` and the rest.
+"""
+
+from __future__ import annotations
+
+import json
+import socket
+from pathlib import Path
+from typing import Any, Protocol, runtime_checkable
+
+from dokimos.env.vphone2.errors import GuestError, TransportError
+
+
+@runtime_checkable
+class Rpc(Protocol):
+    """Anything that can call a vphoned method. See :class:`VphonedRPC` and
+    :class:`~dokimos.env.vphone2.cli.CliRpc`."""
+
+    def rpc(self, method: str, params: dict | None = None, *, screen: bool = False) -> Any: ...
+
+
+class VphonedRPC:
+    def __init__(self, socket_path: Path, timeout: float = 30.0) -> None:
+        self._path = Path(socket_path)
+        self._timeout = timeout
+
+    @property
+    def socket_path(self) -> Path:
+        return self._path
+
+    def send(self, payload: dict[str, Any]) -> dict[str, Any]:
+        """Send one raw request and return the decoded reply, or raise."""
+        try:
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+                sock.settimeout(self._timeout)
+                sock.connect(str(self._path))
+                sock.sendall(json.dumps(payload).encode() + b"\n")
+                chunks = b""
+                while not chunks.endswith(b"\n"):
+                    chunk = sock.recv(65536)
+                    if not chunk:
+                        break
+                    chunks += chunk
+        except (FileNotFoundError, ConnectionError, OSError) as exc:
+            raise TransportError(
+                f"vphone.sock {payload.get('t')} failed",
+                diagnosis=(
+                    f"{self._path}: {exc}. The socket exists only while the machine "
+                    "runs (vm start <name> --wait)."
+                ),
+            ) from exc
+        if not chunks.strip():
+            raise TransportError(
+                f"vphone.sock {payload.get('t')} got an empty response",
+                diagnosis=(
+                    f"{self._path} closed the connection without a JSON line — vphoned "
+                    "may have crashed or the machine is shutting down."
+                ),
+            )
+        try:
+            response = json.loads(chunks.decode())
+        except json.JSONDecodeError as exc:
+            raise TransportError(
+                "vphone.sock returned malformed JSON",
+                diagnosis=f"partial or non-JSON line from {self._path} ({chunks[:80]!r})",
+            ) from exc
+        if not response.get("ok"):
+            err = response.get("guest_error") or response.get("error")
+            if isinstance(err, dict):
+                raise GuestError.from_rpc(
+                    err.get("code"), str(err.get("message", err)), err.get("hint")
+                )
+            raise GuestError.from_rpc(None, str(err))
+        return response
+
+    def rpc(self, method: str, params: dict | None = None, *, screen: bool = False) -> Any:
+        payload: dict[str, Any] = {"t": "rpc", "method": method}
+        if params:
+            payload["params"] = params
+        if screen:
+            payload["screen"] = True
+        response = self.send(payload)
+        return response.get("result", response)
+
+    def ping(self) -> None:
+        self.send({"t": "ping"})
+
+    # -- socket verbs (no vphoned needed) --------------------------------
+
+    def tap(self, x: float, y: float, *, screen: bool = False) -> dict[str, Any]:
+        return self.send({"t": "tap", "x": x, "y": y, "screen": screen})
+
+    def swipe(
+        self, x1: float, y1: float, x2: float, y2: float, *, ms: int = 300, screen: bool = False
+    ) -> dict[str, Any]:
+        return self.send(
+            {"t": "swipe", "x1": x1, "y1": y1, "x2": x2, "y2": y2, "ms": ms, "screen": screen}
+        )
+
+    def key(self, name: str, *, screen: bool = False) -> dict[str, Any]:
+        return self.send({"t": "key", "name": name, "screen": screen})
+
+    def type(self, text: str, *, screen: bool = False) -> dict[str, Any]:
+        """Set the guest clipboard (the socket ``type`` verb does not type)."""
+        return self.send({"t": "type", "text": text, "screen": screen})
+
+    def screenshot(self, path: str | None = None) -> dict[str, Any]:
+        payload: dict[str, Any] = {"t": "screenshot"}
+        if path is not None:
+            payload["path"] = path
+        return self.send(payload)
+
+    def pause(self) -> dict[str, Any]:
+        return self.send({"t": "pause"})
+
+    def resume(self) -> dict[str, Any]:
+        return self.send({"t": "resume"})

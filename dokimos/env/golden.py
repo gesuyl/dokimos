@@ -1,8 +1,11 @@
 """Golden-image contract: verify the baked supervisor is present and current.
 
-`guest/deb/postinst` writes a manifest into the image; the host checks it so a
-bad or drifted golden fails at `env ensure` / `env verify` instead of
-mid-assessment. One source of truth for what "the pinned floor" contains.
+.. deprecated:: 2026-12-09 (vphone 2.x repivot)
+    This is the **1.x** golden contract (a `re.dokimos.guestd` `.deb` baked into
+    the image). vphone 2.x replaces it with `vm create` templates plus
+    `bootstrap.install`; the check stays only until the 2.x lifecycle is wired.
+    See `docs/foundations/repivot-vphone-2x.md`. The constants below were the
+    retired `dokimos.guest` protocol's and are kept for the check's comparison.
 """
 
 from __future__ import annotations
@@ -11,8 +14,9 @@ import json
 from dataclasses import dataclass
 from typing import Protocol
 
-from dokimos.guest.client import PROTOCOL_VERSION
-from dokimos.guest.link import SUPERVISOR_PORT
+# Were the retired `dokimos.guest` supervisor protocol's (archive/dokimos-guest-1x).
+PROTOCOL_VERSION = 1
+SUPERVISOR_PORT = 29100
 
 MANIFEST_REMOTE = "/var/jb/var/dokimos/golden-manifest.json"
 PACKAGE = "re.dokimos.guestd"

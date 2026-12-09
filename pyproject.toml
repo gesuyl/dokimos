@@ -28,7 +28,8 @@ packages = ["dokimos"]
 [tool.ruff]
 line-length = 100
 target-version = "py312"
-extend-exclude = ["docs"]
+# `archive/` holds the retired 1.x guest-control rework, kept as reference only.
+extend-exclude = ["docs", "archive"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "SIM"]

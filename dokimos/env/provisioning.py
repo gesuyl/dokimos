@@ -1,7 +1,11 @@
 """Guest provisioning via vphone's documented debs drop-in (black-box surface).
 
-~/.vphone/debs/*.deb files are dpkg-installed on first boot. Golden VM gets
-the tools once; clones inherit the installed state.
+.. deprecated:: 2026-12-09 (vphone 2.x repivot)
+    The 1.x `.deb` drop-in path this drives is brittle (`vphone_jb_setup.sh`
+    aborts at its `exec > >(tee …)` line when `/dev/fd` is unset) and is
+    replaced by vphone 2.x templates plus `bootstrap.install`/`bootstrap.packages`
+    (roothide). Kept only until the 2.x lifecycle is wired. See
+    `docs/foundations/repivot-vphone-2x.md`.
 """
 
 from __future__ import annotations
