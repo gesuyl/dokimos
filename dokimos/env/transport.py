@@ -117,6 +117,7 @@ class RelayTunnel:
         ready: _Ready = _default_ready,
         ready_timeout: float = 15.0,
         log_path: Path | None = None,
+        forward_port: int | None = None,
     ) -> None:
         self._guest_ip = guest_ip
         self._ssh_cfg = ssh_cfg
@@ -128,6 +129,9 @@ class RelayTunnel:
         self._ready = ready
         self._ready_timeout = ready_timeout
         self._log_path = log_path
+        # The forward target: the sshd port by default, or another guest port
+        # (e.g. the Dokimos supervisor socket) dialed over the same tunnel.
+        self._forward_port = forward_port
         self._proc: Any = None
         self.port: int | None = None
         self._log_file: Any = None
@@ -146,7 +150,7 @@ class RelayTunnel:
     def _plan(self) -> tuple[list[str], dict[str, str]]:
         helper_ok = self._askpass_helper.is_file()
         supports = helper_ok and _openssh_supports_askpass(self._version_text())
-        guest_port = self._ssh_cfg.port
+        guest_port = self._ssh_cfg.port if self._forward_port is None else self._forward_port
         forward = f"127.0.0.1:{self.port}:127.0.0.1:{guest_port}"
         base = [
             "-N",

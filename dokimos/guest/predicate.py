@@ -65,6 +65,10 @@ class Predicate:
     ) -> bool:
         return self._eval(_Eval(snapshot, events, since, until))
 
+    def to_dsl(self) -> str:
+        """Render back to DSL text (``parse(s.to_dsl()) == s`` for parseable forms)."""
+        return unparse(self)
+
     def _eval(self, ctx: _Eval) -> bool:  # pragma: no cover - abstract
         raise NotImplementedError
 
@@ -141,6 +145,54 @@ class Within(Predicate):
         bound = base + self.secs
         until = bound if ctx.until is None else min(bound, ctx.until)
         return self.inner._eval(replace(ctx, until=until))
+
+
+def unparse(pred: Predicate) -> str:
+    """Render a predicate back to DSL text.
+
+    ``Always`` has no DSL form (a plan expresses "no expectation" by omitting
+    ``expect``), so rendering it raises :class:`PredicateError`.
+    """
+    if isinstance(pred, Always):
+        raise PredicateError("Always has no DSL form; omit `expect` instead")
+    if isinstance(pred, EventMatch):
+        args = [f"kind={_quote(pred.kind)}"] if pred.kind is not None else []
+        args += [f"{path} {op} {_literal(value)}" for path, op, value in pred.constraints]
+        return f"event({', '.join(args)})"
+    if isinstance(pred, SnapshotCmp):
+        return f"snapshot({pred.path}) {pred.op} {_literal(pred.value)}"
+    if isinstance(pred, AllOf):
+        return f"all_of({', '.join(unparse(part) for part in pred.parts)})"
+    if isinstance(pred, AnyOf):
+        return f"any_of({', '.join(unparse(part) for part in pred.parts)})"
+    if isinstance(pred, Within):
+        return f"within({_number(pred.secs)}, {unparse(pred.inner)})"
+    raise PredicateError(f"cannot render {type(pred).__name__}")  # pragma: no cover - closed set
+
+
+def _quote(text: str) -> str:
+    body = text.replace("\\", "\\\\").replace("'", "\\'")
+    return f"'{body}'"
+
+
+def _number(value: float) -> str:
+    return repr(float(value)) if not float(value).is_integer() else f"{int(value)}.0"
+
+
+def _literal(value: Any) -> str:
+    if value is None:
+        return "null"
+    if value is True:
+        return "true"
+    if value is False:
+        return "false"
+    if isinstance(value, str):
+        return _quote(value)
+    if isinstance(value, int):
+        return str(value)
+    if isinstance(value, float):
+        return _number(value)
+    raise PredicateError(f"cannot render literal {value!r}")  # pragma: no cover - closed set
 
 
 def _resolve(obj: Any, path: str) -> Any:

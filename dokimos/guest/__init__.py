@@ -6,6 +6,8 @@ events, state, the predicate DSL, the wire protocol, and the `GuestAgent` client
 
 from dokimos.guest.action import ACTION_KINDS, Action, ActionResult
 from dokimos.guest.agent import FakeGuestAgent, GuestAgent
+from dokimos.guest.client import ControlClient, Duplex
+from dokimos.guest.codec import action_to_wire, snapshot_from_wire, snapshot_to_wire
 from dokimos.guest.events import KINDS, GuestEvent
 from dokimos.guest.faults import (
     DokimosFault,
@@ -14,6 +16,7 @@ from dokimos.guest.faults import (
     GuestError,
     TargetFault,
 )
+from dokimos.guest.link import SUPERVISOR_PORT, dial
 from dokimos.guest.predicate import (
     AllOf,
     Always,
@@ -24,6 +27,7 @@ from dokimos.guest.predicate import (
     SnapshotCmp,
     Within,
     parse,
+    unparse,
 )
 from dokimos.guest.protocol import (
     FrameDecoder,
@@ -50,13 +54,16 @@ from dokimos.guest.timeline import Timeline
 __all__ = [
     "ACTION_KINDS",
     "KINDS",
+    "SUPERVISOR_PORT",
     "Action",
     "ActionResult",
     "AllOf",
     "Always",
     "AnyOf",
+    "ControlClient",
     "Converged",
     "DokimosFault",
+    "Duplex",
     "EnvironmentFault",
     "EventMatch",
     "FakeGuestAgent",
@@ -78,6 +85,8 @@ __all__ = [
     "Timeline",
     "TreeState",
     "Within",
+    "action_to_wire",
+    "dial",
     "encode_frame",
     "event_message",
     "parse",
@@ -86,4 +95,7 @@ __all__ = [
     "request",
     "response_error",
     "response_ok",
+    "snapshot_from_wire",
+    "snapshot_to_wire",
+    "unparse",
 ]

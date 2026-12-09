@@ -84,3 +84,34 @@ def test_malformed_text_raises(text):
 
 def test_always_holds():
     assert P.Always().evaluate(Snapshot())
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "event()",
+        "event(kind='tree_changed')",
+        "event(kind='tree_changed', data.labels > 0)",
+        "event(kind='log', data.line ~ 'Stored')",
+        "snapshot(lock) == false",
+        "snapshot(process.alive) == true",
+        "snapshot(lock) == null",
+        "all_of(event(kind='tree_changed'), snapshot(lock) == false)",
+        "any_of(event(kind='layout'), snapshot(lock) == true)",
+        "within(1.5, event(kind='log', data.line ~ 'Stored'))",
+    ],
+)
+def test_unparse_round_trips(text):
+    pred = P.parse(text)
+    assert P.parse(pred.to_dsl()) == pred
+
+
+def test_unparse_escapes_and_literals():
+    assert P.unparse(P.parse(r"event(kind='a\'b')")) == r"event(kind='a\'b')"
+    assert P.unparse(P.parse("snapshot(lock) == null")) == "snapshot(lock) == null"
+    assert P.unparse(P.parse("snapshot(process.pid) >= 0")) == "snapshot(process.pid) >= 0"
+
+
+def test_unparse_always_has_no_dsl_form():
+    with pytest.raises(P.PredicateError):
+        P.unparse(P.Always())
