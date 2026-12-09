@@ -48,7 +48,7 @@ def dial(
     """Open a byte channel to the supervisor. ``mode`` is ``auto | direct | relay``."""
     if mode in ("auto", "direct"):
         try:
-            return socket.create_connection((guest_ip, port), timeout=timeout)
+            return _blocking(socket.create_connection((guest_ip, port), timeout=timeout))
         except OSError as exc:
             # Only the LNP refusal justifies the relay; a refused/reset port means
             # the daemon is not listening and a tunnel would not help.
@@ -62,4 +62,10 @@ def dial(
     except OSError:
         tunnel.stop()
         raise
-    return _TunneledSocket(sock=sock, tunnel=tunnel)
+    return _TunneledSocket(sock=_blocking(sock), tunnel=tunnel)
+
+
+def _blocking(sock: socket.socket) -> socket.socket:
+    """Clear the connect timeout: the reader must block, not time out (wedge)."""
+    sock.settimeout(None)
+    return sock
