@@ -100,16 +100,24 @@ def install(
     return paths
 
 
-def start(ssh: SshClient, *, port: int = SUPERVISOR_PORT, paths: GuestPaths = DEFAULT_PATHS) -> str:
+def start(
+    ssh: SshClient,
+    *,
+    port: int = SUPERVISOR_PORT,
+    paths: GuestPaths = DEFAULT_PATHS,
+    force: bool = False,
+) -> str:
     """Start the daemon for the current session; returns the mode used.
 
-    The shipped LaunchDaemon is provisioned for **boot persistence** (the
-    jailbreak bootstrap loads ``/var/jb/Library/LaunchDaemons`` at boot). iOS
-    launchd refuses to add a system service from an SSH session — both
-    ``launchctl bootstrap system`` and ``launchctl load -w`` fail with
-    *"Service cannot load in requested session"* (verified) — so for the live
-    session we launch it detached, as root and resident.
+    A golden VM that has the supervisor `.deb` baked in boots with the daemon
+    already running (the jailbreak bootstrap loads the LaunchDaemons dir at
+    boot), so we leave it alone and return ``"already"``. Otherwise we launch it
+    detached, as root and resident: iOS launchd refuses to add a system service
+    from an SSH session — both ``launchctl bootstrap system`` and ``launchctl
+    load -w`` fail with *"Service cannot load in requested session"* (verified).
     """
+    if not force and _is_listening(ssh, port):
+        return "already"
     stop(ssh, port=port, paths=paths)
     ssh.run(f"DOKIMOS_PORT={port} nohup {paths.daemon} >>{paths.log_file} 2>&1 &")
     if not _wait_listening(ssh, port):
@@ -118,6 +126,11 @@ def start(ssh: SshClient, *, port: int = SUPERVISOR_PORT, paths: GuestPaths = DE
             diagnosis=f"check {paths.log_file} on the guest",
         )
     return "detached"
+
+
+def _is_listening(ssh: SshClient, port: int) -> bool:
+    _, out, _ = ssh.run(f"netstat -an | grep {port} | grep LISTEN || true")
+    return "LISTEN" in out
 
 
 def stop(ssh: SshClient, *, port: int = SUPERVISOR_PORT, paths: GuestPaths = DEFAULT_PATHS) -> None:
@@ -135,8 +148,7 @@ def stop(ssh: SshClient, *, port: int = SUPERVISOR_PORT, paths: GuestPaths = DEF
 def _wait_not_listening(ssh: SshClient, port: int, timeout: float = 3.0) -> None:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
-        _, out, _ = ssh.run(f"netstat -an | grep {port} | grep LISTEN || true")
-        if "LISTEN" not in out:
+        if not _is_listening(ssh, port):
             return
         time.sleep(0.2)
 
@@ -144,8 +156,7 @@ def _wait_not_listening(ssh: SshClient, port: int, timeout: float = 3.0) -> None
 def _wait_listening(ssh: SshClient, port: int, timeout: float = 5.0) -> bool:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
-        _, out, _ = ssh.run(f"netstat -an | grep {port} | grep LISTEN || true")
-        if "LISTEN" in out:
+        if _is_listening(ssh, port):
             return True
         time.sleep(0.2)
     return False

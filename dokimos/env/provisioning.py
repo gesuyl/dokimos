@@ -6,7 +6,9 @@ the tools once; clones inherit the installed state.
 
 from __future__ import annotations
 
+import shutil
 import urllib.request
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Protocol
 
@@ -14,10 +16,14 @@ from dokimos.config import DokimosConfig
 
 DEBS_LIST = Path(__file__).parent.parent / "provisioning" / "debs.list"
 REQUIRED_TOOLS = ("uiopen", "curl", "ldid", "uicache")
+_AR_MAGIC = b"!<arch>"
+_REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
 class DebError(Exception):
-    pass
+    def __init__(self, message: str, *, diagnosis: str = "") -> None:
+        super().__init__(message)
+        self.diagnosis = diagnosis
 
 
 class Downloader(Protocol):
@@ -56,7 +62,60 @@ def _urls() -> list[str]:
     return [ln.strip() for ln in lines if ln.strip() and not ln.lstrip().startswith("#")]
 
 
-def stage_extra_debs(config: DokimosConfig, downloader: Downloader | None = None) -> list[Path]:
+def supervisor_deb_paths(build_dir: Path | None = None) -> list[Path]:
+    """The locally-built supervisor .deb(s) to bake into the golden (may be empty).
+
+    Built by ``guest/build.sh``; found under ``guest/build``. Empty until built,
+    which is why :func:`stage_extra_debs` takes ``require_local`` at the call site.
+    """
+    build = build_dir or (_REPO_ROOT / "guest" / "build")
+    return sorted(build.glob("re.dokimos.guestd_*.deb"))
+
+
+def _verify_ar(path: Path, label: str) -> None:
+    if not path.read_bytes().startswith(_AR_MAGIC):
+        raise DebError(
+            f"{path} is not a .deb (ar magic missing)",
+            diagnosis=f"the package for {label} is malformed — rebuild or re-check the URL pin",
+        )
+
+
+def _stage_local(paths: Iterable[Path], cache: Path, *, require: bool) -> list[Path]:
+    staged: list[Path] = []
+    for src in paths:
+        if not src.is_file():
+            if require:
+                raise DebError(
+                    f"local .deb not found: {src}",
+                    diagnosis="run `./guest/build.sh` to build the supervisor .deb first",
+                )
+            continue
+        dest = cache / src.name
+        if src.resolve() != dest.resolve():
+            shutil.copy2(src, dest)
+        _verify_ar(dest, str(src))
+        staged.append(dest)
+    if require and not staged:
+        raise DebError(
+            "no supervisor .deb to bake into the golden",
+            diagnosis="run `./guest/build.sh` (it emits re.dokimos.guestd_*.deb)",
+        )
+    return staged
+
+
+def stage_extra_debs(
+    config: DokimosConfig,
+    downloader: Downloader | None = None,
+    *,
+    local: Iterable[Path] = (),
+    require_local: bool = False,
+) -> list[Path]:
+    """Stage third-party (downloaded) and locally-built debs into ``~/.vphone/debs``.
+
+    vphone-cli dpkg-installs that directory on the golden VM's **first boot**, so
+    anything here — including our own supervisor package — lands in the golden and
+    every clone inherits it.
+    """
     assert config.vphone_root is not None
     downloader = downloader or UrlDownloader()
     cache = config.vphone_root / "debs"
@@ -66,9 +125,9 @@ def stage_extra_debs(config: DokimosConfig, downloader: Downloader | None = None
         dest = cache / url.rsplit("/", 1)[-1]
         if not dest.exists():
             downloader.fetch(url, dest)
-        if not dest.read_bytes().startswith(b"!<arch>"):
-            raise DebError(f"{dest} is not a .deb (ar magic missing) — check the URL pin: {url}")
+        _verify_ar(dest, url)
         staged.append(dest)
+    staged.extend(_stage_local(local, cache, require=require_local))
     return staged
 
 

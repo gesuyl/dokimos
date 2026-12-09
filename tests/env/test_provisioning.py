@@ -3,7 +3,12 @@ from pathlib import Path
 import pytest
 
 from dokimos.config import DokimosConfig
-from dokimos.env.provisioning import DebError, stage_extra_debs, verify_guest_tools
+from dokimos.env.provisioning import (
+    DebError,
+    stage_extra_debs,
+    supervisor_deb_paths,
+    verify_guest_tools,
+)
 
 
 class FakeDownloader:
@@ -85,6 +90,49 @@ def test_verify_guest_tools():
         "uicache": True,
     }
     assert verify_guest_tools(FakeSsh({"curl"}))["uiopen"] is False
+
+
+def test_supervisor_deb_paths_globs_the_build_dir(tmp_path):
+    build = tmp_path / "build"
+    build.mkdir()
+    deb = build / "re.dokimos.guestd_0.1.0_iphoneos-arm64.deb"
+    deb.write_bytes(AR_DEB)
+    assert supervisor_deb_paths(build) == [deb]
+    assert supervisor_deb_paths(tmp_path / "missing") == []
+
+
+def test_stage_extra_debs_stages_a_local_deb(tmp_path):
+    cfg = DokimosConfig(vphone_root=tmp_path)
+    src = tmp_path / "re.dokimos.guestd_0.1.0_iphoneos-arm64.deb"
+    src.write_bytes(AR_DEB)
+    deb_list = Path("dokimos/provisioning/debs.list")
+    original = deb_list.read_text() if deb_list.exists() else "# empty\n"
+    try:
+        deb_list.write_text("# no urls\n")
+        staged = stage_extra_debs(cfg, downloader=FakeDownloader({}), local=[src])
+        assert staged == [tmp_path / "debs" / src.name]
+        assert staged[0].read_bytes() == AR_DEB
+    finally:
+        deb_list.write_text(original)
+
+
+def test_stage_extra_debs_requires_a_local_deb_when_asked(tmp_path):
+    cfg = DokimosConfig(vphone_root=tmp_path)
+    deb_list = Path("dokimos/provisioning/debs.list")
+    original = deb_list.read_text() if deb_list.exists() else "# empty\n"
+    try:
+        deb_list.write_text("# no urls\n")
+        with pytest.raises(DebError):
+            stage_extra_debs(cfg, downloader=FakeDownloader({}), require_local=True)
+        with pytest.raises(DebError):
+            stage_extra_debs(
+                cfg,
+                downloader=FakeDownloader({}),
+                local=[tmp_path / "nope.deb"],
+                require_local=True,
+            )
+    finally:
+        deb_list.write_text(original)
 
 
 def test_url_downloader_sends_user_agent(monkeypatch, tmp_path):

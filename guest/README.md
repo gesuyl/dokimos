@@ -13,12 +13,29 @@ The in-guest half of the ground-truth guest-control layer
 Build (host, arm64 iOS SDK):
 
 ```sh
-./guest/build.sh          # -> guest/build/dokimos-guestd, dokimos-agent.dylib
+./guest/build.sh          # -> guest/build/dokimos-guestd, dokimos-agent.dylib,
+                          #    and re.dokimos.guestd_<ver>_iphoneos-arm64.deb
+./guest/build-deb.sh      # just the .deb (binaries must already be built)
 ```
 
-Both are **ad-hoc signed** (mandatory; an unsigned dylib fails `dlopen` with
-*"no cdhash, completely unsigned"*). The host installs and drives them through
-`dokimos/guest/supervisor.py` + `dokimos/guest/client.py`.
+Both binaries are **ad-hoc signed** (mandatory; an unsigned dylib fails `dlopen`
+with *"no cdhash, completely unsigned"*). The host installs and drives them
+through `dokimos/guest/supervisor.py` + `dokimos/guest/client.py`.
+
+## Two ways to provision
+
+- **Golden-image bake (production, recommended).** `guest/build.sh` emits a
+  rootless `.deb`; `dokimos env ensure` stages it into `~/.vphone/debs`, which
+  vphone-cli dpkg-installs on the golden VM's **first boot**. Every clone then
+  boots with the supervisor already **root + resident** — no SSH install, no
+  `launchctl`, and `supervisor.start()` is a no-op (`"already"`). This is the
+  path that sidesteps the launchd-session restriction below.
+- **Runtime install (dev / non-golden VMs).** `supervisor.install()` pushes the
+  binaries + plist over SSH and `start()` launches the daemon detached.
+
+Baking is a **pin change** (see `docs/foundations/image-bake.md`): the golden is
+rebuilt (`dokimos env clean --include-golden && dokimos env ensure`) and the
+fixture re-verified.
 
 ## Design
 

@@ -1,0 +1,12 @@
+Package: re.dokimos.guestd
+Name: Dokimos Guest Supervisor
+Version: @VERSION@
+Architecture: iphoneos-arm64
+Maintainer: Dokimos <dokimos@localhost>
+Section: Development
+Priority: optional
+Depends: firmware (>= 15.0)
+Description: Dokimos guest supervisor and injected agent.
+ Resident root daemon providing the ground-truth control socket, event ring,
+ process lifecycle, and lock observation, plus the per-app agent dylib that is
+ injected at launch.

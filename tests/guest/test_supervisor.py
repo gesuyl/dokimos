@@ -52,10 +52,16 @@ def test_install_requires_built_artifacts(tmp_path):
 
 
 def test_start_launches_detached_for_the_session():
-    # stop()'s "wait until not listening" sees nothing; start()'s sees LISTEN.
-    ssh = FakeSsh(netstat=["", "*.29100 LISTEN"])
+    # is_listening -> no; stop's wait -> no; start's wait -> LISTEN.
+    ssh = FakeSsh(netstat=["", "", "*.29100 LISTEN"])
     assert start(ssh, port=29107) == "detached"
     assert any("DOKIMOS_PORT=29107" in command for command in ssh.commands)
+
+
+def test_start_leaves_an_already_running_daemon():
+    ssh = FakeSsh(netstat=["*.29100 LISTEN"])
+    assert start(ssh) == "already"
+    assert not any("nohup" in command for command in ssh.commands)
 
 
 def test_ensure_token_reuses_an_existing_token():

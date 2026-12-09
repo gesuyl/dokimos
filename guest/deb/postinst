@@ -1,0 +1,31 @@
+#!/bin/sh
+# Runs as root under dpkg. The .deb tar carries the host's uid/gid, so fix
+# ownership here (launchd refuses a plist that is not root-owned / is group- or
+# world-writable) and provision a control token if none exists yet.
+set -e
+
+PREFIX=/var/jb
+VARDIR="$PREFIX/var/dokimos"
+BIN="$PREFIX/usr/libexec/dokimos-guestd"
+AGENT="$PREFIX/usr/lib/dokimos-agent.dylib"
+PLIST="$PREFIX/Library/LaunchDaemons/re.dokimos.guestd.plist"
+
+mkdir -p "$VARDIR"
+chown root:wheel "$VARDIR" 2>/dev/null || true
+chmod 755 "$VARDIR"
+
+chown root:wheel "$BIN" "$AGENT" "$PLIST" 2>/dev/null || true
+chmod 755 "$BIN" "$AGENT"
+chmod 644 "$PLIST"
+
+if [ ! -s "$VARDIR/token" ]; then
+  if command -v openssl >/dev/null 2>&1; then
+    openssl rand -hex 16 > "$VARDIR/token"
+  else
+    head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n' > "$VARDIR/token"
+  fi
+  chown root:wheel "$VARDIR/token" 2>/dev/null || true
+  chmod 600 "$VARDIR/token"
+fi
+
+exit 0

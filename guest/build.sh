@@ -30,3 +30,6 @@ codesign --force --sign - "$out/dokimos-guestd"
 echo "built:"
 echo "  $out/dokimos-guestd"
 echo "  $out/dokimos-agent.dylib"
+
+# Also package the golden-VM provisioning .deb (binaries are now present).
+"$here/build-deb.sh"
