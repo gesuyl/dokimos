@@ -101,3 +101,48 @@ def test_capture_in_process_collects_and_drives() -> None:
 def test_guest_ipv4_picks_en0() -> None:
     rpc = FakeRpc({"device.network": {"addresses": ["lo0 127.0.0.1", "en0 192.168.64.5"]}})
     assert _guest_ipv4(VphoneSession(rpc)) == "192.168.64.5"
+
+
+class _ScanExports:
+    def __init__(self, hits: dict[str, list[str]]) -> None:
+        self._hits = hits
+
+    def scan(self, pattern: str) -> list[str]:
+        return self._hits.get(pattern, [])
+
+
+class _ScanScript:
+    def __init__(self, hits: dict[str, list[str]]) -> None:
+        self.exports_sync = _ScanExports(hits)
+
+    def load(self) -> None:
+        return None
+
+    def unload(self) -> None:
+        return None
+
+
+class _ScanSession:
+    def __init__(self, hits: dict[str, list[str]]) -> None:
+        self._hits = hits
+
+    def create_script(self, source: str) -> _ScanScript:
+        return _ScanScript(self._hits)
+
+    def detach(self) -> None:
+        return None
+
+
+class _ScanDevice:
+    def __init__(self, hits: dict[str, list[str]]) -> None:
+        self._hits = hits
+
+    def attach(self, target: object) -> _ScanSession:
+        return _ScanSession(self._hits)
+
+
+def test_scan_memory_returns_only_hits() -> None:
+    from dokimos.env.vphone2.frida import _MEMORY_PATTERNS, scan_memory
+
+    device = _ScanDevice({_MEMORY_PATTERNS["tok_"]: ["0x1000"]})
+    assert scan_memory(device, 7) == {"tok_": ["0x1000"]}

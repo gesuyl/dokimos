@@ -231,7 +231,7 @@ def run_assessment_2x(
         )
         progress("running checks")
         outcomes = run_checks(checks(), ctx)
-        if deep is not None and deep.requests:
+        if deep is not None and (deep.requests or deep.memory):
             outcomes = [*outcomes, _frida_outcome(deep)]
         return run_mod._write_assessment(
             run, manifest, ipa_path.stem, bundle, source, outcomes, vm_name=machine
@@ -291,6 +291,10 @@ def _frida_deep(
                 diagnosis="apps.launch did not yield a live pid",
             )
         deep = v2frida.capture_in_process(device, pid, drive=lambda: drive_once(launch=False))
+        pid_after = _app_pid(session, bundle_id, binary_name)
+        if pid_after is not None:
+            with contextlib.suppress(Exception):
+                deep.memory = v2frida.scan_memory(device, pid_after)
     except Exception as exc:  # noqa: BLE001 — deep mode is never fatal
         detail = getattr(exc, "diagnosis", None)
         run.artifact("frida/ERROR.txt").write_text(
@@ -304,6 +308,8 @@ def _frida_deep(
                 "keychain": deep.keychain_ops,
                 "errors": deep.errors,
                 "hooks": deep.hooks,
+                "bypass": deep.bypass,
+                "memory_secrets": deep.memory,
             },
             indent=2,
         )
@@ -315,28 +321,39 @@ def _frida_outcome(deep: Any) -> Any:
     from dokimos.report.model import CheckOutcome, Finding
 
     hosts = sorted({str(r.get("url")) for r in deep.requests})
+    mem = sum(len(v) for v in deep.memory.values())
+    parts = [
+        f"{len(deep.requests)} in-app request(s) before TLS",
+        f"{len(deep.keychain_ops)} keychain op(s)",
+        f"{mem} credential-shaped string(s) in memory",
+    ]
+    notes = (
+        "Frida ran inside the app process: HTTP requests captured before TLS (so "
+        "pinning does not hide them), keychain operations observed, and readable "
+        "memory scanned for credential prefixes."
+    )
+    if deep.bypass:
+        notes += (
+            " TLS-trust bypass hooks installed: " + ", ".join(str(h) for h in deep.bypass) + "."
+        )
+    notes += " Review evidence/frida/captures.json."
     return CheckOutcome(
-        "frida-traffic",
-        "In-app HTTP requests captured before TLS (Frida)",
-        ("MASVS-NETWORK-2",),
+        "frida-deep",
+        "In-app deep analysis (Frida): pre-TLS requests, keychain, memory",
+        ("MASVS-NETWORK-2", "MASVS-STORAGE-2"),
         "ok",
         None,
         (
             Finding(
-                id="frida-traffic-1",
-                check="frida-traffic",
-                title=f"In-app capture: {len(deep.requests)} request(s) observed before TLS",
-                masvs_refs=("MASVS-NETWORK-2",),
+                id="frida-deep-1",
+                check="frida-deep",
+                title="In-app deep capture: " + "; ".join(parts),
+                masvs_refs=("MASVS-NETWORK-2", "MASVS-STORAGE-2"),
                 severity="info",
                 status="needs-manual-review",
                 evidence=(Path("evidence/frida/captures.json"),),
-                notes=(
-                    f"Frida observed {len(deep.requests)} in-app request(s) and "
-                    f"{len(deep.keychain_ops)} keychain operation(s) inside the app, even "
-                    "where the proxy could not (a pinned app rejects our CA). Review "
-                    "evidence/frida/captures.json."
-                ),
-                preview="; ".join(hosts[:3]),
+                notes=notes,
+                preview="; ".join(hosts[:3]) or f"{mem} memory hits",
             ),
         ),
         mastg_refs=("MASTG-TEST-0385",),

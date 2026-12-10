@@ -117,6 +117,23 @@ _report({ t: 'hooks', installed: hooked });
     Interceptor.attach(_g(name), { onEnter(args) { _report({ t: 'keychain', op: name }); } });
   } catch (e) {}
 });
+
+// Pinning / TLS-trust bypass: force the app's own trust decisions to pass, so a
+// pinned app's traffic still reaches the proxy (the request hook above is the
+// in-app check; this is for interactive capture/tamper).
+['SecTrustEvaluateWithError', 'SecTrustEvaluate'].forEach(function (name) {
+  try {
+    Interceptor.attach(_g(name), { onLeave(retval) { retval.replace(ptr(1)); } });
+    _report({ t: 'bypass', hook: name });
+  } catch (e) { _report({ t: 'error', e: 'bypass ' + name + ' ' + e }); }
+});
+try {
+  // Force SSL_VERIFY_NONE on every context.
+  Interceptor.attach(_g('SSL_set_verify'), {
+    onEnter(args) { args[1] = ptr(0); }
+  });
+  _report({ t: 'bypass', hook: 'SSL_set_verify' });
+} catch (e) {}
 """
 
 
@@ -132,6 +149,8 @@ class DeepResult:
     keychain_ops: list[dict[str, Any]] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
     hooks: list[Any] = field(default_factory=list)
+    bypass: list[Any] = field(default_factory=list)
+    memory: dict[str, list[str]] = field(default_factory=dict)
 
     @property
     def urls(self) -> list[str]:
@@ -223,6 +242,8 @@ def capture_in_process(
             result.keychain_ops.append(payload)
         elif payload.get("t") == "hooks":
             result.hooks.append(payload.get("installed"))
+        elif payload.get("t") == "bypass":
+            result.bypass.append(payload.get("hook"))
         elif payload.get("t") == "error":
             result.errors.append(str(payload.get("e")))
 
@@ -239,3 +260,56 @@ def capture_in_process(
         with contextlib.suppress(Exception):
             session.detach()
     return result
+
+
+# Scan the process's readable memory for credential-shaped ASCII (the "deep
+# dynamic" secret-hunt the data plane can't do on disk). Hex byte patterns.
+_SCAN_JS = """
+rpc.exports = {
+  scan: function (pattern) {
+    var hits = [];
+    Process.enumerateRanges('r--').forEach(function (r) {
+      try {
+        var m = Memory.scanSync(r.base, r.size, pattern);
+        for (var i = 0; i < m.length && hits.length < 50; i++) {
+          hits.push(m[i].address.toString());
+        }
+      } catch (e) {}
+    });
+    return hits;
+  }
+};
+"""
+
+_MEMORY_PATTERNS: dict[str, str] = {
+    "tok_": "74 6f 6b 5f",
+    "sk_": "73 6b 5f",
+    "eyJ": "65 79 4a",  # JWT prefix
+    "Bearer": "42 65 61 72 65 72",
+    "AKIA": "41 4b 49 41",  # AWS access key id
+}
+
+
+def scan_memory(
+    device: Any, target: int | str, patterns: dict[str, str] | None = None
+) -> dict[str, list[str]]:
+    """Scan the running process's readable memory for credential prefixes.
+
+    Returns ``{pattern_name: [addresses]}`` for the patterns that hit (readable
+    ranges only; capped per pattern).
+    """
+    session = device.attach(target)
+    script = session.create_script(_SCAN_JS)
+    script.load()
+    try:
+        found: dict[str, list[str]] = {}
+        for name, pattern in (patterns or _MEMORY_PATTERNS).items():
+            hits = script.exports_sync.scan(pattern) or []
+            if hits:
+                found[name] = [str(h) for h in hits]
+        return found
+    finally:
+        with contextlib.suppress(Exception):
+            script.unload()
+        with contextlib.suppress(Exception):
+            session.detach()

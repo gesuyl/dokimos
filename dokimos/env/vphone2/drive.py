@@ -38,7 +38,9 @@ class DriveResult:
 
 class VphoneDrive:
     #: Actions with a vphone 2.x mapping. Everything else is a 1.x-agent action.
-    SUPPORTED = frozenset({"tap", "tap-element", "tap-prominent", "wait", "screenshot", "discover"})
+    SUPPORTED = frozenset(
+        {"tap", "tap-element", "tap-prominent", "type", "wait", "screenshot", "discover"}
+    )
 
     def __init__(
         self,
@@ -69,6 +71,8 @@ class VphoneDrive:
             )
         if step.action == "tap-element":
             return self._tap_element(index, step)
+        if step.action == "type":
+            return self._type(index, step)
         if step.action == "tap-prominent":
             return self._tap_prominent(index)
         if step.action == "tap":
@@ -100,6 +104,17 @@ class VphoneDrive:
         if tapped:
             self._settle()
         return StepResult(index, step.action, tapped, step.selector)
+
+    def _type(self, index: int, step: DriveStep) -> StepResult:
+        """Focus the element named by ``selector`` and type ``text`` into it."""
+        assert step.selector is not None  # config validates this
+        assert step.text is not None  # config validates this
+        focused = self._session.tap_element(text=step.selector, index=step.index)
+        if not focused:
+            return StepResult(index, step.action, False, f"no element matching {step.selector!r}")
+        self._session.type_text(step.text)
+        self._settle()
+        return StepResult(index, step.action, True, f"{step.selector!r} <- {step.text!r}")
 
     def _tap(self, index: int, step: DriveStep) -> StepResult:
         if step.x is None or step.y is None:

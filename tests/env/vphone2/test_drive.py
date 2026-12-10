@@ -59,3 +59,14 @@ def test_unsupported_action_is_rejected() -> None:
     with pytest.raises(Vphone2Error) as excinfo:
         drive.run([DriveStep(action="send-action", selector="doThing:")])
     assert excinfo.value.plane == "dokimos"
+
+
+def test_type_focuses_then_types() -> None:
+    rpc = FakeRpc(
+        {"ui.tap_element": {"tapped": True}, "input.type": {"sent": 5}, "ui.tree": _tree()}
+    )
+    result = _drive(rpc).run([DriveStep(action="type", selector="Username", text="agent")])
+    assert result.ok
+    assert any(
+        c[0] == "input.type" and c[1] == {"text": "agent", "delay_ms": 30} for c in rpc.calls
+    )

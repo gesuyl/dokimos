@@ -38,6 +38,7 @@ DRIVE_ACTIONS = (
     "tap-prominent",
     "tap",
     "tap-element",
+    "type",
     "send-action",
     "call",
     "discover",
@@ -71,6 +72,8 @@ class DriveStep:
     selector: str | None = None
     target: str | None = None
     index: int = 0
+    # `type`: the text to enter into the element named by `selector`.
+    text: str | None = None
 
 
 def _drive_steps(drive_data: dict) -> tuple[DriveStep, ...]:
@@ -83,14 +86,17 @@ def _drive_steps(drive_data: dict) -> tuple[DriveStep, ...]:
                 "a typo here would silently skip part of the drive"
             )
         selector = item.get("selector")
-        if action in ("tap-element", "send-action", "call") and (
+        if action in ("tap-element", "type", "send-action", "call") and (
             not isinstance(selector, str) or not selector.strip()
         ):
             raise ValueError(
                 f"drive.steps {action} entry needs a non-empty selector (got {selector!r}) "
-                "— tap-element matches an accessibility label; send-action a target-action "
-                "selector; call a method name"
+                "— tap-element matches an accessibility label; type enters into it; "
+                "send-action a target-action selector; call a method name"
             )
+        text = item.get("text")
+        if action == "type" and not isinstance(text, str):
+            raise ValueError(f"drive.steps type entry needs a string 'text' (got {text!r})")
         steps.append(
             DriveStep(
                 action=action,
@@ -100,6 +106,7 @@ def _drive_steps(drive_data: dict) -> tuple[DriveStep, ...]:
                 selector=str(selector) if selector is not None else None,
                 target=str(item["target"]) if item.get("target") is not None else None,
                 index=int(item.get("index", 0)),
+                text=str(text) if text is not None else None,
             )
         )
     return tuple(steps)
