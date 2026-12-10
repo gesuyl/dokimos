@@ -114,7 +114,8 @@ def main(argv: list[str] | None = None) -> int:
         step("ui.tap_element(target)", lambda: session.tap_element(text=target.label))
         step("wait_stable", lambda: session.wait_stable(timeout_ms=2000, min_stable=2))
         after = session.tree_digest()
-        report["context_changed_by_tap"] = before != after
+        # Digest-diff only: NOT proof the tap landed (see repivot-vphone-2x.md §9).
+        report["tree_digest_changed"] = before != after
 
     describe = step("ui.describe", session.describe)
     if isinstance(describe, dict):
