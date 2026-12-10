@@ -52,6 +52,7 @@ def test_prepare_guest_network_installs_ca(tmp_path: Path, monkeypatch) -> None:
     (confdir / "mitmproxy-ca-cert.pem").write_text("-----BEGIN CERTIFICATE-----\nMIIB\n")
     monkeypatch.setattr(net, "ensure_confdir", lambda _c: None)
     monkeypatch.setattr(net, "ca_fingerprint", lambda _p: "sha256:test")
+    monkeypatch.setattr(net.VphoneSession, "replug_network", lambda self, **k: None)
     rpc = FakeRpc(
         {
             "files.plist": {"plist": {"NetworkServices": {"A": {}}}},
