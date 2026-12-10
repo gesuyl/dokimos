@@ -43,8 +43,16 @@ def _proxy_target(host: str, port: int) -> dict[str, int | str]:
     }
 
 
-def configure_guest_proxy(session: VphoneSession, proxy_host: str, proxy_port: int) -> bool:
-    """Point every network service's HTTP/HTTPS proxy at the host. Returns changed."""
+def configure_guest_proxy(
+    session: VphoneSession, proxy_host: str, proxy_port: int, *, settle: float = 4.0
+) -> bool:
+    """Point every network service's HTTP/HTTPS proxy at the host. Returns changed.
+
+    Waits ``settle`` seconds after restarting configd so it republishes the
+    proxy before an app is launched: a fresh machine that is driven immediately
+    lets the app's first request race the republish, so it resolves the host
+    locally and never reaches the proxy (seen as an empty drive capture).
+    """
     try:
         prefs = session.call("files.plist", {"path": GUEST_PREFS}).get("plist")
     except Vphone2Error as exc:
@@ -68,6 +76,11 @@ def configure_guest_proxy(session: VphoneSession, proxy_host: str, proxy_port: i
     payload = base64.b64encode(plistlib.dumps(prefs)).decode()
     session.call("files.write", {"path": GUEST_PREFS, "content": payload, "encoding": "base64"})
     _restart_configd(session)
+    # A plist write + configd restart do NOT re-apply the proxy to the active
+    # service promptly (the app then resolves hosts locally and never reaches the
+    # proxy). Cycling the NIC forces configd to re-apply it; verified this is the
+    # step that makes the first run's capture non-empty.
+    session.replug_network(settle=settle)
     return True
 
 

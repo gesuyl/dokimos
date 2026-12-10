@@ -50,3 +50,7 @@ class FakeRpc:
         if isinstance(value, Exception):
             raise value
         return value
+
+    def send(self, payload: dict) -> dict:
+        self.calls.append((f"send:{payload.get('t')}", payload))
+        return {"ok": True}

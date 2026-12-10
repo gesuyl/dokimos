@@ -8,6 +8,7 @@ drive from ``pipeline.drive2``. No SSH, no Frida.
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import json
 from pathlib import Path
@@ -161,6 +162,24 @@ def run_assessment_2x(
             config=config,
             session=session,
         )
+        if not result.flows:
+            # A freshly-applied proxy is not always live by the app's first
+            # request (configd republish); a running app also keeps its cached
+            # proxy. Terminate, replug the NIC, and drive once more — this is
+            # what reliably makes the capture non-empty on a fresh machine.
+            progress("no drive traffic captured; replugging the NIC and re-driving")
+            with contextlib.suppress(Exception):
+                session.call("apps.terminate", {"bundle_id": bundle.bundle_id})
+            session.replug_network(settle=3.0)
+            result = run_drive_2x(
+                machine,
+                controller,
+                bundle.bundle_id,
+                load_drive_steps(config),
+                run,
+                config=config,
+                session=session,
+            )
 
         flush_preferences(session)
         after = (

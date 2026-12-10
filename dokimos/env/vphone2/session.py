@@ -97,6 +97,32 @@ class VphoneSession:
     def call(self, method: str, params: dict | None = None) -> Any:
         return self._rpc.rpc(method, params)
 
+    def send(self, payload: dict[str, Any]) -> dict[str, Any]:
+        """Send a raw ``vphone.sock`` request (socket verbs like ``network``).
+
+        Only a direct socket transport can do this; a CLI-backed one raises.
+        """
+        send = getattr(self._rpc, "send", None)
+        if send is None:
+            raise Vphone2Error(
+                "this transport cannot send raw socket requests",
+                diagnosis="a direct VphonedRPC (vphone.sock) is required",
+                plane="environment",
+            )
+        result: dict[str, Any] = send(payload)
+        return result
+
+    def replug_network(self, *, settle: float = 2.0) -> None:
+        """Cycle the guest NIC so configd re-applies settings (e.g. a proxy)."""
+        from contextlib import suppress
+
+        with suppress(Vphone2Error):
+            self.send({"t": "network", "link": "down"})
+        time.sleep(settle / 2.0)
+        with suppress(Vphone2Error):
+            self.send({"t": "network", "link": "up"})
+        time.sleep(settle / 2.0)
+
     # -- device ----------------------------------------------------------
 
     def info(self) -> dict[str, Any]:

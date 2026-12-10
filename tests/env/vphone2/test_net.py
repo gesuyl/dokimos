@@ -31,16 +31,18 @@ def test_configure_guest_proxy_writes_every_service() -> None:
     rpc = FakeRpc(
         {"files.plist": {"plist": prefs}, "files.write": {}, "processes.list": {"processes": []}}
     )
-    assert configure_guest_proxy(VphoneSession(rpc), "192.168.64.1", 8080) is True
+    assert configure_guest_proxy(VphoneSession(rpc), "192.168.64.1", 8080, settle=0) is True
     written = _written_plist(rpc)
     for service in written["NetworkServices"].values():
         assert service["Proxies"] == _TARGET
+    links = [c[1]["link"] for c in rpc.calls if c[0] == "send:network"]
+    assert links == ["down", "up"]  # the NIC replug that makes the proxy take effect
 
 
 def test_configure_guest_proxy_is_a_noop_when_current() -> None:
     prefs = {"NetworkServices": {"A": {"Proxies": _TARGET}}}
     rpc = FakeRpc({"files.plist": {"plist": prefs}})
-    assert configure_guest_proxy(VphoneSession(rpc), "192.168.64.1", 8080) is False
+    assert configure_guest_proxy(VphoneSession(rpc), "192.168.64.1", 8080, settle=0) is False
     assert not any(call[0] == "files.write" for call in rpc.calls)
 
 
