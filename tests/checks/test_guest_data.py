@@ -11,7 +11,13 @@ from tests.env.vphone2._fakes import FakeRpc
 TOKEN = "tok_guest-data-fixture-abcdef123456"
 
 
-def _ctx(tmp_path: Path, session: VphoneSession, *, container: str | None = None) -> CheckContext:
+def _ctx(
+    tmp_path: Path,
+    session: VphoneSession,
+    *,
+    container: str | None = None,
+    url_scheme_fuzz: bool = False,
+) -> CheckContext:
     return CheckContext(
         run=RunStore(base_dir=tmp_path / "runs").create("t"),
         ipa_path=tmp_path / "a.ipa",
@@ -22,6 +28,7 @@ def _ctx(tmp_path: Path, session: VphoneSession, *, container: str | None = None
         guest=session,
         container_path=container,
         capabilities=frozenset({CAP_APP, CAP_GUEST}),
+        url_scheme_fuzz=url_scheme_fuzz,
     )
 
 
@@ -83,29 +90,43 @@ def test_url_scheme_parses_schemes(tmp_path: Path) -> None:
     assert schemes(tmp_path / "Info.plist") == ["alpha", "beta"]
 
 
-def test_url_scheme_fuzz_flags_a_crash(tmp_path: Path) -> None:
+def _scheme_plist(tmp_path: Path) -> None:
     import plistlib
-
-    from dokimos.checks import url_scheme
 
     (tmp_path / "p").write_bytes(
         plistlib.dumps({"CFBundleURLTypes": [{"CFBundleURLSchemes": ["vx"]}]})
     )
+
+
+def test_url_scheme_default_is_inventory_only(tmp_path: Path) -> None:
+    # Delivery is opt-in: by default the schemes are recorded, never opened.
+    from dokimos.checks import url_scheme
+
+    _scheme_plist(tmp_path)
+    rpc = FakeRpc({})
+    session = VphoneSession(rpc)
+    findings = url_scheme.CHECK.run(_ctx(tmp_path, session))
+    assert len(findings) == 1 and findings[0].severity == "info"
+    assert findings[0].status == "needs-manual-review"
+    assert "vx" in findings[0].preview
+    assert rpc.calls == []  # no open_url / launch was attempted
+
+
+def test_url_scheme_fuzz_flags_a_crash(tmp_path: Path) -> None:
+    from dokimos.checks import url_scheme
+
+    _scheme_plist(tmp_path)
     session = VphoneSession(
         FakeRpc({"apps.launch": {}, "apps.open_url": {}, "processes.list": {"processes": []}})
     )
-    findings = url_scheme.CHECK.run(_ctx(tmp_path, session))
+    findings = url_scheme.CHECK.run(_ctx(tmp_path, session, url_scheme_fuzz=True))
     assert len(findings) == 1 and findings[0].severity == "high"
 
 
 def test_url_scheme_survives_is_clean(tmp_path: Path) -> None:
-    import plistlib
-
     from dokimos.checks import url_scheme
 
-    (tmp_path / "p").write_bytes(
-        plistlib.dumps({"CFBundleURLTypes": [{"CFBundleURLSchemes": ["vx"]}]})
-    )
+    _scheme_plist(tmp_path)
     session = VphoneSession(
         FakeRpc(
             {
@@ -115,4 +136,4 @@ def test_url_scheme_survives_is_clean(tmp_path: Path) -> None:
             }
         )
     )
-    assert url_scheme.CHECK.run(_ctx(tmp_path, session)) == []
+    assert url_scheme.CHECK.run(_ctx(tmp_path, session, url_scheme_fuzz=True)) == []

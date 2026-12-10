@@ -116,6 +116,7 @@ def run_assessment_2x(
         manifest.vm_name = machine
         session = _session(config, machine)
         session.unlock()
+        _record_device(manifest, session, config)
 
         progress("installing the app (host re-sign + apps.install)")
         installed = install_ipa(cli, machine, session, ipa_path, bundle.bundle_id)
@@ -154,6 +155,7 @@ def run_assessment_2x(
         run.artifact("network/trust.json").write_text(
             json.dumps(dataclasses.asdict(trust), indent=2, default=str)
         )
+        manifest.mitmproxy_version = _mitmproxy_version()
 
         def drive_once(*, launch: bool = True) -> Any:
             return run_drive_2x(
@@ -210,6 +212,11 @@ def run_assessment_2x(
                 drive_once,
             )
 
+        # `traffic_verified` records that the proxy observed the app's own
+        # traffic during the drive (the CA canary is a separate signal in
+        # network/trust.json).
+        manifest.traffic_verified = bool(drive_flows)
+
         flush_preferences(session)
         after = (
             snapshot_container(session, container, run.artifact("storage/after.json"))
@@ -242,6 +249,7 @@ def run_assessment_2x(
             bundle_components=bundle.components,
             archive_app_path=bundle.archive_app_path,
             drive_completed=drive_completed,
+            url_scheme_fuzz=config.url_scheme_fuzz,
         )
         progress("running checks")
         outcomes = run_checks(checks(), ctx)
@@ -257,6 +265,44 @@ def run_assessment_2x(
         detail = getattr(exc, "diagnosis", None)
         diagnosis = f"{exc} — {detail}" if detail else str(exc)
         raise run_mod.RunAborted(f"2.x run failed: {exc}", diagnosis=diagnosis) from exc
+
+
+def _record_device(manifest: Any, session: VphoneSession, config: DokimosConfig) -> None:
+    """Fill the environment manifest from the live 2.x guest (best effort).
+
+    ``device.info`` carries the OS version/build, UDID and jailbreak posture
+    that the 1.x manifest used to record; without this a 2.x report claims a
+    blank device.
+    """
+    manifest.transport = "vphoned"
+    manifest.guest_state = config.guest_state
+    try:
+        info = session.info()
+    except Exception:  # noqa: BLE001 — metadata is never worth aborting a run
+        return
+    udid = info.get("udid")
+    manifest.vm_udid = str(udid) if udid else None
+    manifest.ios_version = _opt_text(info.get("ios_version"))
+    manifest.ios_build = _opt_text(info.get("ios_build"))
+    jailbreak = info.get("jailbreak") or {}
+    detected = bool(jailbreak.get("jbroot")) or jailbreak.get("source") not in (
+        None,
+        "not detected",
+    )
+    manifest.variant = "jb" if detected else "non-jb"
+
+
+def _opt_text(value: Any) -> str | None:
+    return str(value) if value else None
+
+
+def _mitmproxy_version() -> str | None:
+    try:
+        from importlib.metadata import version
+
+        return version("mitmproxy")
+    except Exception:  # noqa: BLE001 — a missing metadata entry is not fatal
+        return None
 
 
 def _app_pid(session: VphoneSession, bundle_id: str, binary_name: str) -> int | None:
@@ -293,7 +339,11 @@ def _frida_deep(
     progress("frida deep mode: in-app capture")
     try:
         v2frida.ensure_frida_server(cli, machine, session, config.frida_server)
-        device = v2frida.connect(session)
+        # A wedged frida-server makes any of these block forever; every frida
+        # step is bounded so deep mode degrades instead of hanging the run.
+        device = v2frida.run_bounded(
+            lambda: v2frida.connect(session), timeout=config.frida_timeout, what="connect"
+        )
         with contextlib.suppress(Exception):
             session.call("apps.terminate", {"bundle_id": bundle_id})
         session.launch(bundle_id)
@@ -304,17 +354,27 @@ def _frida_deep(
                 f"app {bundle_id} is not running to attach",
                 diagnosis="apps.launch did not yield a live pid",
             )
-        deep = v2frida.capture_in_process(device, pid, drive=lambda: drive_once(launch=False))
-        pid_after = _app_pid(session, bundle_id, binary_name)
-        if pid_after is not None:
-            with contextlib.suppress(Exception):
-                deep.memory = v2frida.scan_memory(device, pid_after)
+        deep = v2frida.capture_in_process(
+            device, pid, drive=lambda: drive_once(launch=False), timeout=config.frida_timeout
+        )
     except Exception as exc:  # noqa: BLE001 — deep mode is never fatal
         detail = getattr(exc, "diagnosis", None)
+        diagnosis = f"{exc} — {detail}" if detail else str(exc)
         run.artifact("frida/ERROR.txt").write_text(
             f"{type(exc).__name__}: {exc}\n  diagnosis: {detail or ''}\n"
         )
+        progress(f"frida deep mode failed (kept going): {diagnosis}")
         return None
+    # The memory scan is best-effort: a scan failure must not discard the
+    # request/keychain capture we already have.
+    pid_after = _app_pid(session, bundle_id, binary_name)
+    if pid_after is not None:
+        try:
+            deep.memory = v2frida.scan_memory(device, pid_after, timeout=config.frida_timeout)
+        except Exception as exc:  # noqa: BLE001 — the scan is never fatal
+            deep.errors.append(f"memory scan: {exc}")
+            run.artifact("frida/scan-ERROR.txt").write_text(f"{type(exc).__name__}: {exc}\n")
+            progress(f"frida memory scan failed (capture kept): {exc}")
     run.artifact("frida/captures.json").write_text(
         json.dumps(
             {

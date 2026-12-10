@@ -81,6 +81,10 @@ class CheckContext:
     # check scans its text-ish members. None for legacy contexts/tests.
     archive_app_path: str | None = None
     drive_completed: bool = False
+    # Opt-in: deliver malformed deep links via apps.open_url. Off by default
+    # because the guest's self-scheme confirmation modal cannot be dismissed
+    # (see dokimos/checks/url_scheme.py).
+    url_scheme_fuzz: bool = False
 
     @property
     def drive_note(self) -> str:

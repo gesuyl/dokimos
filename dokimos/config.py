@@ -124,6 +124,13 @@ class DokimosConfig:
     # frida-server binary for the guest's architecture.
     frida_deep: bool = False
     frida_server: Path | None = None
+    # Hard bound (seconds) on any single Frida attach/load/scan in deep mode. A
+    # wedged frida-server otherwise blocks the whole assessment forever; on
+    # timeout the deep phase is abandoned and the run degrades.
+    frida_timeout: float = 90.0
+    # Opt-in URL-scheme fuzzing. Off because opening the app's own scheme on the
+    # guest raises an undismissable "Open in <app>?" confirmation.
+    url_scheme_fuzz: bool = False
     install_route: str = "auto"  # auto | trollstore | ldid
     # Guest transport: auto (direct, fall back to the Apple-ssh relay on a
     # Local Network Privacy EHOSTUNREACH) | direct (never relay) | relay.

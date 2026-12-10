@@ -107,7 +107,7 @@ class _ScanExports:
     def __init__(self, hits: dict[str, list[str]]) -> None:
         self._hits = hits
 
-    def scan(self, pattern: str) -> list[str]:
+    def scan(self, pattern: str, budget_ms: int = 0) -> list[str]:
         return self._hits.get(pattern, [])
 
 
@@ -146,3 +146,58 @@ def test_scan_memory_returns_only_hits() -> None:
 
     device = _ScanDevice({_MEMORY_PATTERNS["tok_"]: ["0x1000"]})
     assert scan_memory(device, 7) == {"tok_": ["0x1000"]}
+
+
+def test_run_bounded_returns_value_and_times_out() -> None:
+    import threading
+
+    import pytest
+
+    from dokimos.env.vphone2.frida import FridaError, run_bounded
+
+    assert run_bounded(lambda: 42, timeout=5, what="quick") == 42
+
+    release = threading.Event()
+    try:
+        with pytest.raises(FridaError) as exc:
+            run_bounded(release.wait, timeout=0.05, what="attach")
+        assert "attach" in str(exc.value) and "exceeded" in str(exc.value)
+    finally:
+        release.set()
+
+
+class _BlockingDevice:
+    """A device whose attach wedges, like a dead frida-server."""
+
+    def __init__(self) -> None:
+        self.release = __import__("threading").Event()
+
+    def attach(self, target: object) -> object:
+        self.release.wait()
+        return object()
+
+
+def test_capture_in_process_abandons_a_wedged_attach() -> None:
+    import pytest
+
+    from dokimos.env.vphone2.frida import FridaError, capture_in_process
+
+    device = _BlockingDevice()
+    try:
+        with pytest.raises(FridaError):
+            capture_in_process(device, 1, drive=lambda: None, settle=0, timeout=0.05)
+    finally:
+        device.release.set()
+
+
+def test_scan_memory_abandons_a_wedged_attach() -> None:
+    import pytest
+
+    from dokimos.env.vphone2.frida import FridaError, scan_memory
+
+    device = _BlockingDevice()
+    try:
+        with pytest.raises(FridaError):
+            scan_memory(device, 1, timeout=0.05)
+    finally:
+        device.release.set()

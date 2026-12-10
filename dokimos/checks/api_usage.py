@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 from collections.abc import Sequence
 from dataclasses import dataclass
-from itertools import chain
 from pathlib import Path
 
 from dokimos.checks.context import CAP_IPA, CheckContext
@@ -102,41 +101,90 @@ def _scan_strings(strings: Sequence[tuple[int, str]]) -> list[dict]:
     return hits
 
 
-def _run(ctx: CheckContext) -> list[Finding]:
-    bundled_strings = (
-        (component.archive_path, extract_strings(component.binary_path.read_bytes()))
-        for component in ctx.bundle_components
-    )
-    sources = chain(((None, ctx.binary_strings),), bundled_strings)
-    all_hits = []
+def _source_findings(hits: Sequence[dict], archive_path: str | None, suffix: str) -> list[Finding]:
+    """One finding per category for a single source (the main binary or a file)."""
     findings: list[Finding] = []
-    for index, (archive_path, strings) in enumerate(sources):
-        hits = _scan_strings(strings)
-        if archive_path is not None:
-            for hit in hits:
-                hit["archive_path"] = archive_path
-        all_hits.extend(hits)
-        for key, title, mastg_ref, masvs_ref, severity, _indicators in CATEGORIES:
-            rows = [h for h in hits if h["category"] == key]
-            if not rows:
-                continue
-            notes = ", ".join(f"{h['needle']} @ {h['offset']:#x}" for h in rows)
-            source = f"Archive member {archive_path}. " if archive_path is not None else ""
-            suffix = f"component-{index}" if archive_path is not None else "1"
-            findings.append(
-                Finding(
-                    id=f"api-usage-{key}-{suffix}",
-                    check=_NAME,
-                    title=f"{title.capitalize()} ({len(rows)} indicator(s) in the binary)",
-                    masvs_refs=(masvs_ref,),
-                    mastg_refs=(mastg_ref,),
-                    severity=severity,
-                    status="needs-manual-review",
-                    evidence=(Path(_EVIDENCE),),
-                    notes=f"{source}Heuristic indicators for manual review include {notes}.",
-                    preview="",
-                )
+    for key, title, mastg_ref, masvs_ref, severity, _indicators in CATEGORIES:
+        rows = [h for h in hits if h["category"] == key]
+        if not rows:
+            continue
+        notes = ", ".join(f"{h['needle']} @ {h['offset']:#x}" for h in rows)
+        source = f"Archive member {archive_path}. " if archive_path is not None else ""
+        findings.append(
+            Finding(
+                id=f"api-usage-{key}-{suffix}",
+                check=_NAME,
+                title=f"{title.capitalize()} ({len(rows)} indicator(s) in the binary)",
+                masvs_refs=(masvs_ref,),
+                mastg_refs=(mastg_ref,),
+                severity=severity,
+                status="needs-manual-review",
+                evidence=(Path(_EVIDENCE),),
+                notes=f"{source}Heuristic indicators for manual review include {notes}.",
+                preview="",
             )
+        )
+    return findings
+
+
+def _component_findings(hits: Sequence[dict]) -> list[Finding]:
+    """Collapse vendored SDK hits into one finding per category.
+
+    Bundled third-party libraries (Parse, Realm, Flurry, ...) each trip the same
+    heuristics; reporting them per component buries the app-owned signal. One
+    finding per category names the third-party sources instead.
+    """
+    findings: list[Finding] = []
+    for key, title, mastg_ref, masvs_ref, severity, _indicators in CATEGORIES:
+        rows = [h for h in hits if h["category"] == key]
+        if not rows:
+            continue
+        paths = sorted({str(h["archive_path"]) for h in rows})
+        detail = "; ".join(
+            f"{path} (" + ", ".join(h["needle"] for h in rows if h["archive_path"] == path) + ")"
+            for path in paths[:6]
+        )
+        more = f"; +{len(paths) - 6} more" if len(paths) > 6 else ""
+        findings.append(
+            Finding(
+                id=f"api-usage-{key}-components",
+                check=_NAME,
+                title=(
+                    f"{title.capitalize()} ({len(rows)} indicator(s) in "
+                    f"{len(paths)} bundled third-party binar{'y' if len(paths) == 1 else 'ies'})"
+                ),
+                masvs_refs=(masvs_ref,),
+                mastg_refs=(mastg_ref,),
+                severity=severity,
+                status="needs-manual-review",
+                evidence=(Path(_EVIDENCE),),
+                notes=(
+                    f"Third-party bundled binaries reference this API: {detail}{more}. "
+                    "Weigh these separately from the app's own code."
+                ),
+                preview="",
+            )
+        )
+    return findings
+
+
+def _run(ctx: CheckContext) -> list[Finding]:
+    all_hits: list[dict] = []
+    findings: list[Finding] = []
+
+    main_hits = _scan_strings(ctx.binary_strings)
+    all_hits.extend(main_hits)
+    findings.extend(_source_findings(main_hits, None, "1"))
+
+    component_hits: list[dict] = []
+    for component in ctx.bundle_components:
+        hits = _scan_strings(extract_strings(component.binary_path.read_bytes()))
+        for hit in hits:
+            hit["archive_path"] = component.archive_path
+        component_hits.extend(hits)
+    all_hits.extend(component_hits)
+    findings.extend(_component_findings(component_hits))
+
     ctx.run.artifact("api-usage/hits.json").write_text(json.dumps(all_hits, indent=2))
     return findings
 

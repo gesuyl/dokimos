@@ -1,4 +1,20 @@
-"""Fuzz the app's exported URL schemes with malformed deep links."""
+"""Fuzz the app's exported URL schemes with malformed deep links.
+
+**Delivery is opt-in** (``url_scheme_fuzz = true``). On the vphone 2.x guest the
+only way to hand a URL to the app is :meth:`VphoneSession` ``apps.open_url`` of
+the app's *own* scheme, and that raises a SpringBoard ``Open in "<app>"?``
+confirmation which:
+
+* is not in the app's accessibility tree (``ui.tree`` refuses while it is up),
+* is not dismissed by ``input.tap``, ``apps.terminate``, ``apps.launch`` or
+  ``input.key home``,
+* survives an app relaunch and follows the screen, and
+* leaves the app un-queryable (``Cannot verify the foreground application``)
+  until the machine is rebooted.
+
+So the fuzz is off by default: the schemes are inventoried for a manual pass,
+and the destructive delivery only runs when the operator opts in.
+"""
 
 from __future__ import annotations
 
@@ -14,7 +30,7 @@ from dokimos.env.vphone2.errors import Vphone2Error
 from dokimos.report.model import Finding
 
 _NAME = "url-scheme-fuzz"
-_EVIDENCE = "evidence/interfaces/url-scheme-fuzz.json"
+_EVIDENCE = "evidence/interfaces/url-schemes.json"
 
 # Malformed deep links: empty authority, encoded NUL, path traversal, IP literal,
 # an oversized argument. A crash or a dropped handler leaves the app not frontmost.
@@ -52,6 +68,25 @@ def _app_alive(session: Any, binary_name: str) -> bool:
     return any(str(p.get("name")) == binary_name for p in listing.get("processes", []))
 
 
+def _inventory_finding(ctx: CheckContext, exported: list[str], reason: str) -> Finding:
+    return Finding(
+        id="url-scheme-1",
+        check=_NAME,
+        title=f"{len(exported)} exported URL scheme(s) not automatically fuzzed",
+        masvs_refs=("MASVS-PLATFORM",),
+        severity="info",
+        status="needs-manual-review",
+        evidence=(Path(_EVIDENCE),),
+        notes=(
+            f"Exported schemes: {', '.join(exported)}. {reason} Deep-link input "
+            "validation needs a manual pass; set url_scheme_fuzz = true to force the "
+            "automated fuzz (it can wedge the guest)."
+        ),
+        preview=", ".join(exported),
+        mastg_refs=("MASTG-TEST-0370",),
+    )
+
+
 def _run(ctx: CheckContext) -> list[Finding]:
     session = ctx.guest
     if session is None:
@@ -59,6 +94,28 @@ def _run(ctx: CheckContext) -> list[Finding]:
     exported = schemes(ctx.plist_path)
     if not exported:
         return []
+    if not ctx.url_scheme_fuzz:
+        ctx.run.artifact("interfaces/url-schemes.json").write_text(
+            json.dumps(
+                {
+                    "schemes": exported,
+                    "fuzzed": False,
+                    "reason": "delivery is opt-in (url_scheme_fuzz); the guest's "
+                    "self-scheme confirmation cannot be dismissed",
+                },
+                indent=2,
+            )
+        )
+        return [
+            _inventory_finding(
+                ctx,
+                exported,
+                "Automated delivery is skipped because opening the app's own scheme "
+                'raises a SpringBoard "Open in <app>?" confirmation that no control '
+                "primitive can dismiss.",
+            )
+        ]
+
     binary_name = ctx.binary_path.name
     with suppress(Vphone2Error):
         session.launch(ctx.bundle_id)  # ensure it is running so "alive" is meaningful
@@ -78,7 +135,9 @@ def _run(ctx: CheckContext) -> list[Finding]:
                 entry["crashed"] = True
                 crashed.append(entry)
             results.append(entry)
-    ctx.run.artifact("interfaces/url-scheme-fuzz.json").write_text(json.dumps(results, indent=2))
+    ctx.run.artifact("interfaces/url-schemes.json").write_text(
+        json.dumps({"schemes": exported, "fuzzed": True, "results": results}, indent=2)
+    )
     if not crashed:
         return []
     return [
@@ -93,7 +152,7 @@ def _run(ctx: CheckContext) -> list[Finding]:
             notes=(
                 f"{len(crashed)} malformed URL-scheme input(s) to {', '.join(exported)} "
                 "left the app's process gone (crash), suggesting missing input validation "
-                "in a URL-scheme handler. Review evidence/interfaces/url-scheme-fuzz.json."
+                "in a URL-scheme handler. Review evidence/interfaces/url-schemes.json."
             ),
             preview=", ".join(sorted({str(r["scheme"]) for r in crashed})),
             mastg_refs=("MASTG-TEST-0370",),
@@ -103,7 +162,7 @@ def _run(ctx: CheckContext) -> list[Finding]:
 
 CHECK = Check(
     name=_NAME,
-    description="Fuzz exported URL schemes with malformed deep links",
+    description="Fuzz exported URL schemes with malformed deep links (opt-in delivery)",
     masvs_refs=("MASVS-PLATFORM",),
     requires=frozenset({CAP_APP, CAP_GUEST}),
     run=_run,

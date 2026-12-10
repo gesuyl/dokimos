@@ -12,6 +12,8 @@ CA; that is the point of this mode.
 from __future__ import annotations
 
 import contextlib
+import functools
+import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -143,6 +145,39 @@ class FridaError(Exception):
         self.diagnosis = diagnosis
 
 
+def run_bounded[T](fn: Callable[[], T], *, timeout: float | None, what: str) -> T:
+    """Run ``fn`` but give up after ``timeout`` seconds.
+
+    A wedged frida-server makes ``device.attach`` / ``script.load`` /
+    ``exports_sync.scan`` block forever; a frida call cannot be interrupted, so
+    the only portable bound is to run it on a daemon thread and abandon it. On
+    expiry a :class:`FridaError` is raised so the caller can degrade instead of
+    hanging the run. ``timeout=None`` runs inline (tests, callers that bound
+    elsewhere).
+    """
+    if timeout is None:
+        return fn()
+    box: dict[str, Any] = {}
+
+    def _worker() -> None:
+        try:
+            box["value"] = fn()
+        except BaseException as exc:  # noqa: BLE001 - re-raised on the caller's thread
+            box["error"] = exc
+
+    thread = threading.Thread(target=_worker, name=f"frida-{what}", daemon=True)
+    thread.start()
+    thread.join(timeout)
+    if thread.is_alive():
+        raise FridaError(
+            f"frida {what} exceeded {timeout:g}s",
+            diagnosis="the guest frida-server did not answer; the deep phase was abandoned",
+        )
+    if "error" in box:
+        raise box["error"]
+    return box["value"]
+
+
 @dataclass
 class DeepResult:
     requests: list[dict[str, Any]] = field(default_factory=list)
@@ -222,6 +257,7 @@ def capture_in_process(
     *,
     drive: Callable[[], None],
     settle: float = 1.5,
+    timeout: float | None = None,
 ) -> DeepResult:
     """Attach to ``target`` (a running pid/bundle), install hooks, run ``drive``.
 
@@ -229,6 +265,9 @@ def capture_in_process(
     launches once, we attach and hook that pid, then the drive foregrounds and
     taps the same process. Frida **spawn** is deliberately avoided — it crashes
     process init on this guest — so the caller owns the launch.
+
+    ``timeout`` bounds attach/load (see :func:`run_bounded`); the drive itself
+    runs on the caller's thread so an abandoned attach can never race it.
     """
     result = DeepResult()
 
@@ -247,10 +286,10 @@ def capture_in_process(
         elif payload.get("t") == "error":
             result.errors.append(str(payload.get("e")))
 
-    session = device.attach(target)
+    session = run_bounded(lambda: device.attach(target), timeout=timeout, what="attach")
     script = session.create_script(_URLSESSION_AGENT)
     script.on("message", _on_message)
-    script.load()
+    run_bounded(script.load, timeout=timeout, what="load")
     try:
         drive()
         time.sleep(settle)
@@ -264,18 +303,30 @@ def capture_in_process(
 
 # Scan the process's readable memory for credential-shaped ASCII (the "deep
 # dynamic" secret-hunt the data plane can't do on disk). Hex byte patterns.
+#
+# The scan is chunked and time-budgeted: one `Memory.scanSync` over a multi-
+# hundred-MB range can block for minutes (DVIA loads ~400 MB), so each range is
+# walked in 4 MB slices and the whole call stops once `budgetMs` elapses.
 _SCAN_JS = """
+var CHUNK = 4 * 1024 * 1024;
 rpc.exports = {
-  scan: function (pattern) {
+  scan: function (pattern, budgetMs) {
     var hits = [];
-    Process.enumerateRanges('r--').forEach(function (r) {
-      try {
-        var m = Memory.scanSync(r.base, r.size, pattern);
-        for (var i = 0; i < m.length && hits.length < 50; i++) {
-          hits.push(m[i].address.toString());
-        }
-      } catch (e) {}
-    });
+    var deadline = Date.now() + (budgetMs || 15000);
+    var ranges = Process.enumerateRanges('r--');
+    for (var i = 0; i < ranges.length && hits.length < 50; i++) {
+      var r = ranges[i];
+      for (var off = 0; off < r.size && hits.length < 50; off += CHUNK) {
+        if (Date.now() > deadline) return hits;
+        var size = Math.min(CHUNK, r.size - off);
+        try {
+          var m = Memory.scanSync(r.base.add(off), size, pattern);
+          for (var j = 0; j < m.length && hits.length < 50; j++) {
+            hits.push(m[j].address.toString());
+          }
+        } catch (e) {}
+      }
+    }
     return hits;
   }
 };
@@ -291,20 +342,27 @@ _MEMORY_PATTERNS: dict[str, str] = {
 
 
 def scan_memory(
-    device: Any, target: int | str, patterns: dict[str, str] | None = None
+    device: Any,
+    target: int | str,
+    patterns: dict[str, str] | None = None,
+    *,
+    timeout: float | None = None,
+    budget_ms: int = 15000,
 ) -> dict[str, list[str]]:
     """Scan the running process's readable memory for credential prefixes.
 
     Returns ``{pattern_name: [addresses]}`` for the patterns that hit (readable
-    ranges only; capped per pattern).
+    ranges only; capped per pattern). ``timeout`` bounds attach/load/scan (see
+    :func:`run_bounded`); ``budget_ms`` bounds each pattern's scan in-process.
     """
-    session = device.attach(target)
+    session = run_bounded(lambda: device.attach(target), timeout=timeout, what="attach")
     script = session.create_script(_SCAN_JS)
-    script.load()
+    run_bounded(script.load, timeout=timeout, what="load")
     try:
         found: dict[str, list[str]] = {}
         for name, pattern in (patterns or _MEMORY_PATTERNS).items():
-            hits = script.exports_sync.scan(pattern) or []
+            scan = functools.partial(script.exports_sync.scan, pattern, budget_ms)
+            hits = run_bounded(scan, timeout=timeout, what=f"scan:{name}") or []
             if hits:
                 found[name] = [str(h) for h in hits]
         return found

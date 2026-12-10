@@ -7,6 +7,7 @@ from pathlib import Path
 
 from dokimos.checks.context import CAP_IPA, CheckContext
 from dokimos.checks.registry import Check
+from dokimos.intake.classify import is_apple_runtime
 from dokimos.intake.macho import parse_hardening
 from dokimos.report.model import Finding
 
@@ -29,12 +30,10 @@ _MASTG = {
 }
 
 
-def _findings(
-    hardening: dict, evidence: Path, binary_label: str, suffix: str = ""
-) -> list[Finding]:
+def _findings(hardening: dict, evidence: Path, binary_label: str) -> list[Finding]:
     return [
         Finding(
-            id=f"hardening-{key}{suffix}",
+            id=f"hardening-{key}",
             check=_NAME,
             title=_TITLES[key],
             masvs_refs=("MASVS-RESILIENCE-1",),
@@ -55,22 +54,44 @@ def _run(ctx: CheckContext) -> list[Finding]:
     evidence = ctx.run.artifact("hardening/summary.json")
     evidence.write_text(json.dumps(hardening, indent=2))
     findings = _findings(hardening, evidence.relative_to(ctx.run.root), "the app binary")
-    if ctx.bundle_components:
+
+    # Bundled components: skip Apple's runtime dylibs (a stock Swift app would
+    # otherwise raise a "marker absent" finding for every libswift*.dylib) and
+    # roll the rest into one finding per marker instead of one per component.
+    components = [c for c in ctx.bundle_components if not is_apple_runtime(c.archive_path)]
+    if components:
         rows = []
+        for component in components:
+            parsed = parse_hardening(component.binary_path.read_bytes())
+            rows.append(
+                {
+                    "archive_path": component.archive_path,
+                    "stack_canary": parsed["stack_canary"],
+                    "arc": parsed["arc"],
+                }
+            )
         components_evidence = ctx.run.artifact("hardening/components.json")
-        for index, component in enumerate(ctx.bundle_components, start=1):
-            hardening = parse_hardening(component.binary_path.read_bytes())
-            markers = {"stack_canary": hardening["stack_canary"], "arc": hardening["arc"]}
-            rows.append({"archive_path": component.archive_path, **markers})
-            findings.extend(
-                _findings(
-                    markers,
-                    components_evidence.relative_to(ctx.run.root),
-                    component.archive_path,
-                    f"-component-{index}",
+        components_evidence.write_text(json.dumps(rows, indent=2))
+        relative = components_evidence.relative_to(ctx.run.root)
+        for key in ("stack_canary", "arc"):
+            missing = [row["archive_path"] for row in rows if row[key] is False]
+            if not missing:
+                continue
+            listed = ", ".join(missing[:6]) + (" …" if len(missing) > 6 else "")
+            findings.append(
+                Finding(
+                    id=f"hardening-{key}-components",
+                    check=_NAME,
+                    title=f"{_TITLES[key]} in {len(missing)} bundled component(s)",
+                    masvs_refs=("MASVS-RESILIENCE-1",),
+                    severity="info",
+                    status="needs-manual-review",
+                    evidence=(relative,),
+                    notes=f"Scanned {listed}. {_HARDENING_NOTES[key]}",
+                    preview="",
+                    mastg_refs=(_MASTG[key],),
                 )
             )
-        components_evidence.write_text(json.dumps(rows, indent=2))
     return findings
 
 
