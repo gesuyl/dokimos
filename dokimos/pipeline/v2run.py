@@ -43,8 +43,8 @@ from dokimos.evidence.store import RunStore, fresh_manifest
 from dokimos.net.control import MitmController
 from dokimos.net.process import ensure_mitm
 from dokimos.pipeline import run as run_mod
-from dokimos.pipeline.drive import load_drive_steps
 from dokimos.pipeline.drive2 import run_drive_2x
+from dokimos.pipeline.drive_contract import load_drive_steps
 from dokimos.progress import progress
 
 
@@ -72,7 +72,7 @@ def run_assessment_2x(
     try:
         provenance = inspect(ipa_path)
         manifest.vphone_cli_version = "vphone 2.x"
-        manifest.vphone_cli_pin = config.vphone_cli_version_pin
+        manifest.vphone_cli_pin = config.bundle_version_pin
         manifest.provenance_kind = provenance.kind
         if not provenance.supported and not (allow_unsigned and provenance.kind == "unsigned"):
             raise _abort(

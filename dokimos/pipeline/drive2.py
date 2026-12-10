@@ -31,7 +31,7 @@ from dokimos.env.vphone2 import (
     socket_path,
 )
 from dokimos.evidence.store import RunDir
-from dokimos.pipeline.drive import DriveAborted, DriveResult, InputChannelDead
+from dokimos.pipeline.drive_contract import DriveAborted, DriveResult, InputChannelDead
 
 _LAUNCH_RETRIES = 3
 _LAUNCH_SETTLE = 1.5

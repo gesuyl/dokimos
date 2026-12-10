@@ -70,7 +70,7 @@ class AttachDeps:
 def _default_vm_list(config: DokimosConfig) -> Callable[[], list[str]]:
     from dokimos.env.vphone_cli import VphoneCLI
 
-    vphone = VphoneCLI(version_pin=config.vphone_cli_version_pin)
+    vphone = VphoneCLI(version_pin=config.bundle_version_pin)
     return lambda: [vm.name for vm in vphone.vm_list()]
 
 

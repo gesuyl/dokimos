@@ -138,7 +138,7 @@ def _run_install(
                 diagnosis="Use only one of --vm and --reuse-template.",
             )
         manifest.vphone_cli_version = deps.vphone.version()
-        manifest.vphone_cli_pin = config.vphone_cli_version_pin
+        manifest.vphone_cli_pin = config.bundle_version_pin
 
         provenance = deps.inspect(ipa_path)
         manifest.provenance_kind = provenance.kind
@@ -378,7 +378,7 @@ def _real_deps(config: DokimosConfig) -> InstallDeps:
     from dokimos.net.process import ensure_mitm
 
     runner = LocalCommandRunner()
-    vphone = VphoneCLI(version_pin=config.vphone_cli_version_pin)
+    vphone = VphoneCLI(version_pin=config.bundle_version_pin)
     vm_root = config.vphone_root or Path.home() / ".vphone"
     return InstallDeps(
         vphone=vphone,

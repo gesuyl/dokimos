@@ -9,8 +9,8 @@ from dokimos.config import DokimosConfig, DriveStep
 from dokimos.env.vphone2.errors import TransportError
 from dokimos.env.vphone2.session import VphoneSession
 from dokimos.evidence.store import RunDir
-from dokimos.pipeline.drive import DriveAborted, InputChannelDead
 from dokimos.pipeline.drive2 import run_drive_2x
+from dokimos.pipeline.drive_contract import DriveAborted, InputChannelDead
 from tests.env.vphone2._fakes import FakeRpc
 
 

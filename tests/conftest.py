@@ -18,15 +18,3 @@ def _free_port() -> int:
 
 
 os.environ.setdefault("DOKIMOS_CONTROL_PORT", str(_free_port()))
-
-import pytest  # noqa: E402
-
-
-@pytest.fixture(autouse=True)
-def _reset_guest_transport():
-    """The guest transport is a process singleton; isolate it per test."""
-    from dokimos.env.transport import reset_active_transport
-
-    reset_active_transport()
-    yield
-    reset_active_transport()

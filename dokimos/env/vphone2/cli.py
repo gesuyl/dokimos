@@ -134,6 +134,15 @@ class LaunchpadCLI:
     def vm_stop(self, name: str) -> None:
         self._run(["vm", "stop", name], timeout=self._timeout)
 
+    def vm_delete(self, name: str) -> None:
+        """Delete a stopped machine (via ``exec vm delete`` on the bundle CLI)."""
+        res = self._run(["exec", "vm", "delete", name, "--force"], timeout=self._timeout * 4)
+        if res.returncode != 0:
+            raise Vphone2Error(
+                f"vm delete {name} failed",
+                diagnosis=res.stderr.strip()[:300] or f"exit {res.returncode}",
+            )
+
     def vm_create(
         self,
         name: str,

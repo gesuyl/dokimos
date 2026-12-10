@@ -1,11 +1,22 @@
-"""Preflight result model plus the host probes that fill it, via a CommandRunner."""
+"""Preflight result model plus the host probes that fill it, via a CommandRunner.
+
+vphone 2.x posture: the **Launchpad** app owns the privileged helper and the Core
+Bundle. There is no bare `vphone-cli`, no AMFI/amfidont dance and no SSH relay,
+so the probes check the 2.x surface (`vphone-launchpad-cli status` + a bundle
+pin) plus the host settings vphone still needs (SIP, research guests, boot-args).
+"""
 
 from __future__ import annotations
 
-import hashlib
-from dataclasses import dataclass, replace
-from pathlib import Path
-from typing import Literal
+import shutil
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Literal
+
+from dokimos.host.runner import CommandRunner
+
+if TYPE_CHECKING:
+    from dokimos.env.vphone2.cli import LaunchpadStatus
 
 Status = Literal["pass", "fail", "warn", "unknown"]
 Verdict = Literal["ok", "degraded", "blocked"]
@@ -37,15 +48,11 @@ class PreflightReport:
 # Probes. Every host interaction goes through the injected CommandRunner.
 # ---------------------------------------------------------------------------
 
-import shutil  # noqa: E402
-from collections.abc import Callable  # noqa: E402
-
-from dokimos.host.runner import CommandRunner  # noqa: E402
-
-DEFAULT_SSH = "/usr/bin/ssh"
 _SYSCTL = "/usr/sbin/sysctl"
 _SW_VERS = "/usr/bin/sw_vers"
 _SYSTEM_PROFILER = "/usr/sbin/system_profiler"
+_ID = "/usr/bin/id"
+_DEFAULTS = "/usr/bin/defaults"
 
 
 def _resolve_csrutil() -> str | None:
@@ -64,6 +71,14 @@ def _csrutil_unresolved(name: str) -> CheckResult:
         "csrutil not found on PATH or at /usr/bin/csrutil",
         "csrutil ships with macOS; run dokimos on a stock macOS host",
     )
+
+
+def _first_field(text: str, field: str) -> str | None:
+    for line in text.splitlines():
+        # system_profiler indents its fields; match leading-whitespace-tolerant
+        if line.lstrip().startswith(f"{field}:"):
+            return line.split(":", 1)[1].strip()
+    return None
 
 
 def _probe_arch(runner: CommandRunner) -> CheckResult:
@@ -92,67 +107,64 @@ def _probe_macos(runner: CommandRunner) -> CheckResult:
         return CheckResult("macos", "unknown", f"unparsed version {version!r}", None)
     if major >= 15:
         return CheckResult("macos", "pass", f"macOS {version}")
-    return CheckResult("macos", "fail", f"macOS {version}", "macOS 15+ required by vphone-cli")
+    return CheckResult("macos", "fail", f"macOS {version}", "macOS 15+ required by vphone")
 
 
-def _probe_vphone_cli(
-    runner: CommandRunner, binary: str | None, expected_version: str | None
-) -> CheckResult:
-    path = binary or shutil.which("vphone-cli")
-    if not path:
+def _probe_launchpad(status: LaunchpadStatus | None, error: Exception | None) -> CheckResult:
+    """The 2.x posture: the Launchpad host is ready and its helper is running."""
+    if status is None:
+        detail = f"{type(error).__name__}: {error}" if error else "no status"
         return CheckResult(
-            "vphone-cli",
+            "vphone-launchpad",
             "fail",
-            "not found on PATH",
-            "brew install zqxwce/tap/vphone-cli",
+            f"launchpad status unavailable ({detail})",
+            "Install and open vphone-launchpad, then finish Host Setup",
         )
-    # vphone-cli has no --version flag; --help is the launchability probe its
-    # own preflight script uses, and the version comes from brew (where the
-    # pin is enforced).
-    try:
-        res = runner.run([path, "--help"], timeout=15)
-    except TimeoutError:
+    if not status.host_ready:
         return CheckResult(
-            "vphone-cli",
+            "vphone-launchpad",
             "fail",
-            f"{path} --help hung for 15s (amfid likely stopped mid-validation)",
-            _SUPERVISOR_FIX,
+            "host not ready",
+            "Finish Host Setup in Launchpad (Developer Tools access + helper)",
         )
-    if res.returncode in (-9, 137):
+    if not status.helper_ready:
         return CheckResult(
-            "vphone-cli",
+            "vphone-launchpad",
             "fail",
-            f"{path} killed on launch (rc {res.returncode})",
-            "AMFI blocked the signed binary — start the amfidont allowlisting daemon "
-            "(brew installs: `vphone-amfidont`; source checkouts: vphone-cli's "
-            "scripts/start_amfidont_for_vphone.sh)",
+            f"helper {status.helper!r}",
+            "Finish Host Setup in Launchpad; the privileged helper is required",
         )
-    if res.returncode != 0:
+    if not status.bundle_ready or not status.default_bundle:
         return CheckResult(
-            "vphone-cli",
-            "fail",
-            f"--help exited {res.returncode}: {res.stderr.strip()[:200]}",
-            None,
-        )
-    # Bare-token query is ambiguous when a cask exists in several taps (the
-    # local pin-tap setup); the token-less listing never is.
-    brew = runner.run(["brew", "list", "--cask", "--versions"])
-    version = "unknown"
-    if brew.returncode == 0:
-        for line in brew.stdout.splitlines():
-            fields = line.split()
-            if fields[:1] == ["vphone-cli"] and len(fields) >= 2:
-                version = fields[-1]
-                break
-    if expected_version is not None and version != "unknown" and version != expected_version:
-        return CheckResult(
-            "vphone-cli",
+            "vphone-launchpad",
             "warn",
-            f"version {version}, pin expects {expected_version}",
-            f"brew pin vphone-cli to {expected_version}",
+            f"bundle {status.default_bundle!r} not ready",
+            "Download/install a VPhone.bundle in Launchpad",
         )
-    label = version if version != "unknown" else "version unknown (not brew-installed)"
-    return CheckResult("vphone-cli", "pass", f"{label} at {path} (launchable)")
+    return CheckResult(
+        "vphone-launchpad",
+        "pass",
+        f"host ready; helper {status.helper}; bundle {status.default_bundle}",
+    )
+
+
+def _probe_bundle_pin(status: LaunchpadStatus | None, expected: str | None) -> CheckResult:
+    """Pin the Core Bundle version so a silent upgrade cannot move the floor."""
+    installed = status.default_bundle if status is not None else None
+    if installed is None:
+        return CheckResult(
+            "bundle-pin", "unknown", "bundle version unknown (launchpad unavailable)"
+        )
+    if expected is None:
+        return CheckResult("bundle-pin", "pass", f"bundle {installed} (unpinned)")
+    if installed != expected:
+        return CheckResult(
+            "bundle-pin",
+            "warn",
+            f"bundle {installed}, pin expects {expected}",
+            f"vphone-launchpad-cli bundle set-default {expected}",
+        )
+    return CheckResult("bundle-pin", "pass", f"bundle {installed} (matches the pin)")
 
 
 def _probe_sip(runner: CommandRunner) -> CheckResult:
@@ -167,7 +179,7 @@ def _probe_sip(runner: CommandRunner) -> CheckResult:
             "sip",
             "fail",
             "SIP enabled",
-            "Recovery OS: csrutil enable --without debug (vphone-cli documented floor)",
+            "Recovery OS: csrutil enable --without debug (vphone documented floor)",
         )
     return CheckResult("sip", "unknown", out.strip()[:120], None)
 
@@ -207,21 +219,16 @@ def _probe_boot_args(runner: CommandRunner) -> CheckResult:
             "boot-args",
             "warn",
             detail,
-            "AMFI fully disabled via boot-arg; prefer amfidont allowlisting",
+            "AMFI fully disabled via boot-arg; prefer the Launchpad helper's allowlist",
         )
     return CheckResult("boot-args", "pass", detail)
 
 
-_ID = "/usr/bin/id"
-_DEFAULTS = "/usr/bin/defaults"
-
-
 def _probe_local_network(runner: CommandRunner) -> CheckResult:
-    """Advisory: macOS Local Network Privacy can block VM SSH with EHOSTUNREACH.
+    """Advisory: macOS Local Network Privacy can block host↔guest networking.
 
-    It is NOT TCC (tccutil/MDM cannot change it); it exempts processes running
-    as root, launchd daemons (not agents), and command-line tools run from
-    Terminal/SSH. This probe only reads state — it never mutates the host.
+    It is NOT TCC (tccutil/MDM cannot change it); it exempts root processes,
+    launchd daemons, and tools run from Terminal/SSH. Reads state only.
     """
     uid = runner.run([_ID, "-u"]).stdout.strip()
     if uid == "0":
@@ -235,221 +242,35 @@ def _probe_local_network(runner: CommandRunner) -> CheckResult:
     return CheckResult(
         "local-network",
         "warn",
-        "this process is not root and no Local Network subnet exemption is set — VM SSH may "
-        "fail with EHOSTUNREACH (not TCC; tccutil/MDM cannot change it)",
+        "this process is not root and no Local Network subnet exemption is set — VM networking "
+        "may be blocked (not TCC; tccutil/MDM cannot change it)",
         "exempt the VM subnet: sudo defaults write com.apple.network.local-network "
         'AllowedEthernetLocalNetworkAddresses -array "192.168.64.0/24" (and the WiFi key), then '
-        "reboot; OR run as root / as a system LaunchDaemon; OR launch from Terminal/SSH. See "
-        "docs/host-local-network-privacy.md.",
+        "reboot; OR run as root / as a system LaunchDaemon; OR launch from Terminal/SSH.",
     )
-
-
-_ASKPASS_HELPER = Path(__file__).resolve().parents[2] / "scripts" / "askpass.sh"
-
-
-def _probe_guest_transport(runner: CommandRunner) -> CheckResult:
-    """Report whether the Local Network Privacy relay fallback is available."""
-    ssh = shutil.which("ssh") or DEFAULT_SSH
-    if not (Path(ssh).exists() and Path("/usr/bin/nc").exists()):
-        return CheckResult(
-            "guest-transport",
-            "warn",
-            "Apple ssh/nc not found — the guest relay fallback is unavailable",
-            "Install the Xcode command-line tools so /usr/bin/ssh and /usr/bin/nc exist.",
-        )
-    if Path(_ASKPASS_HELPER).is_file():
-        return CheckResult(
-            "guest-transport",
-            "pass",
-            f"relay fallback available (Apple ssh + {_ASKPASS_HELPER.name})",
-        )
-    if shutil.which("sshpass"):
-        return CheckResult(
-            "guest-transport", "pass", "relay fallback available (Apple ssh + sshpass)"
-        )
-    return CheckResult(
-        "guest-transport",
-        "warn",
-        "no askpass helper and no sshpass — if Local Network Privacy blocks the direct guest path, "
-        "the relay cannot engage",
-        "Ship scripts/askpass.sh (OpenSSH >= 8.4), or install sshpass.",
-    )
-
-
-def _cli_probe_path(binary: str | None) -> str | None:
-    """The vphone-cli bundle binary itself — same app-bundle resolution as the
-    carried-patch guard. The amfidont probe exec's THIS (macOS-platform,
-    ad-hoc + entitlements: exactly the AMFIPathValidator_macos path amfidont
-    serves), never vphoned.signed — that is the GUEST daemon (iOS-platform,
-    deployed inside the VM; its host exec always dies -413 on the _ios
-    validator, covered or not — as a probe it was a constant, not a signal)."""
-    if not binary:
-        return None
-    p = Path(binary).resolve()
-    for parent in p.parents:
-        if parent.suffix == ".app":
-            cand = parent / "Contents/MacOS/vphone-cli"
-            return str(cand) if cand.is_file() else None
-    return None
-
-
-_SUPERVISOR_FIX = (
-    "Run `sudo -b scripts/amfidont_supervisor.sh` — the self-healing "
-    "supervisor rebuilds amfidont and verifies delivery."
-)
-
-
-def _probe_amfidont(runner: CommandRunner, binary: str | None) -> CheckResult:
-    """Check that amfidont is present and the macOS vphone launcher can run."""
-    # Match the daemon invocation so the supervisor process itself cannot qualify.
-    res = runner.run(["/usr/bin/pgrep", "-fl", "amfidont --spoof-apple"])
-    if res.returncode == 0 and "amfidont --spoof-apple" in res.stdout:
-        pid = res.stdout.splitlines()[0].split()[0]
-        stat = runner.run(["ps", "-o", "stat=", "-p", pid]).stdout.strip()
-        if stat[:1] in ("T", "Z"):
-            return CheckResult(
-                "amfidont",
-                "fail",
-                f"pid {pid} STAT {stat!r} — exists but delivers nothing",
-                "amfidont is suspended/dead — " + _SUPERVISOR_FIX,
-            )
-        probe = _cli_probe_path(binary)
-        if probe is not None:
-            try:
-                execres = runner.run([probe, "--help"], timeout=5)
-            except TimeoutError:
-                # vphone-cli --help exits promptly; a hang means the exec is
-                # stuck against a stopped amfid — treated as broken, never
-                # a crash of preflight.
-                return CheckResult(
-                    "amfidont",
-                    "fail",
-                    f"pid {pid} STAT {stat} but the vphone-cli probe hung "
-                    "(amfid likely stopped mid-validation)",
-                    _SUPERVISOR_FIX,
-                )
-            if execres.returncode in (-9, 137):
-                return CheckResult(
-                    "amfidont",
-                    "fail",
-                    f"pid {pid} STAT {stat} but the vphone-cli probe was "
-                    f"killed (rc {execres.returncode}) — coverage not delivering",
-                    "Liveness is not health — " + _SUPERVISOR_FIX,
-                )
-            return CheckResult(
-                "amfidont",
-                "pass",
-                f"pid {pid} STAT {stat} — vphone-cli probe rc={execres.returncode}",
-            )
-        return CheckResult("amfidont", "pass", f"pid {pid} STAT {stat} (probe unavailable)")
-    return CheckResult(
-        "amfidont",
-        "unknown",
-        "amfidont daemon not detected",
-        _SUPERVISOR_FIX + "; it folds in the waker churn and keeps amfidont "
-        "healthy without manual pkill gymnastics",
-    )
-
-
-# The validated VM floor requires the 1.0.12-era rpcserver_ios.
-_CARRIED_RPCSERVER_SHA = "ec144ab22f36032689d7bbcd0bd5174a2b8beb270fa4ac7e334e70546f5a1059"
-_BROKEN_RPCSERVER_SHA = "4e2b6e349faedcad08bd2487944c556ccf47f31dfe5a10c546ed655bf7cd3fad"
-
-
-def _carried_patch_path(binary: str | None) -> Path | None:
-    """cfw_dev/rpcserver_ios inside the vphone-cli app bundle, derived from
-    the binary — no hardcoded install locations. None when not an app bundle."""
-    if not binary:
-        return None
-    p = Path(binary).resolve()
-    for parent in p.parents:
-        if parent.suffix == ".app":
-            cand = parent / "Contents/Resources/scripts/resources/cfw_dev/rpcserver_ios"
-            return cand if cand.is_file() else None
-    return None
-
-
-def _probe_vphone_patch(runner: CommandRunner, binary: str | None) -> CheckResult:
-    path = _carried_patch_path(binary or shutil.which("vphone-cli"))
-    if path is None:
-        return CheckResult(
-            "vphone-patch",
-            "unknown",
-            "carried rpcserver_ios not found next to the vphone binary",
-            "Source/non-bundle vphone-cli installs are not patch-guarded; "
-            "see the VM requirements in README.md",
-        )
-    digest = hashlib.sha256(path.read_bytes()).hexdigest()
-    if digest == _CARRIED_RPCSERVER_SHA:
-        return CheckResult(
-            "vphone-patch",
-            "pass",
-            f"sha256 {digest[:12]} — 1.0.12-era rpcserver_ios (native on the "
-            "rolled-back 1.0.12 cask; TEMPORARY guard)",
-        )
-    if digest == _BROKEN_RPCSERVER_SHA:
-        return CheckResult(
-            "vphone-patch",
-            "fail",
-            f"sha256 {digest[:12]} — the 1.0.13 rpcserver_ios that breaks first boot",
-            "restore the compatible vphone-cli build described in README.md",
-        )
-    return CheckResult(
-        "vphone-patch",
-        "warn",
-        f"sha256 {digest[:12]} — unrecognized rpcserver_ios build",
-        "If an upstream release fixed first boot: verify on a clone, update "
-        "_CARRIED_RPCSERVER_SHA, and drop the carried patch + this probe "
-        "(see the VM requirements in README.md)",
-    )
-
-
-def _first_field(text: str, field: str) -> str | None:
-    for line in text.splitlines():
-        # system_profiler indents its fields; match leading-whitespace-tolerant
-        if line.lstrip().startswith(f"{field}:"):
-            return line.split(":", 1)[1].strip()
-    return None
 
 
 def run_preflight(
     runner: CommandRunner,
     *,
-    vphone_binary: str | None = None,
-    expected_vphone_version: str | None = None,
+    expected_bundle_version: str | None = None,
 ) -> PreflightReport:
+    from dokimos.env.vphone2 import LaunchpadCLI
+
+    try:
+        status: LaunchpadStatus | None = LaunchpadCLI(runner=runner).status()
+        status_error: Exception | None = None
+    except Exception as exc:  # noqa: BLE001 — an unavailable Launchpad is a diagnosis, not a raise
+        status, status_error = None, exc
+
     probes: list[Callable[[], CheckResult]] = [
         lambda: _probe_arch(runner),
         lambda: _probe_macos(runner),
-        lambda: _probe_vphone_cli(runner, vphone_binary, expected_vphone_version),
+        lambda: _probe_launchpad(status, status_error),
+        lambda: _probe_bundle_pin(status, expected_bundle_version),
         lambda: _probe_sip(runner),
         lambda: _probe_research_guests(runner),
         lambda: _probe_boot_args(runner),
-        lambda: _probe_amfidont(runner, vphone_binary),
-        lambda: _probe_vphone_patch(runner, vphone_binary),
         lambda: _probe_local_network(runner),
-        lambda: _probe_guest_transport(runner),
     ]
-    results = [probe() for probe in probes]
-    _cross_point(results)
-    return PreflightReport(tuple(results))
-
-
-def _cross_point(results: list[CheckResult]) -> None:
-    """Link the two amfidont-related failures so neither is diagnosed alone."""
-    by_name = {r.name: i for i, r in enumerate(results)}
-    launch_i, amfi_i = by_name.get("vphone-cli"), by_name.get("amfidont")
-    if launch_i is None or amfi_i is None:
-        return
-    launch, amfi = results[launch_i], results[amfi_i]
-    if not (launch.status == "fail" and amfi.status == "fail"):
-        return
-    if "rc -9" in launch.detail and "suspended" in (amfi.remediation or ""):
-        results[launch_i] = replace(
-            launch,
-            remediation=(launch.remediation or "") + " — check the amfidont row",
-        )
-        results[amfi_i] = replace(
-            amfi,
-            remediation=(amfi.remediation or "") + " — this is why vphone-cli launches die rc -9",
-        )
+    return PreflightReport(tuple(probe() for probe in probes))

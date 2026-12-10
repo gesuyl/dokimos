@@ -106,8 +106,8 @@ class DokimosConfig:
     golden_name: str = "dokimos-golden"
     variant: str = "jb"
     frida: bool = True
-    # Preflight checks the rpcserver_ios hash for the validated VM floor.
-    vphone_cli_version_pin: str | None = "1.0.12"
+    # The vphone 2.x Core Bundle version preflight pins against.
+    bundle_version_pin: str | None = "2.19.0"
     install_route: str = "auto"  # auto | trollstore | ldid
     # Guest transport: auto (direct, fall back to the Apple-ssh relay on a
     # Local Network Privacy EHOSTUNREACH) | direct (never relay) | relay.

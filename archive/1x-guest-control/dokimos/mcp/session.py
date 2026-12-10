@@ -263,7 +263,7 @@ class VmSession:
         try:
             cfg = self._cfg()
             name, ip = clone_for_assessment(
-                VphoneCLI(version_pin=cfg.vphone_cli_version_pin),
+                VphoneCLI(version_pin=cfg.bundle_version_pin),
                 cfg,
                 "mcp",
                 run_logs=self._scratch_dir() / "logs",
