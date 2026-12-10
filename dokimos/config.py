@@ -112,6 +112,11 @@ class DokimosConfig:
     frida: bool = True
     # The vphone 2.x Core Bundle version preflight pins against.
     bundle_version_pin: str | None = "2.19.0"
+    # Opt-in Frida deep mode: in-app hooks for plaintext request capture and
+    # keychain writes (and pinning bypass). Needs frida_server to point at a
+    # frida-server binary for the guest's architecture.
+    frida_deep: bool = False
+    frida_server: Path | None = None
     install_route: str = "auto"  # auto | trollstore | ldid
     # Guest transport: auto (direct, fall back to the Apple-ssh relay on a
     # Local Network Privacy EHOSTUNREACH) | direct (never relay) | relay.
@@ -148,6 +153,8 @@ def load_config(path: Path | None = None) -> DokimosConfig:
                 # TOML carries a string; the field is a Path — convert here so
                 # a str never leaks into cfg.proxy.confdir.
                 proxy_data["confdir"] = Path(str(proxy_data["confdir"]))
+            if "frida_server" in data:
+                data["frida_server"] = Path(str(data["frida_server"]))
             drive_data = data.pop("drive", {})
             sast_data = data.pop("sast", {})
             agent_data = data.pop("agent", {})

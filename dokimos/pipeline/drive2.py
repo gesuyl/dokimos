@@ -76,6 +76,7 @@ def run_drive_2x(
     config: DokimosConfig,
     event_sink: Callable[[Any], None] | None = None,
     session: VphoneSession | None = None,
+    launch: bool = True,
 ) -> DriveResult:
     session = session or session_for(vm_name, config)
     capture = _Capture(mitm, "drive") if mitm is not None else None
@@ -97,24 +98,26 @@ def run_drive_2x(
         with suppress(Vphone2Error):
             session.unlock()  # an already-unlocked guest refuses the call; not fatal
 
-        launch = session.launch(bundle_id)
-        for _ in range(_LAUNCH_RETRIES):
-            if launch.frontmost_verified:
-                break
-            time.sleep(_LAUNCH_SETTLE)
-            launch = session.launch(bundle_id)
-        if not launch.frontmost_verified:
+        if launch:
+            launched = session.launch(bundle_id)
+            for _ in range(_LAUNCH_RETRIES):
+                if launched.frontmost_verified:
+                    break
+                time.sleep(_LAUNCH_SETTLE)
+                launched = session.launch(bundle_id)
+            if not launched.frontmost_verified:
+                run.artifact("screenshots/drive-launch.txt").write_text(
+                    f"launch not verified: {launched}\n"
+                )
+                raise abort(
+                    f"{bundle_id} launched but never came to the foreground",
+                    "apps.launch reported frontmost_verified=false; "
+                    "see screenshots/drive-launch.txt",
+                )
             run.artifact("screenshots/drive-launch.txt").write_text(
-                f"launch not verified: {launch}\n"
-            )
-            raise abort(
-                f"{bundle_id} launched but never came to the foreground",
-                "apps.launch reported frontmost_verified=false; see screenshots/drive-launch.txt",
+                f"launch verified pid={launched.pid}\n"
             )
         app_verified = True
-        run.artifact("screenshots/drive-launch.txt").write_text(
-            f"launch verified pid={launch.pid}\n"
-        )
 
         drive = VphoneDrive(
             session,

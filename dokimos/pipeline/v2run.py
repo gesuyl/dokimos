@@ -11,6 +11,7 @@ from __future__ import annotations
 import contextlib
 import dataclasses
 import json
+import time
 from pathlib import Path
 from typing import Any
 
@@ -153,16 +154,20 @@ def run_assessment_2x(
             json.dumps(dataclasses.asdict(trust), indent=2, default=str)
         )
 
+        def drive_once(*, launch: bool = True) -> Any:
+            return run_drive_2x(
+                machine,
+                controller,
+                bundle.bundle_id,
+                load_drive_steps(config),
+                run,
+                config=config,
+                session=session,
+                launch=launch,
+            )
+
         progress("driving the app")
-        result = run_drive_2x(
-            machine,
-            controller,
-            bundle.bundle_id,
-            load_drive_steps(config),
-            run,
-            config=config,
-            session=session,
-        )
+        result = drive_once()
         if not result.flows:
             # A freshly-applied proxy is not always live by the app's first
             # request (configd republish); a running app also keeps its cached
@@ -172,14 +177,19 @@ def run_assessment_2x(
             with contextlib.suppress(Exception):
                 session.call("apps.terminate", {"bundle_id": bundle.bundle_id})
             session.replug_network(settle=3.0)
-            result = run_drive_2x(
+            result = drive_once()
+
+        deep = None
+        if config.frida_deep:
+            deep = _frida_deep(
+                cli,
                 machine,
-                controller,
+                session,
                 bundle.bundle_id,
-                load_drive_steps(config),
+                bundle.binary_path.name,
                 run,
-                config=config,
-                session=session,
+                config,
+                drive_once,
             )
 
         flush_preferences(session)
@@ -221,6 +231,8 @@ def run_assessment_2x(
         )
         progress("running checks")
         outcomes = run_checks(checks(), ctx)
+        if deep is not None and deep.requests:
+            outcomes = [*outcomes, _frida_outcome(deep)]
         return run_mod._write_assessment(
             run, manifest, ipa_path.stem, bundle, source, outcomes, vm_name=machine
         )
@@ -231,6 +243,104 @@ def run_assessment_2x(
         detail = getattr(exc, "diagnosis", None)
         diagnosis = f"{exc} — {detail}" if detail else str(exc)
         raise run_mod.RunAborted(f"2.x run failed: {exc}", diagnosis=diagnosis) from exc
+
+
+def _app_pid(session: VphoneSession, bundle_id: str, binary_name: str) -> int | None:
+    """The running app's pid, from the verified foreground (pid) or the table."""
+    with contextlib.suppress(Exception):
+        fg = session.foreground()
+        if fg.bundle_id == bundle_id and fg.pid:
+            return int(fg.pid)
+    with contextlib.suppress(Exception):
+        listing = session.call("processes.list", {"filter": binary_name, "limit": 20})
+        for proc in listing.get("processes", []):
+            pid = proc.get("pid")
+            if isinstance(pid, int) and pid > 0:
+                return pid
+    return None
+
+
+def _frida_deep(
+    cli: LaunchpadCLI,
+    machine: str,
+    session: VphoneSession,
+    bundle_id: str,
+    binary_name: str,
+    run: Any,
+    config: DokimosConfig,
+    drive_once: Any,
+) -> Any:
+    """Opt-in in-app capture: launch, attach, hook, re-drive, collect. Never fatal."""
+    from dokimos.env.vphone2 import frida as v2frida
+
+    if config.frida_server is None:
+        progress("frida_deep is on but frida_server is unset; skipping deep mode")
+        return None
+    progress("frida deep mode: in-app capture")
+    try:
+        v2frida.ensure_frida_server(cli, machine, session, config.frida_server)
+        device = v2frida.connect(session)
+        with contextlib.suppress(Exception):
+            session.call("apps.terminate", {"bundle_id": bundle_id})
+        session.launch(bundle_id)
+        time.sleep(1.0)
+        pid = _app_pid(session, bundle_id, binary_name)
+        if pid is None:
+            raise v2frida.FridaError(
+                f"app {bundle_id} is not running to attach",
+                diagnosis="apps.launch did not yield a live pid",
+            )
+        deep = v2frida.capture_in_process(device, pid, drive=lambda: drive_once(launch=False))
+    except Exception as exc:  # noqa: BLE001 — deep mode is never fatal
+        detail = getattr(exc, "diagnosis", None)
+        run.artifact("frida/ERROR.txt").write_text(
+            f"{type(exc).__name__}: {exc}\n  diagnosis: {detail or ''}\n"
+        )
+        return None
+    run.artifact("frida/captures.json").write_text(
+        json.dumps(
+            {
+                "requests": deep.requests,
+                "keychain": deep.keychain_ops,
+                "errors": deep.errors,
+                "hooks": deep.hooks,
+            },
+            indent=2,
+        )
+    )
+    return deep
+
+
+def _frida_outcome(deep: Any) -> Any:
+    from dokimos.report.model import CheckOutcome, Finding
+
+    hosts = sorted({str(r.get("url")) for r in deep.requests})
+    return CheckOutcome(
+        "frida-traffic",
+        "In-app HTTP requests captured before TLS (Frida)",
+        ("MASVS-NETWORK-2",),
+        "ok",
+        None,
+        (
+            Finding(
+                id="frida-traffic-1",
+                check="frida-traffic",
+                title=f"In-app capture: {len(deep.requests)} request(s) observed before TLS",
+                masvs_refs=("MASVS-NETWORK-2",),
+                severity="info",
+                status="needs-manual-review",
+                evidence=(Path("evidence/frida/captures.json"),),
+                notes=(
+                    f"Frida observed {len(deep.requests)} in-app request(s) and "
+                    f"{len(deep.keychain_ops)} keychain operation(s) inside the app, even "
+                    "where the proxy could not (a pinned app rejects our CA). Review "
+                    "evidence/frida/captures.json."
+                ),
+                preview="; ".join(hosts[:3]),
+            ),
+        ),
+        mastg_refs=("MASTG-TEST-0385",),
+    )
 
 
 def _session(config: DokimosConfig, machine: str) -> VphoneSession:

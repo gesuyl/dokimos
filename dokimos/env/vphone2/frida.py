@@ -1,0 +1,241 @@
+"""Opt-in Frida deep analysis on the vphone 2.x guest.
+
+The default 2.x path needs no Frida. This module is the **opt-in deeper mode**
+(`config.frida = true`): it runs a `frida-server` on the guest (as a launchd
+daemon via `services.load`) and attaches in-process to observe what the proxy
+cannot — the app's own HTTP requests *before* TLS, and keychain writes.
+
+Frida runs in-app, so it sees plaintext even when the app pins and rejects our
+CA; that is the point of this mode.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import time
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from dokimos.env.vphone2.cli import LaunchpadCLI
+from dokimos.env.vphone2.errors import Vphone2Error
+from dokimos.env.vphone2.session import VphoneSession
+
+FRIDA_REMOTE_PORT = 27042
+_GUEST_SERVER = "/private/var/dokimos/frida-server"
+_GUEST_AGENT = "/private/var/dokimos/frida-agent.dylib"
+_GUEST_PLIST = "/private/var/dokimos/re.dokimos.frida.plist"
+_LABEL = "re.dokimos.frida"
+
+_PLIST_TEMPLATE = """<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>Label</key><string>{label}</string>
+  <key>ProgramArguments</key><array>
+    <string>{server}</string>
+    <string>-l</string><string>0.0.0.0:{port}</string>
+  </array>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+</dict></plist>
+"""
+
+# In-app hooks, via the ObjC **runtime C API** (this frida-server build exposes
+# no JS `ObjC` bridge, but `objc_msgSend` and friends are reachable). Reports
+# arrive as `send()` messages.
+_URLSESSION_AGENT = """
+function _report(payload) { try { send(payload); } catch (e) {} }
+const _g = function (name) { return Module.getGlobalExportByName(name); };
+const _getClass = new NativeFunction(_g('objc_getClass'), 'pointer', ['pointer']);
+const _selReg = new NativeFunction(_g('sel_registerName'), 'pointer', ['pointer']);
+const _getMethod = new NativeFunction(
+  _g('class_getInstanceMethod'), 'pointer', ['pointer', 'pointer']);
+const _getImpl = new NativeFunction(_g('method_getImplementation'), 'pointer', ['pointer']);
+const _msgSend = new NativeFunction(_g('objc_msgSend'), 'pointer', ['pointer', 'pointer']);
+const _utf8 = new NativeFunction(_g('objc_msgSend'), 'pointer', ['pointer', 'pointer']);
+function _sel(name) { return _selReg(Memory.allocUtf8String(name)); }
+function _str(obj) {
+  if (obj.isNull()) return '';
+  try {
+    const s = _utf8(obj, _sel('UTF8String'));
+    return s.isNull() ? '' : s.readUtf8String();
+  } catch (e) { return ''; }
+}
+function _hook(className, selName) {
+  try {
+    const cls = _getClass(Memory.allocUtf8String(className));
+    if (cls.isNull()) return false;
+    const method = _getMethod(cls, _sel(selName));
+    if (method.isNull()) return false;
+    Interceptor.attach(_getImpl(method), {
+      onEnter(args) {
+        try {
+          const req = args[2];  // self, _cmd, request[, ...]
+          const url = _msgSend(req, _sel('URL'));
+          _report({ t: 'request', url: _str(_msgSend(url, _sel('absoluteString'))),
+                    method: _str(_msgSend(req, _sel('HTTPMethod'))) });
+        } catch (e) { _report({ t: 'error', e: String(e) }); }
+      }
+    });
+    return true;
+  } catch (e) { _report({ t: 'error', e: String(e) }); return false; }
+}
+// NSURLSessionTask.resume fires for every task regardless of the API used
+// (Swift async `data(for:)` does not call the ObjC dataTask selectors).
+function _hookTask(className, selName) {
+  try {
+    const cls = _getClass(Memory.allocUtf8String(className));
+    if (cls.isNull()) return false;
+    const method = _getMethod(cls, _sel(selName));
+    if (method.isNull()) return false;
+    Interceptor.attach(_getImpl(method), {
+      onEnter(args) {
+        try {
+          const task = args[0];
+          let req = _msgSend(task, _sel('originalRequest'));
+          if (req.isNull()) req = _msgSend(task, _sel('currentRequest'));
+          const url = _msgSend(req, _sel('URL'));
+          _report({ t: 'request', url: _str(_msgSend(url, _sel('absoluteString'))),
+                    method: _str(_msgSend(req, _sel('HTTPMethod'))) });
+        } catch (e) { _report({ t: 'error', e: String(e) }); }
+      }
+    });
+    return true;
+  } catch (e) { _report({ t: 'error', e: String(e) }); return false; }
+}
+const hooked = [
+  _hook('NSURLSession', 'dataTaskWithRequest:completionHandler:'),
+  _hook('NSURLSession', 'dataTaskWithRequest:'),
+  _hookTask('NSURLSessionTask', 'resume')
+];
+_report({ t: 'hooks', installed: hooked });
+
+// Keychain writes: the item a plain app stores.
+['SecItemAdd', 'SecItemCopyMatching'].forEach(function (name) {
+  try {
+    Interceptor.attach(_g(name), { onEnter(args) { _report({ t: 'keychain', op: name }); } });
+  } catch (e) {}
+});
+"""
+
+
+class FridaError(Exception):
+    def __init__(self, message: str, *, diagnosis: str) -> None:
+        super().__init__(message)
+        self.diagnosis = diagnosis
+
+
+@dataclass
+class DeepResult:
+    requests: list[dict[str, Any]] = field(default_factory=list)
+    keychain_ops: list[dict[str, Any]] = field(default_factory=list)
+    errors: list[str] = field(default_factory=list)
+    hooks: list[Any] = field(default_factory=list)
+
+    @property
+    def urls(self) -> list[str]:
+        return [str(r.get("url")) for r in self.requests if r.get("url")]
+
+
+def _guest_ipv4(session: VphoneSession) -> str:
+    try:
+        network = session.call("device.network")
+    except Vphone2Error:
+        return ""
+    for address in network.get("addresses", []):
+        text = str(address)
+        if text.startswith("en0 ") and "." in text:
+            return text.rsplit(" ", 1)[-1].strip()
+    return ""
+
+
+def ensure_frida_server(
+    cli: LaunchpadCLI, machine: str, session: VphoneSession, binary: Path
+) -> None:
+    """Push ``binary`` and run it as a launchd daemon (idempotent)."""
+    if not binary.is_file():
+        raise FridaError(
+            f"frida-server not found at {binary}",
+            diagnosis="set frida_server in dokimos.toml (extract it from the "
+            "re.frida.server package), or run `bootstrap.packages` on the guest",
+        )
+    cli.guest_push(machine, binary, _GUEST_SERVER)
+    session.call("files.chmod", {"path": _GUEST_SERVER, "mode": "755"})
+    # frida-server loads its agent dylib from beside itself.
+    agent = binary.parent / "frida-agent.dylib"
+    if agent.is_file():
+        cli.guest_push(machine, agent, _GUEST_AGENT)
+    import base64
+
+    plist = _PLIST_TEMPLATE.format(label=_LABEL, server=_GUEST_SERVER, port=FRIDA_REMOTE_PORT)
+    session.call(
+        "files.write",
+        {
+            "path": _GUEST_PLIST,
+            "content": base64.b64encode(plist.encode()).decode(),
+            "encoding": "base64",
+        },
+    )
+    with contextlib.suppress(Vphone2Error):
+        session.call("services.load", {"paths": [_GUEST_PLIST]})
+    with contextlib.suppress(Vphone2Error):
+        session.call("services.start", {"label": _LABEL})
+
+
+def connect(session: VphoneSession) -> Any:
+    """The frida device for the running guest's frida-server."""
+    try:
+        import frida
+    except ImportError as exc:  # pragma: no cover - frida is a declared dep
+        raise FridaError("frida is not installed", diagnosis="uv sync") from exc
+    ip = _guest_ipv4(session)
+    if not ip:
+        raise FridaError(
+            "could not resolve the guest IP", diagnosis="device.network lacked an en0 IPv4"
+        )
+    return frida.get_device_manager().add_remote_device(f"{ip}:{FRIDA_REMOTE_PORT}")
+
+
+def capture_in_process(
+    device: Any,
+    target: int | str,
+    *,
+    drive: Callable[[], None],
+    settle: float = 1.5,
+) -> DeepResult:
+    """Attach to ``target`` (a running pid/bundle), install hooks, run ``drive``.
+
+    ``drive`` must NOT relaunch the app (pass ``launch=False``): the caller
+    launches once, we attach and hook that pid, then the drive foregrounds and
+    taps the same process. Frida **spawn** is deliberately avoided — it crashes
+    process init on this guest — so the caller owns the launch.
+    """
+    result = DeepResult()
+
+    def _on_message(message: dict[str, Any], _data: Any) -> None:
+        if message.get("type") != "send":
+            return
+        payload = message.get("payload") or {}
+        if payload.get("t") == "request":
+            result.requests.append(payload)
+        elif payload.get("t") == "keychain":
+            result.keychain_ops.append(payload)
+        elif payload.get("t") == "hooks":
+            result.hooks.append(payload.get("installed"))
+        elif payload.get("t") == "error":
+            result.errors.append(str(payload.get("e")))
+
+    session = device.attach(target)
+    script = session.create_script(_URLSESSION_AGENT)
+    script.on("message", _on_message)
+    script.load()
+    try:
+        drive()
+        time.sleep(settle)
+    finally:
+        with contextlib.suppress(Exception):
+            script.unload()
+        with contextlib.suppress(Exception):
+            session.detach()
+    return result
