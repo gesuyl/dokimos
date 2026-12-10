@@ -95,12 +95,6 @@ def _default_drive() -> Callable[..., Any]:
     return run_drive
 
 
-def _default_drive2() -> Callable[..., Any]:
-    from dokimos.pipeline.drive2 import run_drive_2x
-
-    return run_drive_2x
-
-
 def _default_frida_factory(config: DokimosConfig) -> Callable[[str], Any]:
     from dataclasses import replace
 
@@ -255,7 +249,6 @@ class RunDeps:
     snapshot: Callable[..., Any] | None = None
     trust: Callable[..., Any] | None = None
     drive: Callable[..., Any] | None = None
-    drive2: Callable[..., Any] | None = None
     frida_factory: Callable[[str], Any] | None = None
     sock_factory: Callable[..., Any] | None = None
     controller_factory: Callable[[], Any] | None = None
@@ -388,6 +381,18 @@ def run_assessment(
         if static_only:
             return _static_run(
                 ipa_path, config, store, allow_unsigned=allow_unsigned, source=source, deps=deps
+            )
+        if config.control == "2x":
+            from dokimos.pipeline import v2run
+
+            return v2run.run_assessment_2x(
+                ipa_path,
+                config,
+                store,
+                allow_unsigned=allow_unsigned,
+                source=source,
+                deps=deps,
+                vm_name=vm_name,
             )
         return _full_run(
             ipa_path,
@@ -528,7 +533,6 @@ def _run_installed(
     snapshot = deps.snapshot or _default_snapshot()
     trust = deps.trust or _default_trust()
     drive = deps.drive or _default_drive()
-    drive2 = deps.drive2 or _default_drive2()
     frida_factory = deps.frida_factory or _default_frida_factory(config)
     sock_factory = deps.sock_factory or _default_sock_factory()
     controller_factory = deps.controller_factory or _default_controller_factory(config)
@@ -675,33 +679,22 @@ def _run_installed(
                 else nullcontext()
             ):
                 try:
-                    if config.control == "2x":
-                        result = drive2(
-                            outcome.vm_name,
-                            controller,
-                            provenance.bundle_id,
-                            load_drive_steps(config),
-                            run,
-                            config=config,
-                            event_sink=_guest_event_sink,
-                        )
-                    else:
-                        result = drive(
-                            ssh,
-                            sock,
-                            controller,
-                            provenance.bundle_id,
-                            load_drive_steps(config),
-                            run,
-                            ipa_path=ipa_path,
-                            process_marker=bundle.binary_path.name,
-                            frida=frida_host,
-                            sudo_password=config.ssh.password,
-                            app_state=app_state,
-                            guest_state_mode=config.guest_state,
-                            sense_state=sense_state,
-                            event_sink=_guest_event_sink,
-                        )
+                    result = drive(
+                        ssh,
+                        sock,
+                        controller,
+                        provenance.bundle_id,
+                        load_drive_steps(config),
+                        run,
+                        ipa_path=ipa_path,
+                        process_marker=bundle.binary_path.name,
+                        frida=frida_host,
+                        sudo_password=config.ssh.password,
+                        app_state=app_state,
+                        guest_state_mode=config.guest_state,
+                        sense_state=sense_state,
+                        event_sink=_guest_event_sink,
+                    )
                     drive_flows = result.flows
                     capabilities.add(CAP_APP)
                     capabilities.add(CAP_APP_LIVE)

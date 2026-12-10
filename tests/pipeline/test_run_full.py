@@ -198,20 +198,25 @@ def _ok_drive(
     return DriveResult(flows=list(DRIVE_FLOWS), screenshots=())
 
 
-def test_full_run_routes_to_the_2x_drive_when_configured(tmp_path, monkeypatch):
+def test_control_2x_delegates_to_the_v2_pipeline(tmp_path, monkeypatch):
     _hermetic(monkeypatch, tmp_path)
-    seen: dict[str, str] = {}
+    import dokimos.pipeline.v2run as v2run
 
-    def drive2(vm_name, mitm, bundle_id, steps, run, *, config, event_sink=None):
-        seen.update(vm_name=vm_name, bundle_id=bundle_id, control=config.control)
-        return DriveResult(flows=list(DRIVE_FLOWS), screenshots=(), foregrounded=True)
+    seen: dict[str, object] = {}
 
-    outcome = run_assessment(
-        make_ipa(tmp_path), DokimosConfig(control="2x"), deps=build_deps(drive2=drive2)
+    def fake(ipa_path, config, store, *, allow_unsigned, source, deps, vm_name=None):
+        seen.update(control=config.control, vm_name=vm_name, allow_unsigned=allow_unsigned)
+        return "2X-SENTINEL"
+
+    monkeypatch.setattr(v2run, "run_assessment_2x", fake)
+    result = run_assessment(
+        make_ipa(tmp_path),
+        DokimosConfig(control="2x"),
+        vm_name="Durian",
+        deps=build_deps(),
     )
-    assert seen == {"vm_name": VM_NAME, "bundle_id": BUNDLE_ID, "control": "2x"}
-    assert outcome.vm_name == VM_NAME
-    assert outcome.findings_path.is_file()
+    assert result == "2X-SENTINEL"
+    assert seen == {"control": "2x", "vm_name": "Durian", "allow_unsigned": False}
 
 
 class FakeTrust:
@@ -252,7 +257,7 @@ def _ok_recover(ssh, bundle_id, *, marker=None, frida_host=None):
     return AppRecovery(True, "fake", "app relaunched for app-dependent checks (fake)")
 
 
-def build_deps(*, drive=None, drive2=None, frida_healthy=True, ssh=None, trust=None, recover=None):
+def build_deps(*, drive=None, frida_healthy=True, ssh=None, trust=None, recover=None):
     return RunDeps(
         install=FakeInstall(),
         inspect=lambda path: Provenance("dev", 0, BUNDLE_ID, None, ""),
@@ -261,7 +266,6 @@ def build_deps(*, drive=None, drive2=None, frida_healthy=True, ssh=None, trust=N
         snapshot=fake_snapshot,
         trust=trust,
         drive=drive or _ok_drive,
-        drive2=drive2,
         frida_factory=lambda guest_ip: FakeFridaHost(healthy=frida_healthy),
         sock_factory=lambda vm_name, config: FakeSock(),
         controller_factory=lambda: FakeMitm(),

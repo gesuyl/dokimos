@@ -18,6 +18,13 @@ from dokimos.env.vphone2.errors import (
     Vphone2Error,
     classify_code,
 )
+from dokimos.env.vphone2.install import (
+    InstalledApp,
+    InstallError,
+    install_app,
+    install_ipa,
+    sign_ipa,
+)
 from dokimos.env.vphone2.machine import Machine, machine_dir, machines_root, socket_path
 from dokimos.env.vphone2.net import configure_guest_proxy, install_ca, prepare_guest_network
 from dokimos.env.vphone2.rpc import Rpc, VphonedRPC
@@ -30,6 +37,7 @@ from dokimos.env.vphone2.session import (
     parse_element,
 )
 from dokimos.env.vphone2.snapshot import (
+    flush_preferences,
     keychain_items,
     list_files,
     locate_data_container,
@@ -44,6 +52,8 @@ __all__ = [
     "Foreground",
     "Frame",
     "GuestError",
+    "InstallError",
+    "InstalledApp",
     "LaunchResult",
     "LaunchpadCLI",
     "LaunchpadStatus",
@@ -59,7 +69,10 @@ __all__ = [
     "classify_code",
     "configure_guest_proxy",
     "find_launchpad_cli",
+    "flush_preferences",
+    "install_app",
     "install_ca",
+    "install_ipa",
     "keychain_items",
     "list_files",
     "locate_data_container",
@@ -69,6 +82,7 @@ __all__ = [
     "parse_element",
     "prepare_guest_network",
     "read_bytes",
+    "sign_ipa",
     "snapshot",
     "snapshot_container",
     "socket_path",
