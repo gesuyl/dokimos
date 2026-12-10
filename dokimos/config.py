@@ -26,6 +26,10 @@ class ProxyConfig:
     # None => mitm_confdir() resolves the default (~/.dokimos/mitm), never
     # the ambient ~/.mitmproxy.
     confdir: Path | None = None
+    # Chain every proxied request to an upstream proxy (e.g. Burp:
+    # "http://127.0.0.1:8080"). Dokimos keeps the guest-facing proxy + capture;
+    # the upstream tool gets the traffic for interactive tamper/replay/scan.
+    upstream: str | None = None
 
 
 # Lives here (not in pipeline/drive.py) so DokimosConfig can carry a plan

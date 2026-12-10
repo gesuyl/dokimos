@@ -133,6 +133,7 @@ def run_assessment_2x(
             config.proxy.listen_port,
             config.proxy.control_port,
             mitm_confdir(config),
+            upstream=config.proxy.upstream,
         )
         manifest.mitm_mode = mode
         manifest.mitm_pid = getattr(mitm, "pid", None)

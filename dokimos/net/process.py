@@ -50,13 +50,20 @@ APPLE_IGNORE_HOSTS: tuple[str, ...] = (
 )
 
 
-def _mitm_argv(listen_port: int, confdir: Path) -> list[str]:
-    return [
+def _mitm_argv(listen_port: int, confdir: Path, upstream: str | None = None) -> list[str]:
+    argv = [
         "mitmdump",
         "-s",
         ADDON,
         "--listen-port",
         str(listen_port),
+    ]
+    if upstream:
+        # Regular mode + an upstream proxy: mitmproxy still terminates TLS with
+        # the guest (our CA), and forwards to the upstream tool (Burp) for
+        # interactive tamper/replay/scan.
+        argv += ["--mode", f"upstream:{upstream}"]
+    argv += [
         "--set",
         "connection_strategy=lazy",
         "--set",
@@ -64,6 +71,7 @@ def _mitm_argv(listen_port: int, confdir: Path) -> list[str]:
         "--set",
         f"confdir={confdir}",
     ]
+    return argv
 
 
 def local_identity() -> str:
@@ -72,7 +80,7 @@ def local_identity() -> str:
 
 
 def start_mitm(
-    log_path: Path, listen_port: int, control_port: int, confdir: Path
+    log_path: Path, listen_port: int, control_port: int, confdir: Path, upstream: str | None = None
 ) -> subprocess.Popen:
     log_path.parent.mkdir(parents=True, exist_ok=True)
     env = {
@@ -82,7 +90,7 @@ def start_mitm(
     }
     log = log_path.open("wb")
     proc = subprocess.Popen(
-        _mitm_argv(listen_port, confdir),
+        _mitm_argv(listen_port, confdir, upstream),
         stdout=log,
         stderr=subprocess.STDOUT,
         env=env,
@@ -241,11 +249,17 @@ def ensure_mitm(
     confdir: Path,
     *,
     probe_timeout: float = 2.0,
+    upstream: str | None = None,
 ) -> tuple[subprocess.Popen | AdoptedMitm, Literal["adopted", "respawned-stale", "spawned"]]:
-    """Adopt a healthy Dokimos proxy or start a replacement."""
+    """Adopt a healthy Dokimos proxy or start a replacement.
+
+    A pending ``upstream`` (Burp) cannot be verified on an already-running
+    instance, so a fresh spawn is forced when one is requested — the mode must
+    apply, and adopting a non-chained instance would silently drop the upstream.
+    """
     controller = _controller_for(control_port)
     health = _probe_health(controller, probe_timeout)
-    if health is not None and health.get("status") == "ok":
+    if upstream is None and health is not None and health.get("status") == "ok":
         identity = health.get("identity")
         # A proxy with a dead flow store needs restarting even if its identity matches.
         if identity == local_identity() and _probe_flows(controller, probe_timeout) is not None:
@@ -258,5 +272,10 @@ def ensure_mitm(
         _wait_port_free(control_port)
         ensure_confdir(confdir)
         return start_mitm(log_path, listen_port, control_port, confdir), "respawned-stale"
+    if upstream is not None and health is not None:
+        # Replace any running instance (which may or may not be chained).
+        _kill_stale()
+        _wait_port_free(control_port)
     ensure_confdir(confdir)
-    return start_mitm(log_path, listen_port, control_port, confdir), "spawned"
+    mode: Literal["spawned"] = "spawned"
+    return start_mitm(log_path, listen_port, control_port, confdir, upstream), mode
