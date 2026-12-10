@@ -59,7 +59,7 @@ def run_assessment_2x(
 ) -> Any:
     inspect = deps.inspect or run_mod._default_inspect()
     extract = deps.extract or run_mod._default_extract()
-    checks = deps.checks or run_mod._default_checks()
+    checks = deps.checks or run_mod._default_checks
     run = store.create(ipa_path.stem)
     manifest = fresh_manifest()
 
@@ -89,16 +89,27 @@ def run_assessment_2x(
             manifest.source_commit = record_source_commit(source)
 
         cli = LaunchpadCLI()
-        if cli.machine(machine) is None:
+        machine_info = cli.machine(machine)
+        if machine_info is None and config.iphone_source and config.cloudos_source:
+            progress(f"creating 2.x machine {machine} from its template")
+            cli.vm_create(
+                machine,
+                iphone_source=config.iphone_source,
+                cloudos_source=config.cloudos_source,
+                device=config.device,
+            )
+            machine_info = cli.machine(machine)
+        if machine_info is None:
             raise _abort(
                 f"vphone 2.x machine {machine!r} not found",
                 diagnosis=(
-                    "create the machine in Launchpad (or `vm create`), then pass "
-                    "--vm <name> or set golden_name in dokimos.toml"
+                    "create the machine in Launchpad (or `vm create`), or set "
+                    "iphone_source/cloudos_source in dokimos.toml to create it from a template"
                 ),
             )
-        progress(f"booting 2.x machine {machine}")
-        cli.vm_start(machine, wait=True, timeout=300)
+        if not machine_info.running:
+            progress(f"booting 2.x machine {machine}")
+            cli.vm_start(machine, wait=True, timeout=300)
         manifest.vm_name = machine
         session = _session(config, machine)
         session.unlock()

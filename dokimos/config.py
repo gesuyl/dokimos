@@ -116,6 +116,11 @@ class DokimosConfig:
     guest_state: str = "poll"
     # Guest control: 1x (Frida/SSH sense layer; the default) | 2x (vphone 2.x).
     control: str = "1x"
+    # vphone 2.x floor: when control=2x and the machine is absent, create it from
+    # a template with these IPSW sources (a cached template clones in seconds).
+    iphone_source: str | None = None
+    cloudos_source: str | None = None
+    device: str = "iPhone17,3"
     ssh: SshConfig = field(default_factory=SshConfig)
     proxy: ProxyConfig = field(default_factory=ProxyConfig)
     vphone_root: Path | None = None

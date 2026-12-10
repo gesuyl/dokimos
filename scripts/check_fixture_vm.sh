@@ -27,7 +27,12 @@ IPA="${IPA:A}"
 
 echo "== 2. dokimos run --allow-unsigned (clone + install + drive + checks) =="
 # Load the fixture drive profile by running the assessment from fixtures/.
-RUN_OUTPUT=$(cd fixtures && uv run dokimos run --allow-unsigned "$IPA")
+# DOKIMOS_CONTROL=2x runs on the vphone 2.x substrate; DOKIMOS_VM names the
+# 2.x machine (reuse when set, else clone/create the golden).
+CONTROL="${DOKIMOS_CONTROL:-1x}"
+RUN_ARGS=(--allow-unsigned --control "$CONTROL")
+[[ -n "${DOKIMOS_VM:-}" ]] && RUN_ARGS+=(--vm "$DOKIMOS_VM")
+RUN_OUTPUT=$(cd fixtures && uv run dokimos run "${RUN_ARGS[@]}" "$IPA")
 printf '%s\n' "$RUN_OUTPUT"
 RUN_DIR=$(cd fixtures && printf '%s\n' "$RUN_OUTPUT" | fixture_run_dir)
 
