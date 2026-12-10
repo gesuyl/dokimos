@@ -18,10 +18,12 @@ from dokimos.checks.context import (
     CAP_DRIVE,
     CAP_FRIDA,
     CAP_IPA,
+    CAP_KEYCHAIN,
     CAP_MITM,
     CAP_RELAY,
     CAP_SOURCE,
     CAP_SSH,
+    CAP_STORAGE,
     CheckContext,
 )
 from dokimos.checks.registry import CHECKS
@@ -587,7 +589,7 @@ def _run_installed(
                     f"  diagnosis: {getattr(exc, 'diagnosis', '')}\n"
                 )
 
-            capabilities = {CAP_IPA, CAP_SSH, CAP_MITM}
+            capabilities = {CAP_IPA, CAP_SSH, CAP_STORAGE, CAP_MITM}
             if active_transport().relayed:
                 capabilities.add(CAP_RELAY)
             drive_flows: list[dict] | None = None
@@ -605,6 +607,7 @@ def _run_installed(
                     frida_host = None
                 else:
                     capabilities.add(CAP_FRIDA)
+                    capabilities.add(CAP_KEYCHAIN)
             # Prevent display sleep from suspending the app during the drive.
             from dokimos.env.screen import KeepAwake
 

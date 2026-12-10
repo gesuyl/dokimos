@@ -23,6 +23,12 @@ CAP_IPA = "ipa"
 # app-dependent checks run against the pre-abort state instead of silently
 # skipping. CAP_DRIVE records a completed UI drive.
 CAP_APP = "app"
+# CAP_STORAGE means "guest storage is readable for snapshots" (1.x: SSH; 2.x: the
+# vphoned file API). CAP_KEYCHAIN means "keychain items are readable" (1.x:
+# Frida; 2.x: keychain.*). Naming the *capability* keeps the check independent of
+# which substrate supplies it.
+CAP_STORAGE = "storage"
+CAP_KEYCHAIN = "keychain"
 # CAP_APP_LIVE means the app's process is confirmed running AT CHECK TIME. The
 # drive-abort diagnostic can background (and get the app reaped), so after an
 # abort the pipeline relaunches and re-probes; only then is this granted. A check
@@ -58,6 +64,9 @@ class CheckContext:
     frida: Any | None = None
     mitm: Any | None = None
     sock: Any | None = None
+    # The vphone 2.x session, when the run is on the 2.x substrate. Checks that
+    # used Frida/SSH prefer this when present.
+    guest: Any | None = None
     container_path: str | None = None
     snapshots: dict[str, Path | None] = field(default_factory=dict)
     drive_flows: list[dict] | None = None

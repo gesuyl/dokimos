@@ -8,6 +8,7 @@ product. See `docs/foundations/repivot-vphone-2x.md`.
 
 from __future__ import annotations
 
+from dokimos.env.vphone2 import net, snapshot
 from dokimos.env.vphone2.cli import CliRpc, LaunchpadCLI, LaunchpadStatus, find_launchpad_cli
 from dokimos.env.vphone2.drive import DriveResult, StepResult, VphoneDrive
 from dokimos.env.vphone2.errors import (
@@ -18,6 +19,7 @@ from dokimos.env.vphone2.errors import (
     classify_code,
 )
 from dokimos.env.vphone2.machine import Machine, machine_dir, machines_root, socket_path
+from dokimos.env.vphone2.net import configure_guest_proxy, install_ca, prepare_guest_network
 from dokimos.env.vphone2.rpc import Rpc, VphonedRPC
 from dokimos.env.vphone2.session import (
     Element,
@@ -26,6 +28,13 @@ from dokimos.env.vphone2.session import (
     LaunchResult,
     VphoneSession,
     parse_element,
+)
+from dokimos.env.vphone2.snapshot import (
+    keychain_items,
+    list_files,
+    locate_data_container,
+    read_bytes,
+    snapshot_container,
 )
 
 __all__ = [
@@ -48,9 +57,19 @@ __all__ = [
     "VphoneSession",
     "VphonedRPC",
     "classify_code",
+    "configure_guest_proxy",
     "find_launchpad_cli",
+    "install_ca",
+    "keychain_items",
+    "list_files",
+    "locate_data_container",
     "machine_dir",
     "machines_root",
+    "net",
     "parse_element",
+    "prepare_guest_network",
+    "read_bytes",
+    "snapshot",
+    "snapshot_container",
     "socket_path",
 ]

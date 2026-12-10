@@ -7,7 +7,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from dokimos.checks.context import CAP_APP, CAP_APP_LIVE, CAP_FRIDA, CheckContext
+from dokimos.checks.context import CAP_APP, CAP_APP_LIVE, CAP_KEYCHAIN, CheckContext
 from dokimos.checks.registry import Check
 from dokimos.evidence.redact import fingerprint
 from dokimos.report.model import Finding
@@ -173,35 +173,68 @@ def _error_finding(error: str) -> Finding:
     )
 
 
-def _run(ctx: CheckContext) -> list[Finding]:
-    host = ctx.frida
-    if host is None:
-        # Invariant: requires includes CAP_FRIDA, so the runner only reaches
-        # here with a live host. Treat a violation as an environment failure.
-        raise RuntimeError("keychain-protection: no frida host in context")
-    session = host.attach(ctx.binary_path.name)
-    rpc = session.rpc(KEYCHAIN_JS)
-    try:
-        result: Any = rpc.call("enumkeychain")
-    finally:
-        # Teardown degrades silently: a failed unload/detach must never
-        # ERRORED an observation that succeeded (the guest session dies with
-        # the VM anyway — this is hygiene for a future attach mode).
-        with contextlib.suppress(Exception):
-            rpc.unload()
-        with contextlib.suppress(Exception):
-            session.close()
+def _guest_items(ctx: CheckContext) -> list[dict[str, Any]]:
+    """2.x: keychain rows via ``keychain.list``, scoped to the app's access group.
 
-    if isinstance(result, dict) and result.get("error") is not None:
-        return [_error_finding(str(result["error"]))]
-    if not (isinstance(result, dict) and isinstance(result.get("items"), list)):
-        # A shapeless result must not read as "the keychain is empty" —
-        # raise so the runner records ERRORED (AGENTS.md: never silently drop).
-        raise RuntimeError(
-            "keychain-protection: unexpected rpc result shape "
-            f"({type(result).__name__}) from enumkeychain"
+    The database view exposes the accessibility code in ``protection``
+    (``dk``/``dku`` = always) -- the same values Frida's ``SecItemCopyMatching``
+    returned as ``kSecAttrAccessible*``. Scoping to the bundle id keeps the
+    guest's own (Apple) items out of the findings.
+    """
+    from dokimos.env.vphone2 import keychain_items
+
+    session = ctx.guest
+    if session is None:
+        return []
+    bundle = ctx.bundle_id or ""
+    items: list[dict[str, Any]] = []
+    for row in keychain_items(session):
+        group = str(row.get("group") or row.get("accessGroup") or "")
+        if bundle and bundle not in group:
+            continue
+        items.append(
+            {
+                "service": None,
+                "account": None,
+                "accessible": row.get("protection"),
+                "data_hex": None,
+            }
         )
-    items: list[Any] = result["items"]
+    return items
+
+
+def _run(ctx: CheckContext) -> list[Finding]:
+    if ctx.guest is not None:
+        items: list[Any] = _guest_items(ctx)
+    else:
+        host = ctx.frida
+        if host is None:
+            # Invariant: requires includes CAP_KEYCHAIN, so the runner only
+            # reaches here with a live source. A violation is an environment fault.
+            raise RuntimeError("keychain-protection: no keychain source (frida or 2.x guest)")
+        session = host.attach(ctx.binary_path.name)
+        rpc = session.rpc(KEYCHAIN_JS)
+        try:
+            result: Any = rpc.call("enumkeychain")
+        finally:
+            # Teardown degrades silently: a failed unload/detach must never
+            # ERRORED an observation that succeeded (the guest session dies with
+            # the VM anyway — this is hygiene for a future attach mode).
+            with contextlib.suppress(Exception):
+                rpc.unload()
+            with contextlib.suppress(Exception):
+                session.close()
+
+        if isinstance(result, dict) and result.get("error") is not None:
+            return [_error_finding(str(result["error"]))]
+        if not (isinstance(result, dict) and isinstance(result.get("items"), list)):
+            # A shapeless result must not read as "the keychain is empty" —
+            # raise so the runner records ERRORED (AGENTS.md: never silently drop).
+            raise RuntimeError(
+                "keychain-protection: unexpected rpc result shape "
+                f"({type(result).__name__}) from enumkeychain"
+            )
+        items = result["items"]
     rows: list[dict[str, Any]] = []
     findings: list[Finding] = []
     for item in items:
@@ -250,8 +283,8 @@ def _run(ctx: CheckContext) -> list[Finding]:
 
 CHECK = Check(
     name=_NAME,
-    description="Frida SecItemCopyMatching audit of generic-password item accessibility",
+    description="Keychain generic-password item accessibility audit",
     masvs_refs=("MASVS-STORAGE-2",),
-    requires=frozenset({CAP_APP, CAP_APP_LIVE, CAP_FRIDA}),
+    requires=frozenset({CAP_APP, CAP_APP_LIVE, CAP_KEYCHAIN}),
     run=_run,
 )

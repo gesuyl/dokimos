@@ -8,7 +8,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-from dokimos.checks.context import CAP_APP, CAP_SSH, CheckContext
+from dokimos.checks.context import CAP_APP, CAP_STORAGE, CheckContext
 from dokimos.checks.registry import Check
 from dokimos.evidence.redact import fingerprint, redact
 from dokimos.pipeline.snapshots import PLIST_ENCODING, encode_plist_values, plist_report_value
@@ -258,7 +258,7 @@ CHECK = Check(
     name=_NAME,
     description="Before/after app-container diff: token-like material written in plaintext",
     masvs_refs=("MASVS-STORAGE-1",),
-    requires=frozenset({CAP_APP, CAP_SSH}),
+    requires=frozenset({CAP_APP, CAP_STORAGE}),
     run=_run,
     mastg_refs=("MASTG-TEST-0302",),
 )

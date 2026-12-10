@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from dokimos.checks.context import CAP_APP, CAP_APP_LIVE, CAP_FRIDA, CAP_IPA, CheckContext
+from dokimos.checks.context import CAP_APP, CAP_APP_LIVE, CAP_IPA, CAP_KEYCHAIN, CheckContext
 from dokimos.checks.keychain import CHECK, KEYCHAIN_JS
 from dokimos.checks.registry import CHECKS
 from dokimos.checks.runner import run_checks
@@ -82,7 +82,7 @@ def _ctx(tmp_path: Path, result: dict) -> tuple[CheckContext, FakeFridaHost]:
         bundle_id="com.dokimos.fixture",
         provenance=None,
         frida=frida,
-        capabilities=frozenset({CAP_IPA, CAP_APP, CAP_APP_LIVE, CAP_FRIDA}),
+        capabilities=frozenset({CAP_IPA, CAP_APP, CAP_APP_LIVE, CAP_KEYCHAIN}),
     )
     return ctx, frida
 
@@ -195,7 +195,7 @@ def test_missing_frida_capability_skips_via_runner(tmp_path):
     outcomes = run_checks(CHECKS, ctx)
     outcome = next(o for o in outcomes if o.check == "keychain-protection")
     assert outcome.status == "skipped"
-    assert "frida" in (outcome.reason or "")
+    assert "keychain" in (outcome.reason or "")
     assert frida.attached == []
 
 
@@ -263,3 +263,40 @@ def test_teardown_failure_does_not_error_the_check(tmp_path):
     host.session.close_raises = RuntimeError("detach failed")
     findings = CHECK.run(ctx)
     assert findings
+
+
+def test_guest_source_flags_only_the_apps_items(tmp_path):
+    from dokimos.env.vphone2.session import VphoneSession
+    from tests.env.vphone2._fakes import FakeRpc as VphoneFakeRpc
+
+    session = VphoneSession(
+        VphoneFakeRpc(
+            {
+                "keychain.list": {
+                    "count": 2,
+                    "items": [
+                        {"class": "genp", "group": "apple", "protection": "dku", "valueSize": 10},
+                        {
+                            "class": "genp",
+                            "group": "com.dokimos.fixture",
+                            "protection": "dk",
+                            "valueSize": 40,
+                        },
+                    ],
+                }
+            }
+        )
+    )
+    ctx = CheckContext(
+        run=RunStore(base_dir=tmp_path / "runs").create("t"),
+        ipa_path=tmp_path / "a.ipa",
+        binary_path=tmp_path / "b",
+        plist_path=tmp_path / "p",
+        bundle_id="com.dokimos.fixture",
+        provenance=None,
+        guest=session,
+        capabilities=frozenset({CAP_IPA, CAP_APP, CAP_APP_LIVE, CAP_KEYCHAIN}),
+    )
+    findings = CHECK.run(ctx)
+    assert len(findings) == 1  # the guest's own 'apple' item is scoped out
+    assert findings[0].status == "confirmed"

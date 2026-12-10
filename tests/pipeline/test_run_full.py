@@ -644,7 +644,7 @@ def test_frida_unhealthy_skips_keychain_and_run_still_succeeds(tmp_path, monkeyp
     by_check = {c["check"]: c for c in data["checks"]}
     keychain = by_check["keychain-protection"]
     assert keychain["status"] == "skipped"
-    assert keychain["reason"] == "missing capabilities: ['frida']"
+    assert keychain["reason"] == "missing capabilities: ['keychain']"
     for name in ("storage-plaintext", "cert-pinning", "cleartext-traffic"):
         assert by_check[name]["status"] == "ok", f"{name} must not depend on frida"
     assert outcome.report_path.is_file()
@@ -1033,7 +1033,7 @@ def test_input_channel_dead_retries_on_a_fresh_clone(tmp_path, monkeypatch):
     assert report["manifest"]["guest_ip"] == new.guest_ip
     keychain = next(row for row in report["checks"] if row["check"] == "keychain-protection")
     assert keychain["status"] == "skipped"
-    assert "frida" in keychain["reason"]
+    assert "keychain" in keychain["reason"]
 
 
 def test_input_channel_dead_twice_degrades(tmp_path, monkeypatch):

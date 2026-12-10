@@ -1,0 +1,136 @@
+"""2.x guest proxy + CA trust setup (over the vphoned RPC API, no SSH).
+
+The 1.x path configured the guest proxy by scp-ing ``preferences.plist`` and
+``killall configd``, then trusted the CA by appending it to the Procursus
+OpenSSL bundle. 2.x replaces scp with ``files.plist`` / ``files.write``, the
+kill with ``processes.kill``, and the OpenSSL bundle with the **system** trust
+store via ``security.ca_install`` -- so an app's ``URLSession`` traverses the
+proxy, which is what the traffic checks need.
+"""
+
+from __future__ import annotations
+
+import base64
+import contextlib
+import plistlib
+from pathlib import Path
+from typing import Any
+
+from dokimos.env.vphone2.errors import Vphone2Error
+from dokimos.env.vphone2.session import VphoneSession
+from dokimos.net.ca import ca_fingerprint, ensure_confdir
+from dokimos.net.control import MitmController
+from dokimos.net.guest_proxy import TrustOutcome, _summarize_system_profile
+
+GUEST_PREFS = "/var/preferences/SystemConfiguration/preferences.plist"
+
+
+class NetworkSetupError(Exception):
+    def __init__(self, message: str, *, diagnosis: str) -> None:
+        super().__init__(message)
+        self.diagnosis = diagnosis
+
+
+def _proxy_target(host: str, port: int) -> dict[str, int | str]:
+    return {
+        "HTTPEnable": 1,
+        "HTTPProxy": host,
+        "HTTPPort": port,
+        "HTTPSEnable": 1,
+        "HTTPSProxy": host,
+        "HTTPSPort": port,
+        "ProxyAutoConfigEnable": 0,
+    }
+
+
+def configure_guest_proxy(session: VphoneSession, proxy_host: str, proxy_port: int) -> bool:
+    """Point every network service's HTTP/HTTPS proxy at the host. Returns changed."""
+    try:
+        prefs = session.call("files.plist", {"path": GUEST_PREFS}).get("plist")
+    except Vphone2Error as exc:
+        raise NetworkSetupError(
+            f"could not read {GUEST_PREFS}",
+            diagnosis=f"files.plist refused: {exc}",
+        ) from exc
+    if not isinstance(prefs, dict):
+        raise NetworkSetupError(
+            f"{GUEST_PREFS} is not a plist object",
+            diagnosis="the guest's SystemConfiguration preferences were unreadable",
+        )
+    target = _proxy_target(proxy_host, proxy_port)
+    changed = False
+    for service in (prefs.get("NetworkServices") or {}).values():
+        if isinstance(service, dict) and service.get("Proxies") != target:
+            service["Proxies"] = target
+            changed = True
+    if not changed:
+        return False
+    payload = base64.b64encode(plistlib.dumps(prefs)).decode()
+    session.call("files.write", {"path": GUEST_PREFS, "content": payload, "encoding": "base64"})
+    _restart_configd(session)
+    return True
+
+
+def _restart_configd(session: VphoneSession) -> None:
+    """SIGTERM configd so it republishes the proxy settings; launchd restarts it."""
+    with contextlib.suppress(Vphone2Error):
+        listing = session.call("processes.list", {"filter": "configd", "limit": 20})
+        for process in listing.get("processes", []):
+            pid = process.get("pid")
+            if isinstance(pid, int):
+                with contextlib.suppress(Vphone2Error):
+                    session.call("processes.kill", {"pid": pid, "signal": "TERM", "force": True})
+
+
+def install_ca(session: VphoneSession, ca_pem: str) -> dict[str, Any]:
+    """Install the mitm CA as a trusted root (system trust store)."""
+    return session.call("security.ca_install", {"pem": ca_pem, "force": True})
+
+
+def prepare_guest_network(
+    session: VphoneSession,
+    controller: MitmController,
+    *,
+    proxy_host: str,
+    proxy_port: int,
+    confdir: Path,
+) -> TrustOutcome:
+    """Configure the proxy + trust; return a 1.x-shaped :class:`TrustOutcome`.
+
+    No synthetic canary here: on 2.x there is no guest ``curl``. The evidence is
+    the app's own request surfacing in the drive capture, so the caller verifies
+    the proxy from ``drive_flows`` instead (the run's cert-pinning check).
+    """
+    errors: dict[str, str] = {}
+    try:
+        ensure_confdir(confdir)
+    except Exception as exc:  # noqa: BLE001 - recorded, never raised
+        errors["confdir"] = _reason(exc)
+    ca_pem_path = confdir / "mitmproxy-ca-cert.pem"
+    fingerprint: str | None = None
+    with contextlib.suppress(Exception):
+        fingerprint = ca_fingerprint(ca_pem_path)
+    try:
+        configure_guest_proxy(session, proxy_host, proxy_port)
+    except Exception as exc:  # noqa: BLE001
+        errors["proxy"] = _reason(exc)
+    try:
+        ca_text = ca_pem_path.read_text()
+        install_ca(session, ca_text)
+    except Exception as exc:  # noqa: BLE001
+        errors["trust"] = _reason(exc)
+    return TrustOutcome(
+        cli_trust="trust" not in errors,
+        cli_verified=False,
+        system_profile=_summarize_system_profile(None, fingerprint, None),
+        canary=False,
+        ca_fingerprint=fingerprint,
+        profile_state=None,
+        gui_probe=None,
+        errors=errors or None,
+    )
+
+
+def _reason(exc: Exception) -> str:
+    detail = getattr(exc, "diagnosis", None)
+    return f"{type(exc).__name__}: {exc} — {detail}" if detail else f"{type(exc).__name__}: {exc}"

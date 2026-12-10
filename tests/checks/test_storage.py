@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from dokimos.checks.context import CAP_APP, CAP_IPA, CAP_SSH, CheckContext
+from dokimos.checks.context import CAP_APP, CAP_IPA, CAP_STORAGE, CheckContext
 from dokimos.checks.registry import CHECKS
 from dokimos.checks.runner import run_checks
 from dokimos.checks.storage import CHECK
@@ -47,7 +47,7 @@ def _ctx(tmp_path, before: Path, after: Path, *, drive_completed: bool = True) -
         plist_path=tmp_path / "p",
         bundle_id="com.dokimos.fixture",
         provenance=None,
-        capabilities=frozenset({CAP_IPA, CAP_APP, CAP_SSH}),
+        capabilities=frozenset({CAP_IPA, CAP_APP, CAP_STORAGE}),
         snapshots={"before": before, "after": after},
         drive_completed=drive_completed,
     )
@@ -214,7 +214,7 @@ def test_static_only_ctx_skips_via_runner(tmp_path):
     outcomes = run_checks(CHECKS, ctx)
     outcome = next(o for o in outcomes if o.check == "storage-plaintext")
     assert outcome.status == "skipped"
-    assert "app" in (outcome.reason or "") and "ssh" in (outcome.reason or "")
+    assert "app" in (outcome.reason or "") and "storage" in (outcome.reason or "")
 
 
 def _hashless_pair(tmp_path: Path, before_size: int, after_size: int) -> tuple[Path, Path]:
