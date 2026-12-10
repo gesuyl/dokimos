@@ -89,4 +89,4 @@ def test_repo_playbooks_are_the_nineteen_manual_tests():
     }
     playbooks = load_playbooks()  # the repo root
     assert {p.test_id for p in playbooks} == manual
-    assert len(playbooks) == 19
+    assert len(playbooks) == 16

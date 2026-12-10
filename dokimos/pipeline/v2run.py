@@ -19,6 +19,7 @@ from dokimos.checks.context import (
     CAP_APP,
     CAP_APP_LIVE,
     CAP_DRIVE,
+    CAP_GUEST,
     CAP_IPA,
     CAP_KEYCHAIN,
     CAP_MITM,
@@ -205,6 +206,7 @@ def run_assessment_2x(
             CAP_APP_LIVE,
             CAP_STORAGE,
             CAP_KEYCHAIN,
+            CAP_GUEST,
             CAP_MITM,
             CAP_DRIVE,
         }

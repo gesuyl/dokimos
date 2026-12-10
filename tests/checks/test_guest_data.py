@@ -1,0 +1,72 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+from dokimos.checks import pasteboard, sensitive_logging, snapshot
+from dokimos.checks.context import CAP_APP, CAP_GUEST, CheckContext
+from dokimos.env.vphone2.session import VphoneSession
+from dokimos.evidence.store import RunStore
+from tests.env.vphone2._fakes import FakeRpc
+
+TOKEN = "tok_guest-data-fixture-abcdef123456"
+
+
+def _ctx(tmp_path: Path, session: VphoneSession, *, container: str | None = None) -> CheckContext:
+    return CheckContext(
+        run=RunStore(base_dir=tmp_path / "runs").create("t"),
+        ipa_path=tmp_path / "a.ipa",
+        binary_path=tmp_path / "b",
+        plist_path=tmp_path / "p",
+        bundle_id="com.dokimos.fixture",
+        provenance=None,
+        guest=session,
+        container_path=container,
+        capabilities=frozenset({CAP_APP, CAP_GUEST}),
+    )
+
+
+def test_sensitive_logging_flags_credentials(tmp_path: Path) -> None:
+    session = VphoneSession(
+        FakeRpc({"logs.syslog": {"entries": [{"message": f"login token: {TOKEN}"}]}})
+    )
+    ctx = _ctx(tmp_path, session)
+    findings = sensitive_logging.CHECK.run(ctx)
+    assert len(findings) == 1 and findings[0].status == "confirmed"
+    assert ctx.run.artifact("logs/syslog-hits.json").is_file()
+
+
+def test_sensitive_logging_clean_log_is_empty(tmp_path: Path) -> None:
+    session = VphoneSession(FakeRpc({"logs.syslog": {"entries": [{"message": "hi"}]}}))
+    assert sensitive_logging.CHECK.run(_ctx(tmp_path, session)) == []
+
+
+def test_pasteboard_flags_credentials(tmp_path: Path) -> None:
+    session = VphoneSession(FakeRpc({"clipboard.get": {"has_text": True, "text": TOKEN}}))
+    findings = pasteboard.CHECK.run(_ctx(tmp_path, session))
+    assert len(findings) == 1 and findings[0].status == "confirmed"
+
+
+def test_pasteboard_empty_is_empty(tmp_path: Path) -> None:
+    session = VphoneSession(FakeRpc({"clipboard.get": {"has_text": False, "text": ""}}))
+    assert pasteboard.CHECK.run(_ctx(tmp_path, session)) == []
+
+
+def test_background_snapshot_flags_a_ktx(tmp_path: Path) -> None:
+    root = "/c/Library/SplashBoard/Snapshots/app - {DEFAULT GROUP}"
+    session = VphoneSession(
+        FakeRpc(
+            {
+                "files.list": {
+                    "entries": [{"path": f"{root}/snap@3x.ktx", "size": 10, "is_directory": False}],
+                    "truncated": False,
+                }
+            }
+        )
+    )
+    findings = snapshot.CHECK.run(_ctx(tmp_path, session, container="/c"))
+    assert len(findings) == 1 and findings[0].status == "needs-manual-review"
+
+
+def test_background_snapshot_absent_is_empty(tmp_path: Path) -> None:
+    session = VphoneSession(FakeRpc({"files.list": {"entries": [], "truncated": False}}))
+    assert snapshot.CHECK.run(_ctx(tmp_path, session, container="/c")) == []

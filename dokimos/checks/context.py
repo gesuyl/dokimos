@@ -29,6 +29,9 @@ CAP_APP = "app"
 # which substrate supplies it.
 CAP_STORAGE = "storage"
 CAP_KEYCHAIN = "keychain"
+# CAP_GUEST means "the vphone 2.x session is available" for checks that read the
+# guest directly (system log, pasteboard, background snapshots).
+CAP_GUEST = "guest"
 # CAP_APP_LIVE means the app's process is confirmed running AT CHECK TIME. The
 # drive-abort diagnostic can background (and get the app reaped), so after an
 # abort the pipeline relaunches and re-probes; only then is this granted. A check

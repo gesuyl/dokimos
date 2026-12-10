@@ -58,9 +58,12 @@ def __getattr__(name: str) -> Any:
             entitlements,
             hardening,
             keychain,
+            pasteboard,
             pinning,
             plist_audit,
             secrets,
+            sensitive_logging,
+            snapshot,
             source_scan,
             storage,
         )
@@ -76,5 +79,8 @@ def __getattr__(name: str) -> Any:
             keychain.CHECK,
             pinning.CHECK,
             cleartext.CHECK,
+            sensitive_logging.CHECK,
+            pasteboard.CHECK,
+            snapshot.CHECK,
         )
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
