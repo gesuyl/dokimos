@@ -21,6 +21,13 @@ from dokimos.pipeline.run import (
 )
 from tests.intake.test_macho import build_thin
 
+
+def _cfg(**kwargs):
+    """The 1.x path is opt-in now; these tests exercise it explicitly."""
+    kwargs.setdefault("control", "1x")
+    return DokimosConfig(**kwargs)
+
+
 VM_NAME = "assess-demo-1"
 GUEST_IP = "192.168.64.23"
 BUNDLE_ID = "com.example.demo"
@@ -58,7 +65,7 @@ def test_full_run_passes_template_opt_in_to_install(tmp_path):
     from unittest.mock import Mock
 
     ipa = make_ipa(tmp_path)
-    config = DokimosConfig()
+    config = _cfg()
     install = Mock(side_effect=InstallAborted("fixture install stop", diagnosis="fixture"))
 
     with pytest.raises(RunAborted, match="fixture install stop"):
@@ -211,7 +218,7 @@ def test_control_2x_delegates_to_the_v2_pipeline(tmp_path, monkeypatch):
     monkeypatch.setattr(v2run, "run_assessment_2x", fake)
     result = run_assessment(
         make_ipa(tmp_path),
-        DokimosConfig(control="2x"),
+        _cfg(control="2x"),
         vm_name="Durian",
         deps=build_deps(),
     )
@@ -287,7 +294,7 @@ def _findings(outcome):
 
 def test_full_run_confirms_dynamic_checks_over_real_check_modules(tmp_path, monkeypatch):
     _hermetic(monkeypatch, tmp_path)
-    outcome = run_assessment(make_ipa(tmp_path), DokimosConfig(), deps=build_deps())
+    outcome = run_assessment(make_ipa(tmp_path), _cfg(), deps=build_deps())
 
     assert outcome.vm_name == VM_NAME
     assert outcome.report_path.is_file() and outcome.findings_path.is_file()
@@ -361,7 +368,7 @@ def test_full_run_records_the_guest_state_source_and_event_timeline(tmp_path, mo
 
     outcome = run_assessment(
         make_ipa(tmp_path),
-        DokimosConfig(guest_state="stream"),
+        _cfg(guest_state="stream"),
         deps=build_deps(drive=streaming_drive),
     )
     manifest = json.loads(outcome.manifest_path.read_text())
@@ -398,7 +405,7 @@ def test_full_run_flushes_preferences_before_the_after_snapshot(tmp_path, monkey
 
     deps = build_deps(ssh=ssh)
     deps.snapshot = snapshot
-    run_assessment(make_ipa(tmp_path), DokimosConfig(), deps=deps)
+    run_assessment(make_ipa(tmp_path), _cfg(), deps=deps)
 
     assert flushes_at_snapshot == [0, 1], (
         "the before snapshot runs before the flush; the after snapshot after it"
@@ -433,7 +440,7 @@ def test_drive_abort_skips_dynamic_checks_and_records_inspection_guidance(tmp_pa
     # The aborting fake attaches the capture window's partial flows to the
     # exception, exactly as the real run_drive does.
     deps = build_deps(drive=aborting_drive)
-    outcome = run_assessment(make_ipa(tmp_path), DokimosConfig(), deps=deps)
+    outcome = run_assessment(make_ipa(tmp_path), _cfg(), deps=deps)
 
     data = _findings(outcome)
     by_check = {c["check"]: c for c in data["checks"]}
@@ -481,9 +488,7 @@ def test_drive_abort_with_verified_app_still_runs_app_checks(tmp_path, monkeypat
         exc.app_verified = True
         raise exc
 
-    outcome = run_assessment(
-        make_ipa(tmp_path), DokimosConfig(), deps=build_deps(drive=aborting_drive)
-    )
+    outcome = run_assessment(make_ipa(tmp_path), _cfg(), deps=build_deps(drive=aborting_drive))
     data = _findings(outcome)
     by_check = {c["check"]: c for c in data["checks"]}
     for name in DYNAMIC_CHECKS:
@@ -512,7 +517,7 @@ def test_drive_abort_with_failed_recovery_skips_keychain_not_errors(tmp_path, mo
 
     _hermetic(monkeypatch, tmp_path)
     deps = build_deps(drive=aborting_drive, recover=dead_recover)
-    outcome = run_assessment(make_ipa(tmp_path), DokimosConfig(), deps=deps)
+    outcome = run_assessment(make_ipa(tmp_path), _cfg(), deps=deps)
 
     by_check = {c["check"]: c for c in _findings(outcome)["checks"]}
     keychain = by_check["keychain-protection"]
@@ -642,7 +647,7 @@ class _PsSsh:
 def test_frida_unhealthy_skips_keychain_and_run_still_succeeds(tmp_path, monkeypatch):
     _hermetic(monkeypatch, tmp_path)
     deps = build_deps(frida_healthy=False)
-    outcome = run_assessment(make_ipa(tmp_path), DokimosConfig(), deps=deps)
+    outcome = run_assessment(make_ipa(tmp_path), _cfg(), deps=deps)
 
     data = _findings(outcome)
     by_check = {c["check"]: c for c in data["checks"]}
@@ -671,7 +676,7 @@ def test_post_install_env_failure_aborts_with_diagnosis_and_keeps_manifest(tmp_p
     deps = build_deps()
     deps.reconnect = dead_guest
     with pytest.raises(RunAborted) as exc:
-        run_assessment(make_ipa(tmp_path), DokimosConfig(), deps=deps)
+        run_assessment(make_ipa(tmp_path), _cfg(), deps=deps)
     assert "re-resolve" in exc.value.diagnosis
     manifests = list((tmp_path / "runs").glob("*/manifest.json"))
     assert manifests, "install's manifest must stand after a post-install abort"
@@ -682,12 +687,11 @@ def test_static_only_skips_dynamic_checks(tmp_path, monkeypatch):
     import json
 
     import dokimos.evidence.store as store_mod
-    from dokimos.config import DokimosConfig
     from dokimos.pipeline.run import run_assessment
     from tests.pipeline.test_run_static import make_fixture_like_ipa
 
     monkeypatch.setattr(store_mod, "worktree_root", lambda: None)
-    outcome = run_assessment(make_fixture_like_ipa(tmp_path), DokimosConfig(), static_only=True)
+    outcome = run_assessment(make_fixture_like_ipa(tmp_path), _cfg(), static_only=True)
     data = json.loads(outcome.findings_path.read_text())
     by_check = {c["check"]: c for c in data["checks"]}
     dyn = (
@@ -734,7 +738,7 @@ def test_trust_seam_runs_between_install_and_drive_and_records_outcome(tmp_path,
     trust = FakeTrust()
     deps = build_deps(drive=OrderingDrive(), trust=trust)
     deps.install = OrderingInstall()
-    outcome = run_assessment(make_ipa(tmp_path), DokimosConfig(), deps=deps)
+    outcome = run_assessment(make_ipa(tmp_path), _cfg(), deps=deps)
 
     assert order == ["install", "drive"]
     assert trust.calls == 1
@@ -764,7 +768,7 @@ def test_gui_probe_records_vm_https_observation(tmp_path, monkeypatch):
         {"host": CANARY_HOST, "scheme": "http"},
     ]
     outcome = run_assessment(
-        make_ipa(tmp_path), DokimosConfig(), deps=build_deps(drive=drive_with(http_only))
+        make_ipa(tmp_path), _cfg(), deps=build_deps(drive=drive_with(http_only))
     )
     recorded = json.loads((outcome.run_dir / "evidence" / "network" / "trust.json").read_text())
     assert recorded["gui_probe"] == "no HTTPS observed during VM drive"
@@ -772,7 +776,7 @@ def test_gui_probe_records_vm_https_observation(tmp_path, monkeypatch):
 
     with_https = http_only + [{"host": "background.example.demo", "scheme": "https"}]
     outcome = run_assessment(
-        make_ipa(tmp_path), DokimosConfig(), deps=build_deps(drive=drive_with(with_https))
+        make_ipa(tmp_path), _cfg(), deps=build_deps(drive=drive_with(with_https))
     )
     recorded = json.loads((outcome.run_dir / "evidence" / "network" / "trust.json").read_text())
     assert recorded["gui_probe"] == "HTTPS observed during VM drive; app attribution unavailable"
@@ -793,7 +797,7 @@ def test_gui_probe_stays_not_run_when_the_drive_aborted(tmp_path, monkeypatch):
         raise exc
 
     deps = build_deps(drive=aborting_drive, trust=FakeTrust())
-    outcome = run_assessment(make_ipa(tmp_path), DokimosConfig(), deps=deps)
+    outcome = run_assessment(make_ipa(tmp_path), _cfg(), deps=deps)
 
     recorded = json.loads((outcome.run_dir / "evidence" / "network" / "trust.json").read_text())
     assert recorded["gui_probe"] is None, "a probe that never ran reports no verdict"
@@ -806,7 +810,7 @@ def test_gui_probe_left_unwritten_when_the_trust_seam_failed(tmp_path, monkeypat
     invents an outcome the seam did not record (the ERROR artifact stands)."""
     _hermetic(monkeypatch, tmp_path)
     deps = build_deps(trust=FakeTrust(fail=True))
-    outcome = run_assessment(make_ipa(tmp_path), DokimosConfig(), deps=deps)
+    outcome = run_assessment(make_ipa(tmp_path), _cfg(), deps=deps)
     assert not (outcome.run_dir / "evidence" / "network" / "trust.json").exists()
     assert (outcome.run_dir / "evidence" / "network" / "trust.ERROR.txt").is_file()
 
@@ -815,7 +819,7 @@ def test_trust_seam_passes_the_dokimos_confdir(tmp_path, monkeypatch):
     from dokimos.config import mitm_confdir
 
     _hermetic(monkeypatch, tmp_path)
-    config = DokimosConfig()
+    config = _cfg()
     trust = FakeTrust()
     run_assessment(make_ipa(tmp_path), config, deps=build_deps(trust=trust))
     assert trust.seen["confdir"] == mitm_confdir(config)
@@ -830,7 +834,7 @@ def test_default_trust_seam_resolves_the_shared_prep_callable(tmp_path, monkeypa
     configure_guest_trust (ca_pem= kwarg) would TypeError here."""
     monkeypatch.setattr(Path, "home", lambda: tmp_path)  # hermetic confdir + no ambient CA
     _hermetic(monkeypatch, tmp_path)
-    outcome = run_assessment(make_ipa(tmp_path), DokimosConfig(), deps=build_deps(trust=None))
+    outcome = run_assessment(make_ipa(tmp_path), _cfg(), deps=build_deps(trust=None))
 
     recorded = json.loads((outcome.run_dir / "evidence" / "network" / "trust.json").read_text())
     assert set(recorded) == {
@@ -852,7 +856,7 @@ def test_default_trust_seam_resolves_the_shared_prep_callable(tmp_path, monkeypa
 def test_trust_failure_degrades_and_is_recorded_never_fatal(tmp_path, monkeypatch):
     _hermetic(monkeypatch, tmp_path)
     deps = build_deps(trust=FakeTrust(fail=True))
-    outcome = run_assessment(make_ipa(tmp_path), DokimosConfig(), deps=deps)
+    outcome = run_assessment(make_ipa(tmp_path), _cfg(), deps=deps)
 
     err = outcome.run_dir / "evidence" / "network" / "trust.ERROR.txt"
     assert err.is_file() and "bundle append failed" in err.read_text()
@@ -886,7 +890,7 @@ def test_run_passes_process_marker_and_frida_handle_to_drive(tmp_path, monkeypat
 
     deps = build_deps(drive=recording_drive)
     deps.frida_factory = lambda guest_ip: host
-    run_assessment(make_ipa(tmp_path), DokimosConfig(), deps=deps)
+    run_assessment(make_ipa(tmp_path), _cfg(), deps=deps)
     assert seen["marker"] == "DemoApp", (
         "the marker is the CFBundleExecutable file name the ps poll greps for"
     )
@@ -927,7 +931,7 @@ def test_abort_flow_stash_write_failure_degrades_not_aborts(tmp_path, monkeypatc
 
     monkeypatch.setattr(run_mod.RunDir, "artifact", exploding_artifact)
     deps = build_deps(drive=aborting_drive)
-    outcome = run_assessment(make_ipa(tmp_path), DokimosConfig(), deps=deps)
+    outcome = run_assessment(make_ipa(tmp_path), _cfg(), deps=deps)
 
     data = _findings(outcome)
     assert data["manifest"]["drive_status"].startswith("aborted:")
@@ -941,7 +945,7 @@ def test_abort_flow_stash_write_failure_degrades_not_aborts(tmp_path, monkeypatc
 def run_full_with(tmp_path, monkeypatch, deps):
     """Run a full assessment with these deps; return the RunOutcome."""
     _hermetic(monkeypatch, tmp_path)
-    return run_assessment(make_ipa(tmp_path), DokimosConfig(), deps=deps)
+    return run_assessment(make_ipa(tmp_path), _cfg(), deps=deps)
 
 
 def run_full_manifest(tmp_path, monkeypatch, deps):
@@ -1079,7 +1083,7 @@ def test_caller_vm_is_never_replaced_on_input_failure(tmp_path, monkeypatch):
     monkeypatch.setattr("dokimos.env.vphone_cli.VphoneCLI", discard_vm)
     deps = build_deps(drive=drive)
 
-    result = run_assessment(make_ipa(tmp_path), DokimosConfig(), vm_name=VM_NAME, deps=deps)
+    result = run_assessment(make_ipa(tmp_path), _cfg(), vm_name=VM_NAME, deps=deps)
 
     discard_vm.assert_not_called()
     drive.assert_called_once()

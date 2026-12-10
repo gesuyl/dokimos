@@ -114,8 +114,9 @@ class DokimosConfig:
     transport: str = "auto"
     # Guest state: poll (request/response; the default) | stream (push) | auto.
     guest_state: str = "poll"
-    # Guest control: 1x (Frida/SSH sense layer; the default) | 2x (vphone 2.x).
-    control: str = "1x"
+    # Guest control: 2x (vphone 2.x vphoned API; the default) | 1x (legacy
+    # Frida/SSH sense layer, retained for parity during the migration).
+    control: str = "2x"
     # vphone 2.x floor: when control=2x and the machine is absent, create it from
     # a template with these IPSW sources (a cached template clones in seconds).
     iphone_source: str | None = None
