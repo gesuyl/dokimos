@@ -45,6 +45,7 @@ def _session(**overrides: object) -> VphoneSession:
             "count": 1,
             "elements": [{"label": "Login", "identifier": "login", "role": "button"}],
         },
+        "ui.wait": {"found": True, "element": {"label": "Login", "role": "button"}},
         "ui.tap_element": {"tapped": True},
         "screen.screenshot": {
             "data": base64.b64encode(b"x").decode(),

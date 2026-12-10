@@ -133,6 +133,7 @@ def run_drive_2x(
                     raise abort(
                         f"drive step {step.index} ({step.action}) failed: {step.detail}",
                         "the step did not verify; see the run's step results",
+                        app_verified=app_verified,
                     )
                 continue
             if step.ok:

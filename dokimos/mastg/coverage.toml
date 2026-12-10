@@ -176,9 +176,8 @@ reason = "Requires manual runtime testing."
 status = "needs-runtime-manual"
 reason = "Requires manual runtime testing."
 
-[status.MASTG-TEST-0370]
-status = "needs-source"
-reason = "URL-scheme handler deep audit deferred"
+[partial.MASTG-TEST-0370]
+note = "url-scheme-fuzz sends malformed deep links and observes the app; the handler source audit is separate."
 
 [status.MASTG-TEST-0371]
 status = "needs-source"

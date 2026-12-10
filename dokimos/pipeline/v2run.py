@@ -46,7 +46,7 @@ from dokimos.net.control import MitmController
 from dokimos.net.process import ensure_mitm
 from dokimos.pipeline import run as run_mod
 from dokimos.pipeline.drive2 import run_drive_2x
-from dokimos.pipeline.drive_contract import load_drive_steps
+from dokimos.pipeline.drive_contract import DriveAborted, load_drive_steps
 from dokimos.progress import progress
 
 
@@ -168,20 +168,37 @@ def run_assessment_2x(
             )
 
         progress("driving the app")
-        result = drive_once()
-        if not result.flows:
-            # A freshly-applied proxy is not always live by the app's first
-            # request (configd republish); a running app also keeps its cached
-            # proxy. Terminate, replug the NIC, and drive once more — this is
-            # what reliably makes the capture non-empty on a fresh machine.
-            progress("no drive traffic captured; replugging the NIC and re-driving")
-            with contextlib.suppress(Exception):
-                session.call("apps.terminate", {"bundle_id": bundle.bundle_id})
-            session.replug_network(settle=3.0)
+        drive_completed = False
+        app_verified = False
+        drive_flows: list[dict] = []
+        try:
             result = drive_once()
+            if not result.flows:
+                # A freshly-applied proxy is not always live by the app's first
+                # request (configd republish); a running app also keeps its cached
+                # proxy. Terminate, replug the NIC, and drive once more — this is
+                # what reliably makes the capture non-empty on a fresh machine.
+                progress("no drive traffic captured; replugging the NIC and re-driving")
+                with contextlib.suppress(Exception):
+                    session.call("apps.terminate", {"bundle_id": bundle.bundle_id})
+                session.replug_network(settle=3.0)
+                result = drive_once()
+            drive_flows = list(result.flows)
+            app_verified = True
+            drive_completed = True
+        except DriveAborted as exc:
+            # Degrade, never abort: a target-side drive failure still yields
+            # checks on the pre-abort state (matches the pipeline's policy).
+            drive_flows = list(exc.flows)
+            app_verified = bool(getattr(exc, "app_verified", False))
+            manifest.drive_status = f"aborted: {exc}"[:280]
+            run.artifact("screenshots/drive-abort.txt").write_text(
+                f"{exc}\n  diagnosis: {exc.diagnosis}\n"
+            )
+            progress(f"drive aborted (degraded): {exc}")
 
         deep = None
-        if config.frida_deep:
+        if config.frida_deep and drive_completed:
             deep = _frida_deep(
                 cli,
                 machine,
@@ -200,16 +217,11 @@ def run_assessment_2x(
             else None
         )
 
-        capabilities = {
-            CAP_IPA,
-            CAP_APP,
-            CAP_APP_LIVE,
-            CAP_STORAGE,
-            CAP_KEYCHAIN,
-            CAP_GUEST,
-            CAP_MITM,
-            CAP_DRIVE,
-        }
+        capabilities = {CAP_IPA, CAP_STORAGE, CAP_KEYCHAIN, CAP_GUEST, CAP_MITM}
+        if app_verified:
+            capabilities |= {CAP_APP, CAP_APP_LIVE}
+        if drive_completed:
+            capabilities.add(CAP_DRIVE)
         if source is not None:
             capabilities.add(CAP_SOURCE)
         ctx = CheckContext(
@@ -223,13 +235,13 @@ def run_assessment_2x(
             guest=session,
             container_path=container,
             snapshots={"before": before, "after": after},
-            drive_flows=result.flows,
+            drive_flows=drive_flows,
             capabilities=frozenset(capabilities),
             source_root=source,
             sast_exclude=config.sast_exclude,
             bundle_components=bundle.components,
             archive_app_path=bundle.archive_app_path,
-            drive_completed=True,
+            drive_completed=drive_completed,
         )
         progress("running checks")
         outcomes = run_checks(checks(), ctx)

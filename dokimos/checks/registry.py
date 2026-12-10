@@ -66,6 +66,7 @@ def __getattr__(name: str) -> Any:
             snapshot,
             source_scan,
             storage,
+            url_scheme,
         )
 
         return (
@@ -82,5 +83,6 @@ def __getattr__(name: str) -> Any:
             sensitive_logging.CHECK,
             pasteboard.CHECK,
             snapshot.CHECK,
+            url_scheme.CHECK,
         )
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

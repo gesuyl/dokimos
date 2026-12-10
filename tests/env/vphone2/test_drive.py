@@ -18,12 +18,15 @@ def _drive(rpc: FakeRpc) -> VphoneDrive:
     return VphoneDrive(VphoneSession(rpc), settle_ms=50, settle_poll_ms=1)
 
 
+_WAIT = {"found": True, "element": {"label": "x", "identifier": "x", "role": "button"}}
+
+
 def test_tap_element_then_settle() -> None:
-    rpc = FakeRpc({"ui.tap_element": {"tapped": True}, "ui.tree": _tree()})
+    rpc = FakeRpc({"ui.wait": _WAIT, "ui.tap_element": {"tapped": True}, "ui.tree": _tree()})
     result = _drive(rpc).run([DriveStep(action="tap-element", selector="General")])
     assert result.ok
     assert result.steps[0].detail == "General"
-    assert rpc.calls[0][0] == "ui.tap_element"
+    assert any(c[0] == "ui.tap_element" for c in rpc.calls)
 
 
 def test_fractional_tap_uses_screen_size() -> None:
@@ -63,7 +66,12 @@ def test_unsupported_action_is_rejected() -> None:
 
 def test_type_focuses_then_types() -> None:
     rpc = FakeRpc(
-        {"ui.tap_element": {"tapped": True}, "input.type": {"sent": 5}, "ui.tree": _tree()}
+        {
+            "ui.wait": _WAIT,
+            "ui.tap_element": {"tapped": True},
+            "input.type": {"sent": 5},
+            "ui.tree": _tree(),
+        }
     )
     result = _drive(rpc).run([DriveStep(action="type", selector="Username", text="agent")])
     assert result.ok

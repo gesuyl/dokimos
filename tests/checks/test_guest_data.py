@@ -70,3 +70,49 @@ def test_background_snapshot_flags_a_ktx(tmp_path: Path) -> None:
 def test_background_snapshot_absent_is_empty(tmp_path: Path) -> None:
     session = VphoneSession(FakeRpc({"files.list": {"entries": [], "truncated": False}}))
     assert snapshot.CHECK.run(_ctx(tmp_path, session, container="/c")) == []
+
+
+def test_url_scheme_parses_schemes(tmp_path: Path) -> None:
+    import plistlib
+
+    from dokimos.checks.url_scheme import schemes
+
+    (tmp_path / "Info.plist").write_bytes(
+        plistlib.dumps({"CFBundleURLTypes": [{"CFBundleURLSchemes": ["beta", "alpha"]}]})
+    )
+    assert schemes(tmp_path / "Info.plist") == ["alpha", "beta"]
+
+
+def test_url_scheme_fuzz_flags_a_crash(tmp_path: Path) -> None:
+    import plistlib
+
+    from dokimos.checks import url_scheme
+
+    (tmp_path / "p").write_bytes(
+        plistlib.dumps({"CFBundleURLTypes": [{"CFBundleURLSchemes": ["vx"]}]})
+    )
+    session = VphoneSession(
+        FakeRpc({"apps.launch": {}, "apps.open_url": {}, "processes.list": {"processes": []}})
+    )
+    findings = url_scheme.CHECK.run(_ctx(tmp_path, session))
+    assert len(findings) == 1 and findings[0].severity == "high"
+
+
+def test_url_scheme_survives_is_clean(tmp_path: Path) -> None:
+    import plistlib
+
+    from dokimos.checks import url_scheme
+
+    (tmp_path / "p").write_bytes(
+        plistlib.dumps({"CFBundleURLTypes": [{"CFBundleURLSchemes": ["vx"]}]})
+    )
+    session = VphoneSession(
+        FakeRpc(
+            {
+                "apps.launch": {},
+                "apps.open_url": {},
+                "processes.list": {"processes": [{"name": "b", "pid": 1}]},
+            }
+        )
+    )
+    assert url_scheme.CHECK.run(_ctx(tmp_path, session)) == []

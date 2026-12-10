@@ -49,11 +49,15 @@ class VphoneDrive:
         evidence_dir: Path | None = None,
         settle_ms: float = 1000,
         settle_poll_ms: float = 120,
+        tap_timeout_ms: float = 8000,
     ) -> None:
         self._session = session
         self._evidence_dir = evidence_dir
         self._settle_ms = settle_ms
         self._settle_poll_ms = settle_poll_ms
+        # An element can be transiently absent (navigation/relayout); wait for it
+        # before failing a tap/type step rather than aborting the run.
+        self._tap_timeout_ms = tap_timeout_ms
 
     def run(self, steps: Sequence[DriveStep]) -> DriveResult:
         results = [self._one(i, step) for i, step in enumerate(steps)]
@@ -100,6 +104,8 @@ class VphoneDrive:
 
     def _tap_element(self, index: int, step: DriveStep) -> StepResult:
         assert step.selector is not None  # config validates this
+        if self._session.wait(text=step.selector, timeout_ms=self._tap_timeout_ms) is None:
+            return StepResult(index, step.action, False, f"no element matching {step.selector!r}")
         tapped = self._session.tap_element(text=step.selector, index=step.index)
         if tapped:
             self._settle()
@@ -109,6 +115,8 @@ class VphoneDrive:
         """Focus the element named by ``selector`` and type ``text`` into it."""
         assert step.selector is not None  # config validates this
         assert step.text is not None  # config validates this
+        if self._session.wait(text=step.selector, timeout_ms=self._tap_timeout_ms) is None:
+            return StepResult(index, step.action, False, f"no element matching {step.selector!r}")
         focused = self._session.tap_element(text=step.selector, index=step.index)
         if not focused:
             return StepResult(index, step.action, False, f"no element matching {step.selector!r}")
