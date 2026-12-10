@@ -3,7 +3,7 @@
 vphone 2.x (`VPhone.bundle` + `vphoned` + `vphone-launchpad-cli`) owns machine
 lifecycle, provisioning (bootstrap + templates/slimming) and the full guest
 control plane. Dokimos keeps only a thin client over it plus the assessment
-product. See `docs/foundations/repivot-vphone-2x.md`.
+product.
 """
 
 from __future__ import annotations

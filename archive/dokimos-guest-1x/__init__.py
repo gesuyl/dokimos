@@ -1,7 +1,7 @@
 """Ground-truth guest control — the re-founded interaction layer.
 
-See `docs/foundations/target-architecture.md`. This package is the host-side spine:
-events, state, the predicate DSL, the wire protocol, and the `GuestAgent` client.
+This package is the host-side spine: events, state, the predicate DSL, the wire
+protocol, and the `GuestAgent` client.
 """
 
 from dokimos.guest.action import ACTION_KINDS, Action, ActionResult

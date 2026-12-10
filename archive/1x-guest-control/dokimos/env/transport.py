@@ -185,8 +185,8 @@ class RelayTunnel:
             diagnosis=(
                 "The relay needs either OpenSSH >= 8.4 (for SSH_ASKPASS) with "
                 f"{self._askpass_helper}, or `sshpass` on PATH. Found neither. Install sshpass, or "
-                "make the relay unnecessary by exempting the VM subnet (see "
-                "docs/host-local-network-privacy.md)."
+                "make the relay unnecessary by exempting the VM subnet (see the "
+                "host Local Network Privacy policy)."
             ),
         )
 

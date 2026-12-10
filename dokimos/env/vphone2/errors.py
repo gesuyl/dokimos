@@ -1,8 +1,8 @@
 """Error taxonomy for the vphone 2.x substrate.
 
-Failures are classified into the three planes the architecture keeps apart
-(`docs/foundations/target-architecture.md` §1): the **environment** (VM, host,
-transport), the **target** (the app and its UI), and **Dokimos** itself.
+Failures are classified into the three planes the architecture keeps apart:
+the **environment** (VM, host, transport), the **target** (the app and its UI),
+and **Dokimos** itself.
 
 vphoned's own error `code` (the vphone guest-control reference) maps onto a plane
 here, so the run pipeline can surface an environment fault apart from a target

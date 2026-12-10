@@ -1,7 +1,6 @@
 # Guest supervisor (native)
 
-The in-guest half of the ground-truth guest-control layer
-(`docs/foundations/target-architecture.md`, §2–§4, §14). Two artifacts:
+The in-guest half of the ground-truth guest-control layer. Two artifacts:
 
 - **`dokimos-guestd`** — a resident **root** daemon that owns a launched
   target's lifecycle, lock/foreground observation, the event ring, and the
@@ -33,7 +32,7 @@ through `dokimos/guest/supervisor.py` + `dokimos/guest/client.py`.
 - **Runtime install (dev / non-golden VMs).** `supervisor.install()` pushes the
   binaries + plist over SSH and `start()` launches the daemon detached.
 
-Baking is a **pin change** (see `docs/foundations/image-bake.md`): the golden is
+Baking is a **pin change**: the golden is
 rebuilt (`dokimos env clean --include-golden && dokimos env ensure`) and the
 fixture re-verified.
 

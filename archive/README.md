@@ -1,7 +1,7 @@
 # Archive: the retired 1.x guest-control rework
 
-**Nothing here is live code.** It is kept as the reference for what we learned,
-per the repivot decision in `docs/foundations/repivot-vphone-2x.md`.
+**Nothing here is live code.** It is kept as the reference for what we learned
+during the 2.x repivot.
 
 ## Why it is retired
 
@@ -32,8 +32,8 @@ contract, config knobs, cfprefsd fix). De-wired in the repivot:
 ## What is *not* retired
 
 The **assessment product** (checks, evidence/report, SAST, MASTG, intake,
-MCP, run store), the **fixture**, and the **operational knowledge** in
-`docs/foundations/foundations.md` all stay. The predicate DSL
+MCP, run store), the **fixture**, and the **operational knowledge** all stay.
+The predicate DSL
 (`dokimos-guest-1x/predicate.py`) is transport-agnostic and is a candidate to
 rescue into the product tree.
 

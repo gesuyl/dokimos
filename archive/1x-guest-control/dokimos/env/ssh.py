@@ -146,7 +146,7 @@ def connect(
             " — macOS Local Network Privacy blocks this process from reaching the guest "
             "(EHOSTUNREACH). Dokimos relays over an Apple ssh tunnel when it can; if you see this, "
             "install `sshpass` or update OpenSSH, or exempt the VM subnet (see "
-            "docs/host-local-network-privacy.md): sudo defaults write "
+            "the host Local Network Privacy policy): sudo defaults write "
             "com.apple.network.local-network AllowedEthernetLocalNetworkAddresses -array "
             '"192.168.64.0/24".'
         )

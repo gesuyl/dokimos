@@ -4,8 +4,8 @@
     This is the **1.x** golden contract (a `re.dokimos.guestd` `.deb` baked into
     the image). vphone 2.x replaces it with `vm create` templates plus
     `bootstrap.install`; the check stays only until the 2.x lifecycle is wired.
-    See `docs/foundations/repivot-vphone-2x.md`. The constants below were the
-    retired `dokimos.guest` protocol's and are kept for the check's comparison.
+    The constants below were the retired `dokimos.guest` protocol's and are kept
+    for the check's comparison.
 """
 
 from __future__ import annotations

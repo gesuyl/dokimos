@@ -1,7 +1,7 @@
 """Opt-in Frida deep analysis on the vphone 2.x guest.
 
 The default 2.x path needs no Frida. This module is the **opt-in deeper mode**
-(`config.frida = true`): it runs a `frida-server` on the guest (as a launchd
+(`config.frida_deep = true`): it runs a `frida-server` on the guest (as a launchd
 daemon via `services.load`) and attaches in-process to observe what the proxy
 cannot — the app's own HTTP requests *before* TLS, and keychain writes.
 

@@ -11,8 +11,7 @@ direct :class:`~dokimos.env.vphone2.rpc.VphonedRPC` or a
 
 What 2.x does *not* give is a CoreAnimation-commit / run-loop-idle **converge**
 primitive; :meth:`wait_stable` is the bounded substitute (two identical AX reads).
-``docs/foundations/repivot-vphone-2x.md`` records the experiment behind that
-choice.
+A true converge would need a run-loop-idle hook the 2.x API does not expose.
 """
 
 from __future__ import annotations
