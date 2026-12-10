@@ -1,8 +1,15 @@
+import Foundation
+import os
 import SwiftUI
+import UIKit
+
+// The runtime-logging plant: a real os.Logger (an explicit subsystem) so the
+// line lands in the unified log the `sensitive-logging` check reads.
+private let authLog = Logger(subsystem: "com.dokimos.fixture", category: "auth")
 
 // VulnFixture — deliberately vulnerable Dokimos fixture.
 // Every issue planted here is intentional. Do not "fix" this app.
-// The four planted issues are enumerated in fixtures/README.md.
+// The planted issues are enumerated in fixtures/README.md.
 
 enum HardcodedSecrets {
     // Planted issue 1: hardcoded secret in the binary (MASVS-CRYPTO-1 class).
@@ -39,6 +46,20 @@ struct LoginView: View {
 
         // Source-analysis markers for logging, randomness, deserialization, and cleartext URLs.
         print("login token: \(token)")
+        // Planted runtime issues: the token is written to the system log
+        // (readable on the device console) and to the general pasteboard
+        // (readable by any app). Both are the `sensitive-logging` /
+        // `pasteboard-leakage` runtime checks' signal. A buggy app re-logs the
+        // token on a timer; that also keeps a fresh line inside the short
+        // syslog window the check reads after the UI drive.
+        authLog.error("login session token: \(token, privacy: .public)")
+        UIPasteboard.general.string = token
+        Task {
+            for _ in 0..<24 {
+                try? await Task.sleep(nanoseconds: 5_000_000_000)
+                authLog.error("login session token: \(token, privacy: .public)")
+            }
+        }
         let deviceSalt = Int.random(in: 0..<1_000_000)
         _ = deviceSalt
         if let blob = LegacySupport.decodeBlob(Data()) {
