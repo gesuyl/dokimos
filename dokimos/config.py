@@ -45,6 +45,10 @@ DRIVE_ACTIONS = (
 # Frida sensor stream) | auto (stream, fall back to poll on a wedge).
 GUEST_STATE_MODES = ("poll", "stream", "auto")
 
+# Guest-control substrate: 1x (the Frida/SSH sense layer, the default) | 2x (the
+# vphone 2.x vphoned API in dokimos/env/vphone2). 2x needs a 2.x machine.
+CONTROL_MODES = ("1x", "2x")
+
 
 @dataclass(frozen=True)
 class DriveStep:
@@ -110,6 +114,8 @@ class DokimosConfig:
     transport: str = "auto"
     # Guest state: poll (request/response; the default) | stream (push) | auto.
     guest_state: str = "poll"
+    # Guest control: 1x (Frida/SSH sense layer; the default) | 2x (vphone 2.x).
+    control: str = "1x"
     ssh: SshConfig = field(default_factory=SshConfig)
     proxy: ProxyConfig = field(default_factory=ProxyConfig)
     vphone_root: Path | None = None
@@ -152,6 +158,11 @@ def load_config(path: Path | None = None) -> DokimosConfig:
         raise ValueError(
             f"guest_state {cfg.guest_state!r} is not one of {GUEST_STATE_MODES} — "
             "poll (request/response) | stream (push) | auto"
+        )
+    if cfg.control not in CONTROL_MODES:
+        raise ValueError(
+            f"control {cfg.control!r} is not one of {CONTROL_MODES} — "
+            "1x (Frida/SSH sense layer) | 2x (vphone 2.x vphoned API)"
         )
     env_root = os.environ.get("VPHONE_ROOT")
     if env_root:

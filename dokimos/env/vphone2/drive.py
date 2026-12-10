@@ -38,7 +38,7 @@ class DriveResult:
 
 class VphoneDrive:
     #: Actions with a vphone 2.x mapping. Everything else is a 1.x-agent action.
-    SUPPORTED = frozenset({"tap", "tap-element", "wait", "screenshot", "discover"})
+    SUPPORTED = frozenset({"tap", "tap-element", "tap-prominent", "wait", "screenshot", "discover"})
 
     def __init__(
         self,
@@ -69,6 +69,8 @@ class VphoneDrive:
             )
         if step.action == "tap-element":
             return self._tap_element(index, step)
+        if step.action == "tap-prominent":
+            return self._tap_prominent(index)
         if step.action == "tap":
             return self._tap(index, step)
         if step.action == "wait":
@@ -81,6 +83,15 @@ class VphoneDrive:
 
     def _settle(self) -> bool:
         return self._session.wait_stable(timeout_ms=self._settle_ms, poll_ms=self._settle_poll_ms)
+
+    def _tap_prominent(self, index: int) -> StepResult:
+        """2.x port of ``tap-prominent``: tap the first clickable labelled
+        element (the app's primary control, best-effort)."""
+        for element in self._session.tree(clickable_only=True, limit=30):
+            if element.label and self._session.tap_element(text=element.label):
+                self._settle()
+                return StepResult(index, "tap-prominent", True, element.label)
+        return StepResult(index, "tap-prominent", False, "no clickable labelled element")
 
     def _tap_element(self, index: int, step: DriveStep) -> StepResult:
         assert step.selector is not None  # config validates this

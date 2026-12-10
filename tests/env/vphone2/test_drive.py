@@ -47,6 +47,13 @@ def test_wait_and_discover() -> None:
     assert result.steps[1].detail == "1 elements"
 
 
+def test_tap_prominent_taps_first_clickable() -> None:
+    rpc = FakeRpc({"ui.tree": _tree(), "ui.tap_element": {"tapped": True}})
+    result = _drive(rpc).run([DriveStep(action="tap-prominent")])
+    assert result.ok
+    assert result.steps[0].detail == "General"
+
+
 def test_unsupported_action_is_rejected() -> None:
     drive = VphoneDrive(VphoneSession(FakeRpc({})))
     with pytest.raises(Vphone2Error) as excinfo:

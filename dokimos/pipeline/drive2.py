@@ -1,0 +1,135 @@
+"""Drive the app over the vphone 2.x vphoned API.
+
+The control-plane replacement for :mod:`dokimos.pipeline.drive`: the **same
+result contract** (:class:`~dokimos.pipeline.drive.DriveResult`) and failure
+taxonomy (:class:`~dokimos.pipeline.drive.DriveAborted` /
+:class:`~dokimos.pipeline.drive.InputChannelDead`), but observation and
+actuation go through :class:`~dokimos.env.vphone2.session.VphoneSession` --
+element-gated (`ui.wait` / `ui.tap_element`) instead of probe-and-poll.
+
+Network flows still come from the proxy controller, so the evidence shape is
+unchanged. Selected by ``config.control == "2x"``; the 1.x path stays the
+default until a fixture run passes on 2.x.
+"""
+
+from __future__ import annotations
+
+import time
+from collections.abc import Callable, Sequence
+from contextlib import suppress
+from pathlib import Path
+from typing import Any
+
+from dokimos.config import DokimosConfig, DriveStep
+from dokimos.env.vphone2 import (
+    TransportError,
+    Vphone2Error,
+    VphoneDrive,
+    VphonedRPC,
+    VphoneSession,
+    machines_root,
+    socket_path,
+)
+from dokimos.evidence.store import RunDir
+from dokimos.pipeline.drive import DriveAborted, DriveResult, InputChannelDead
+
+_LAUNCH_RETRIES = 3
+_LAUNCH_SETTLE = 1.5
+
+
+def session_for(vm_name: str, config: DokimosConfig) -> VphoneSession:
+    """A live session for ``vm_name`` over its machine socket."""
+    root = config.vphone_root / "machines" if config.vphone_root is not None else machines_root()
+    return VphoneSession(VphonedRPC(socket_path(root, vm_name)), name=vm_name)
+
+
+def run_drive_2x(
+    vm_name: str,
+    mitm: Any,
+    bundle_id: str,
+    steps: Sequence[DriveStep],
+    run: RunDir,
+    *,
+    config: DokimosConfig,
+    event_sink: Callable[[Any], None] | None = None,
+    session: VphoneSession | None = None,
+) -> DriveResult:
+    session = session or session_for(vm_name, config)
+    handle = mitm.capture("drive") if mitm is not None else None
+
+    def flows() -> list[dict]:
+        if handle is None:
+            return []
+        try:
+            return list(handle.flows())
+        except Exception:  # noqa: BLE001 - evidence collection must not abort
+            return []
+
+    def abort(
+        message: str, diagnosis: str, *, app_verified: bool = False, channel: bool = False
+    ) -> DriveAborted:
+        exc = (InputChannelDead if channel else DriveAborted)(message, diagnosis=diagnosis)
+        exc.flows = flows()
+        exc.app_verified = app_verified
+        return exc
+
+    screenshots: list[Path] = []
+    app_verified = False
+    try:
+        with suppress(Vphone2Error):
+            session.unlock()  # an already-unlocked guest refuses the call; not fatal
+
+        launch = session.launch(bundle_id)
+        for _ in range(_LAUNCH_RETRIES):
+            if launch.frontmost_verified:
+                break
+            time.sleep(_LAUNCH_SETTLE)
+            launch = session.launch(bundle_id)
+        if not launch.frontmost_verified:
+            run.artifact("screenshots/drive-launch.txt").write_text(
+                f"launch not verified: {launch}\n"
+            )
+            raise abort(
+                f"{bundle_id} launched but never came to the foreground",
+                "apps.launch reported frontmost_verified=false; see screenshots/drive-launch.txt",
+            )
+        app_verified = True
+        run.artifact("screenshots/drive-launch.txt").write_text(
+            f"launch verified pid={launch.pid}\n"
+        )
+
+        drive = VphoneDrive(
+            session,
+            evidence_dir=run.evidence / "screenshots",
+            settle_ms=1500,
+            settle_poll_ms=150,
+        )
+        outcome = drive.run(steps)
+
+        for step in outcome.steps:
+            if step.action != "screenshot":
+                if not step.ok:
+                    raise abort(
+                        f"drive step {step.index} ({step.action}) failed: {step.detail}",
+                        "the step did not verify; see the run's step results",
+                    )
+                continue
+            if step.ok:
+                screenshots.append(Path(step.detail))
+            else:
+                marker = run.artifact(f"screenshots/drive-frame-{len(screenshots) + 1}.ERROR.txt")
+                marker.write_text(f"screenshot step {step.index} failed: {step.detail}\n")
+                screenshots.append(marker)
+    except TransportError as exc:
+        raise abort(str(exc), exc.diagnosis, app_verified=app_verified, channel=True) from exc
+    except Vphone2Error as exc:
+        raise abort(str(exc), getattr(exc, "diagnosis", ""), app_verified=app_verified) from exc
+
+    foregrounded = False
+    try:
+        foreground = session.foreground()
+        foregrounded = foreground.verified and foreground.bundle_id == bundle_id
+    except Vphone2Error:
+        pass
+
+    return DriveResult(flows=flows(), screenshots=tuple(screenshots), foregrounded=foregrounded)

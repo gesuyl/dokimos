@@ -198,6 +198,22 @@ def _ok_drive(
     return DriveResult(flows=list(DRIVE_FLOWS), screenshots=())
 
 
+def test_full_run_routes_to_the_2x_drive_when_configured(tmp_path, monkeypatch):
+    _hermetic(monkeypatch, tmp_path)
+    seen: dict[str, str] = {}
+
+    def drive2(vm_name, mitm, bundle_id, steps, run, *, config, event_sink=None):
+        seen.update(vm_name=vm_name, bundle_id=bundle_id, control=config.control)
+        return DriveResult(flows=list(DRIVE_FLOWS), screenshots=(), foregrounded=True)
+
+    outcome = run_assessment(
+        make_ipa(tmp_path), DokimosConfig(control="2x"), deps=build_deps(drive2=drive2)
+    )
+    assert seen == {"vm_name": VM_NAME, "bundle_id": BUNDLE_ID, "control": "2x"}
+    assert outcome.vm_name == VM_NAME
+    assert outcome.findings_path.is_file()
+
+
 class FakeTrust:
     def __init__(self, fail=False):
         self.calls = 0
@@ -236,7 +252,7 @@ def _ok_recover(ssh, bundle_id, *, marker=None, frida_host=None):
     return AppRecovery(True, "fake", "app relaunched for app-dependent checks (fake)")
 
 
-def build_deps(*, drive=None, frida_healthy=True, ssh=None, trust=None, recover=None):
+def build_deps(*, drive=None, drive2=None, frida_healthy=True, ssh=None, trust=None, recover=None):
     return RunDeps(
         install=FakeInstall(),
         inspect=lambda path: Provenance("dev", 0, BUNDLE_ID, None, ""),
@@ -245,6 +261,7 @@ def build_deps(*, drive=None, frida_healthy=True, ssh=None, trust=None, recover=
         snapshot=fake_snapshot,
         trust=trust,
         drive=drive or _ok_drive,
+        drive2=drive2,
         frida_factory=lambda guest_ip: FakeFridaHost(healthy=frida_healthy),
         sock_factory=lambda vm_name, config: FakeSock(),
         controller_factory=lambda: FakeMitm(),

@@ -137,3 +137,15 @@ def test_guest_state_parses_and_validates(tmp_path, monkeypatch):
     (tmp_path / "dokimos.toml").write_text('guest_state = "udp"\n')
     with pytest.raises(ValueError, match="guest_state"):
         load_config()
+
+
+def test_control_defaults_to_1x_and_validates(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    assert load_config().control == "1x"
+
+    (tmp_path / "dokimos.toml").write_text('control = "2x"\n')
+    assert load_config().control == "2x"
+
+    (tmp_path / "dokimos.toml").write_text('control = "bogus"\n')
+    with pytest.raises(ValueError):
+        load_config()
