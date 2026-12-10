@@ -34,7 +34,7 @@ def test_version_flag_reports_package_version(capsys):
 
 def test_parser_exposes_the_2x_surface_only():
     names = _subcommands()
-    assert {"preflight", "intake", "run", "coverage", "mcp"} <= names
+    assert {"preflight", "intake", "run", "decrypt", "coverage", "mcp"} <= names
     assert {"env", "install", "attach"}.isdisjoint(names), "1.x commands retired"
 
 

@@ -72,6 +72,13 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="delete the 2.x machine after success (default: keep for attach)",
     )
+    p_decrypt = sub.add_parser(
+        "decrypt",
+        help="FairPlay-decrypt an installed App Store app's main binary (needs Frida)",
+    )
+    p_decrypt.add_argument("--vm", help="the vphone 2.x machine")
+    p_decrypt.add_argument("--bundle", required=True, help="bundle id of the installed app")
+    p_decrypt.add_argument("-o", "--out", required=True, type=Path, help="output binary path")
     sub.add_parser(
         "coverage",
         help="Print the MASTG coverage matrix (registry refs + overlay) to stdout",
@@ -145,6 +152,34 @@ def _cmd_run(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_decrypt(args: argparse.Namespace) -> int:
+    from dokimos.env.vphone2 import LaunchpadCLI
+    from dokimos.env.vphone2 import frida as v2frida
+    from dokimos.env.vphone2.fairplay import FairPlayError, decrypt_installed_app
+    from dokimos.pipeline.drive2 import session_for
+
+    cfg = load_config()
+    machine = args.vm or cfg.golden_name
+    cli = LaunchpadCLI()
+    info = cli.machine(machine)
+    if info is None:
+        print(f"machine {machine!r} not found", file=sys.stderr)
+        return 1
+    if not info.running:
+        cli.vm_start(machine, wait=True, timeout=300)
+    session = session_for(machine, cfg)
+    try:
+        if cfg.frida_server is not None:
+            v2frida.ensure_frida_server(cli, machine, session, cfg.frida_server)
+        device = v2frida.connect(session)
+        out = decrypt_installed_app(session, device, args.bundle, args.out)
+    except (FairPlayError, v2frida.FridaError) as exc:
+        print(f"ABORTED: {exc}\n  diagnosis: {exc.diagnosis}", file=sys.stderr)
+        return 1
+    print(f"decrypted: {out}")
+    return 0
+
+
 def _cmd_coverage() -> int:
     from dokimos.mastg.matrix import CoverageIntegrityError, coverage_md_from_registry
 
@@ -183,6 +218,8 @@ def main(argv: list[str] | None = None) -> int:
         return _cmd_intake(args.ipa)
     if args.command == "run":
         return _cmd_run(args)
+    if args.command == "decrypt":
+        return _cmd_decrypt(args)
     if args.command == "coverage":
         return _cmd_coverage()
     if args.command == "mcp":
