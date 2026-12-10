@@ -114,6 +114,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_run.add_argument("--route", choices=["auto", "trollstore", "ldid"], default=None)
     p_run.add_argument(
+        "--control",
+        choices=["1x", "2x"],
+        default=None,
+        help="guest-control substrate: 1x (Frida/SSH) | 2x (vphone 2.x vphoned API)",
+    )
+    p_run.add_argument(
         "--source",
         type=Path,
         help="source checkout to scan (records its git HEAD; source checks run)",
@@ -272,6 +278,8 @@ def _cmd_run(args: argparse.Namespace) -> int:
     cfg = load_config()
     if args.route:
         cfg = replace(cfg, install_route=args.route)
+    if getattr(args, "control", None):
+        cfg = replace(cfg, control=args.control)
     try:
         outcome = run_assessment(
             args.ipa,

@@ -74,9 +74,10 @@ class VphoneDrive:
         if step.action == "tap":
             return self._tap(index, step)
         if step.action == "wait":
+            # A wait is a pause (plus a best-effort settle); it never gates the drive.
             time.sleep(step.secs)
             settled = self._settle()
-            return StepResult(index, step.action, settled)
+            return StepResult(index, step.action, True, "settled" if settled else "still changing")
         if step.action == "screenshot":
             return self._screenshot(index)
         return self._discover(index, step)
