@@ -42,13 +42,16 @@ def _run(ctx: CheckContext) -> list[Finding]:
             title="Credential-shaped text left on the general pasteboard",
             masvs_refs=("MASVS-STORAGE-1",),
             severity="medium",
-            status="confirmed",
+            status="needs-manual-review",
             evidence=(Path(_EVIDENCE),),
             notes=(
                 "After the drive the general pasteboard held credential-shaped text "
                 f"(fingerprint(s): {', '.join(fingerprints)}). Any app can read the "
-                "pasteboard; secrets copied there leak."
-            ),
+                "pasteboard; a secret copied there leaks. The pasteboard is a shared "
+                "OS resource, so attribute the write to this app's drive before "
+                "confirming."
+            )
+            + (f" {ctx.drive_note}" if ctx.drive_note else ""),
             preview=", ".join(fingerprints),
             mastg_refs=("MASTG-TEST-0277",),
         )

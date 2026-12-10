@@ -199,7 +199,7 @@ def run_assessment(
         if config.control != "2x":
             raise RunAborted(
                 f"control={config.control!r} is not supported",
-                diagnosis="the 1.x guest-control stack was retired; use control=2x (vphone 2.x)",
+                diagnosis="the only guest-control substrate is 2x (the vphone 2.x vphoned API)",
             )
         from dokimos.pipeline import v2run
 

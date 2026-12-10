@@ -10,7 +10,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
-from dataclasses import asdict, replace
+from dataclasses import asdict
 from pathlib import Path
 
 import dokimos
@@ -51,12 +51,6 @@ def build_parser() -> argparse.ArgumentParser:
         help="run static checks on an unencrypted arm64 IPA without a VM",
     )
     p_run.add_argument("--vm", help="the vphone 2.x machine to reuse")
-    p_run.add_argument(
-        "--control",
-        choices=["2x", "1x"],
-        default=None,
-        help="guest-control substrate: 2x (vphone 2.x vphoned API; default) | 1x (legacy)",
-    )
     p_run.add_argument(
         "--source",
         type=Path,
@@ -119,8 +113,6 @@ def _clean_vm(vm_name: str) -> bool:
 
 def _cmd_run(args: argparse.Namespace) -> int:
     cfg = load_config()
-    if getattr(args, "control", None):
-        cfg = replace(cfg, control=args.control)
     try:
         outcome = run_assessment(
             args.ipa,

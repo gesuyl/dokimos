@@ -113,6 +113,7 @@ def test_evidence_holds_fingerprint_not_raw_value(tmp_path):
         {
             "service": "com.dokimos.fixture",
             "account": "session-token",
+            "group": None,
             "accessible": "kSecAttrAccessibleAlways",
             "class": "kSecClassGenericPassword",
             "data_fingerprint": fingerprint(TOKEN),

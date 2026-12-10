@@ -72,7 +72,8 @@ def _run(ctx: CheckContext) -> list[Finding]:
                 f"{len(hits)} syslog line(s) matched credential patterns during the run; "
                 f"fingerprint(s): {', '.join(fingerprints[:5])}. Runtime logs are readable "
                 "by other apps and the device console."
-            ),
+            )
+            + (f" {ctx.drive_note}" if ctx.drive_note else ""),
             preview=", ".join(fingerprints[:3]),
             mastg_refs=("MASTG-TEST-0296",),
         )

@@ -50,9 +50,9 @@ DRIVE_ACTIONS = (
 # Frida sensor stream) | auto (stream, fall back to poll on a wedge).
 GUEST_STATE_MODES = ("poll", "stream", "auto")
 
-# Guest-control substrate: 1x (the Frida/SSH sense layer, the default) | 2x (the
-# vphone 2.x vphoned API in dokimos/env/vphone2). 2x needs a 2.x machine.
-CONTROL_MODES = ("1x", "2x")
+# Guest-control substrate. Only 2x (the vphone 2.x vphoned API in
+# dokimos/env/vphone2) remains; the 1.x Frida/SSH layer was retired.
+CONTROL_MODES = ("2x",)
 
 
 @dataclass(frozen=True)
@@ -116,7 +116,6 @@ def _drive_steps(drive_data: dict) -> tuple[DriveStep, ...]:
 class DokimosConfig:
     golden_name: str = "dokimos-golden"
     variant: str = "jb"
-    frida: bool = True
     # The vphone 2.x Core Bundle version preflight pins against.
     bundle_version_pin: str | None = "2.19.0"
     # Opt-in Frida deep mode: in-app hooks for plaintext request capture and
@@ -137,8 +136,7 @@ class DokimosConfig:
     transport: str = "auto"
     # Guest state: poll (request/response; the default) | stream (push) | auto.
     guest_state: str = "poll"
-    # Guest control: 2x (vphone 2.x vphoned API; the default) | 1x (legacy
-    # Frida/SSH sense layer, retained for parity during the migration).
+    # Guest control: only 2x (the vphone 2.x vphoned API) remains.
     control: str = "2x"
     # vphone 2.x floor: when control=2x and the machine is absent, create it from
     # a template with these IPSW sources (a cached template clones in seconds).

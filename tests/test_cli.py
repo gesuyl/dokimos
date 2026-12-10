@@ -104,7 +104,7 @@ def test_run_control_flag_forwards(monkeypatch, tmp_path):
     monkeypatch.setattr("dokimos.cli.run_assessment", fake)
     ipa = tmp_path / "a.ipa"
     ipa.write_bytes(b"x")
-    main(["run", "--control", "2x", str(ipa)])
+    main(["run", str(ipa)])
     assert seen["control"] == "2x"
 
 

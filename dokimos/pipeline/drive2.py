@@ -1,15 +1,15 @@
 """Drive the app over the vphone 2.x vphoned API.
 
-The control-plane replacement for :mod:`dokimos.pipeline.drive`: the **same
-result contract** (:class:`~dokimos.pipeline.drive.DriveResult`) and failure
-taxonomy (:class:`~dokimos.pipeline.drive.DriveAborted` /
-:class:`~dokimos.pipeline.drive.InputChannelDead`), but observation and
-actuation go through :class:`~dokimos.env.vphone2.session.VphoneSession` --
-element-gated (`ui.wait` / `ui.tap_element`) instead of probe-and-poll.
+The control plane behind ``control=2x``: it shares the result contract
+(:class:`~dokimos.pipeline.drive_contract.DriveResult`) and failure taxonomy
+(:class:`~dokimos.pipeline.drive_contract.DriveAborted` /
+:class:`~dokimos.pipeline.drive_contract.InputChannelDead`) with the retired
+1.x drive, but observation and actuation go through
+:class:`~dokimos.env.vphone2.session.VphoneSession` -- element-gated
+(`ui.wait` / `ui.tap_element`) instead of probe-and-poll.
 
 Network flows still come from the proxy controller, so the evidence shape is
-unchanged. Selected by ``config.control == "2x"``; the 1.x path stays the
-default until a fixture run passes on 2.x.
+unchanged.
 """
 
 from __future__ import annotations
@@ -45,19 +45,23 @@ class _Capture:
     both the happy path and the abort path get the captured flows.
     """
 
-    def __init__(self, controller: Any, label: str) -> None:
+    def __init__(self, controller: Any, label: str, run: RunDir | None = None) -> None:
         self._handle = controller.capture(label)
         self._handle.__enter__()
         self._done = False
+        self._run = run
 
     def stop(self) -> list[dict]:
         if not self._done:
             self._done = True
             with suppress(Exception):
                 self._handle.__exit__(None, None, None)
-        with suppress(Exception):
+        try:
             return list(self._handle.flows())
-        return []
+        except Exception as exc:  # noqa: BLE001 — record it; never read as "no traffic"
+            if self._run is not None:
+                self._run.artifact("network/capture-error.txt").write_text(f"{exc}\n")
+            return []
 
 
 def session_for(vm_name: str, config: DokimosConfig) -> VphoneSession:
@@ -79,7 +83,7 @@ def run_drive_2x(
     launch: bool = True,
 ) -> DriveResult:
     session = session or session_for(vm_name, config)
-    capture = _Capture(mitm, "drive") if mitm is not None else None
+    capture = _Capture(mitm, "drive", run) if mitm is not None else None
 
     def flows() -> list[dict]:
         return capture.stop() if capture is not None else []

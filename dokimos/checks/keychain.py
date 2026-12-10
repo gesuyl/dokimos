@@ -198,6 +198,9 @@ def _guest_items(ctx: CheckContext) -> list[dict[str, Any]]:
                 "account": None,
                 "accessible": row.get("protection"),
                 "data_hex": None,
+                # The 2.x DB view has no service/account, so carry the access
+                # group so the finding names *something* about the item.
+                "group": group or None,
             }
         )
     return items
@@ -240,10 +243,12 @@ def _run(ctx: CheckContext) -> list[Finding]:
     for item in items:
         accessible = item.get("accessible")
         fp = _value_fingerprint(item.get("data_hex"))
+        group = item.get("group")
         rows.append(
             {
                 "service": item.get("service"),
                 "account": item.get("account"),
+                "group": group,
                 "accessible": accessible,
                 "class": _ITEM_CLASS,
                 "data_fingerprint": fp,
@@ -252,28 +257,28 @@ def _run(ctx: CheckContext) -> list[Finding]:
         if not isinstance(accessible, str) or accessible not in _ALWAYS_CLASSES:
             continue  # summarized in evidence only
         value_note = f"value fingerprint {fp}" if fp else "no value data returned"
+        # Name the item by service[account] when the source has them, else by
+        # access group (the 2.x DB view exposes only the group).
+        identity = f"{_label(item.get('service'))}[{_label(item.get('account'))}]"
+        if item.get("service") is None and group:
+            identity = f"group {group}"
         findings.append(
             Finding(
                 id=f"keychain-{len(findings) + 1}",
                 check=_NAME,
-                title=(
-                    "Keychain item always accessible: "
-                    f"{_label(item.get('service'))}[{_label(item.get('account'))}]"
-                ),
+                title=f"Keychain item always accessible: {identity}",
                 masvs_refs=("MASVS-STORAGE-2",),
                 severity="medium",
                 status="confirmed",
                 evidence=(Path(_EVIDENCE_REL),),
                 notes=(
                     f"{_ITEM_CLASS} service={_label(item.get('service'))} "
-                    f"account={_label(item.get('account'))} accessible={accessible} "
-                    f"— readable regardless of device lock state; {value_note}"
+                    f"account={_label(item.get('account'))} group={group or 'unknown'} "
+                    f"accessible={accessible} — readable regardless of device lock state; "
+                    f"{value_note}"
                 )
                 + (f" {ctx.drive_note}" if ctx.drive_note else ""),
-                preview=(
-                    f"{_label(item.get('service'))}[{_label(item.get('account'))}] "
-                    f"accessible={accessible} fingerprint={fp or 'none'}"
-                ),
+                preview=(f"{identity} accessible={accessible} fingerprint={fp or 'none'}"),
             )
         )
 

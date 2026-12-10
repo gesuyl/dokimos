@@ -7,8 +7,7 @@ from pathlib import Path
 
 from dokimos.checks.context import CAP_APP, CAP_GUEST, CheckContext
 from dokimos.checks.registry import Check
-from dokimos.env.vphone2.errors import Vphone2Error
-from dokimos.env.vphone2.snapshot import list_files
+from dokimos.env.vphone2.snapshot import SnapshotError, list_files
 from dokimos.report.model import Finding
 
 _NAME = "background-snapshot"
@@ -22,7 +21,9 @@ def _run(ctx: CheckContext) -> list[Finding]:
     root = f"{ctx.container_path.rstrip('/')}/Library/SplashBoard/Snapshots"
     try:
         files = list_files(session, root)
-    except Vphone2Error:
+    except SnapshotError:
+        # The directory is absent until the app is first suspended — the common
+        # "no snapshot" case degrades to no finding, it is not an error.
         files = []
     snapshots = [path for path, _ in files if path.endswith(".ktx")]
     ctx.run.artifact("snapshot/snapshots.json").write_text(
@@ -44,7 +45,8 @@ def _run(ctx: CheckContext) -> list[Finding]:
                 "captured screen shows credentials or personal data, it is visible in the app "
                 "switcher and via the snapshot store; the app did not opt out. Review the .ktx "
                 "files (decoded) against the sensitive screens."
-            ),
+            )
+            + (f" {ctx.drive_note}" if ctx.drive_note else ""),
             preview=", ".join(Path(p).name for p in snapshots[:2]),
             mastg_refs=("MASTG-TEST-0290",),
         )

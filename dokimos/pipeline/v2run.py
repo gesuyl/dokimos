@@ -3,7 +3,8 @@
 Same product shape as ``pipeline.run`` (install -> drive -> checks -> report) and
 the same check registry, but the guest is reached entirely through the vphoned
 API: the storage snapshot, keychain and network come from ``env.vphone2``, the
-drive from ``pipeline.drive2``. No SSH, no Frida.
+drive from ``pipeline.drive2``. No SSH; Frida is used only for the opt-in
+``frida_deep`` mode.
 """
 
 from __future__ import annotations
@@ -115,7 +116,8 @@ def run_assessment_2x(
             cli.vm_start(machine, wait=True, timeout=300)
         manifest.vm_name = machine
         session = _session(config, machine)
-        session.unlock()
+        with contextlib.suppress(Exception):
+            session.unlock()  # an already-unlocked guest refuses the call; not fatal
         _record_device(manifest, session, config)
 
         progress("installing the app (host re-sign + apps.install)")

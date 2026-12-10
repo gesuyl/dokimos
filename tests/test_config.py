@@ -24,7 +24,7 @@ def test_defaults_without_file(tmp_path, monkeypatch):
     monkeypatch.delenv("VPHONE_ROOT", raising=False)
     cfg = load_config()
     assert cfg.golden_name == "dokimos-golden"
-    assert cfg.variant == "jb" and cfg.frida is True
+    assert cfg.variant == "jb" and cfg.frida_deep is False
     assert cfg.install_route == "auto"
     assert cfg.ssh.port == 22222 and cfg.ssh.user == "mobile"
     assert cfg.proxy.control_port == 8797
@@ -139,12 +139,13 @@ def test_guest_state_parses_and_validates(tmp_path, monkeypatch):
         load_config()
 
 
-def test_control_defaults_to_2x_and_validates(tmp_path, monkeypatch):
+def test_control_defaults_to_2x_and_rejects_retired_1x(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     assert load_config().control == "2x"
 
     (tmp_path / "dokimos.toml").write_text('control = "1x"\n')
-    assert load_config().control == "1x"
+    with pytest.raises(ValueError):
+        load_config()  # the 1.x substrate was retired
 
     (tmp_path / "dokimos.toml").write_text('control = "bogus"\n')
     with pytest.raises(ValueError):

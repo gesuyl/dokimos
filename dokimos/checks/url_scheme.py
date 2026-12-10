@@ -59,13 +59,21 @@ def schemes(plist_path: Path) -> list[str]:
     return sorted(set(found))
 
 
-def _app_alive(session: Any, binary_name: str) -> bool:
-    """Whether the app's process is still in the table (a crash = gone)."""
+def _app_alive(session: Any, binary_name: str, pid: int | None) -> bool:
+    """Whether the app's process is still up (a crash = gone).
+
+    Match on the launch pid (robust when the process name differs from the
+    executable) or the executable name, so a name mismatch never reads as a
+    crash.
+    """
     try:
         listing = session.call("processes.list", {"filter": binary_name, "limit": 20})
     except Vphone2Error:
         return True  # unknown: never turn a failed probe into a crash claim
-    return any(str(p.get("name")) == binary_name for p in listing.get("processes", []))
+    processes = listing.get("processes", [])
+    if pid is not None and any(p.get("pid") == pid for p in processes):
+        return True
+    return any(str(p.get("name")) == binary_name for p in processes)
 
 
 def _inventory_finding(ctx: CheckContext, exported: list[str], reason: str) -> Finding:
@@ -117,8 +125,10 @@ def _run(ctx: CheckContext) -> list[Finding]:
         ]
 
     binary_name = ctx.binary_path.name
+    launched = None
     with suppress(Vphone2Error):
-        session.launch(ctx.bundle_id)  # ensure it is running so "alive" is meaningful
+        launched = session.launch(ctx.bundle_id)  # ensure it runs so "alive" is meaningful
+    pid = launched.pid if launched is not None else None
     results: list[dict[str, Any]] = []
     crashed: list[dict[str, Any]] = []
     for scheme in exported:
@@ -129,7 +139,7 @@ def _run(ctx: CheckContext) -> list[Finding]:
                 session.call("apps.open_url", {"url": url})
             except Vphone2Error as exc:
                 entry["error"] = str(exc)
-            alive = _app_alive(session, binary_name)
+            alive = _app_alive(session, binary_name, pid)
             entry["alive"] = alive
             if not alive:
                 entry["crashed"] = True

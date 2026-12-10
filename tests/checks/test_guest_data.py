@@ -48,9 +48,11 @@ def test_sensitive_logging_clean_log_is_empty(tmp_path: Path) -> None:
 
 
 def test_pasteboard_flags_credentials(tmp_path: Path) -> None:
+    # The pasteboard is a shared OS resource, so the check flags it for review
+    # rather than confirming app attribution.
     session = VphoneSession(FakeRpc({"clipboard.get": {"has_text": True, "text": TOKEN}}))
     findings = pasteboard.CHECK.run(_ctx(tmp_path, session))
-    assert len(findings) == 1 and findings[0].status == "confirmed"
+    assert len(findings) == 1 and findings[0].status == "needs-manual-review"
 
 
 def test_pasteboard_empty_is_empty(tmp_path: Path) -> None:
@@ -76,6 +78,15 @@ def test_background_snapshot_flags_a_ktx(tmp_path: Path) -> None:
 
 def test_background_snapshot_absent_is_empty(tmp_path: Path) -> None:
     session = VphoneSession(FakeRpc({"files.list": {"entries": [], "truncated": False}}))
+    assert snapshot.CHECK.run(_ctx(tmp_path, session, container="/c")) == []
+
+
+def test_background_snapshot_missing_dir_degrades(tmp_path: Path) -> None:
+    # A missing Snapshots dir (the app was never suspended) makes files.list
+    # refuse; that must be no-finding, not an errored check.
+    from dokimos.env.vphone2.errors import GuestError
+
+    session = VphoneSession(FakeRpc({"files.list": GuestError("no such file", code="not_found")}))
     assert snapshot.CHECK.run(_ctx(tmp_path, session, container="/c")) == []
 
 

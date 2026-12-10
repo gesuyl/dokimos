@@ -49,8 +49,7 @@ uv run dokimos run --static-only app.ipa      # no VM
 
 Dokimos installs the IPA over the vphoned API (host re-sign + `apps.install`),
 drives it element-gated, and reads the container, keychain and network for the
-checks. Add `--control 1x` only for the retired 1.x substrate. `--clean` deletes
-the machine after success (default: keep it).
+checks. `--clean` deletes the machine after success (default: keep it).
 
 If `golden_name` names an absent machine and `iphone_source`/`cloudos_source`
 are set in `dokimos.toml`, Dokimos creates it from a cached template first.
