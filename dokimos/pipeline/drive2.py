@@ -37,6 +37,29 @@ _LAUNCH_RETRIES = 3
 _LAUNCH_SETTLE = 1.5
 
 
+class _Capture:
+    """A mitm capture that can be read once -- on success *or* abort.
+
+    ``MitmController.capture`` is a context manager whose flows only materialise
+    when it exits; this opens it up front and stops it (once) on first read, so
+    both the happy path and the abort path get the captured flows.
+    """
+
+    def __init__(self, controller: Any, label: str) -> None:
+        self._handle = controller.capture(label)
+        self._handle.__enter__()
+        self._done = False
+
+    def stop(self) -> list[dict]:
+        if not self._done:
+            self._done = True
+            with suppress(Exception):
+                self._handle.__exit__(None, None, None)
+        with suppress(Exception):
+            return list(self._handle.flows())
+        return []
+
+
 def session_for(vm_name: str, config: DokimosConfig) -> VphoneSession:
     """A live session for ``vm_name`` over its machine socket."""
     root = config.vphone_root / "machines" if config.vphone_root is not None else machines_root()
@@ -55,15 +78,10 @@ def run_drive_2x(
     session: VphoneSession | None = None,
 ) -> DriveResult:
     session = session or session_for(vm_name, config)
-    handle = mitm.capture("drive") if mitm is not None else None
+    capture = _Capture(mitm, "drive") if mitm is not None else None
 
     def flows() -> list[dict]:
-        if handle is None:
-            return []
-        try:
-            return list(handle.flows())
-        except Exception:  # noqa: BLE001 - evidence collection must not abort
-            return []
+        return capture.stop() if capture is not None else []
 
     def abort(
         message: str, diagnosis: str, *, app_verified: bool = False, channel: bool = False

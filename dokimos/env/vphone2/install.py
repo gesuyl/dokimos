@@ -68,7 +68,8 @@ def sign_ipa(ipa_path: Path, bundle_id: str, *, workdir: Path | None = None) -> 
     with zipfile.ZipFile(ipa_path) as archive:
         archive.extractall(staging)
     payload = staging / "Payload"
-    apps = sorted(payload.glob("*.app"))
+    # ditto/zip can leave AppleDouble "._X.app" siblings; keep real .app directories.
+    apps = sorted(p for p in payload.glob("*.app") if p.is_dir() and not p.name.startswith("._"))
     if not apps:
         raise InstallError(
             f"{ipa_path.name} has no Payload/*.app",

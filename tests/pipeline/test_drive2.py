@@ -18,6 +18,12 @@ class _Handle:
     def __init__(self, flows: list[dict]) -> None:
         self._flows = flows
 
+    def __enter__(self) -> _Handle:
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        return None
+
     def flows(self) -> list[dict]:
         return list(self._flows)
 
