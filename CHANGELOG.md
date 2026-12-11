@@ -15,6 +15,9 @@ the road to 1.0; the parenthesised hash is that version's commit (its tag).
 - `dokimos vm setup`: run the host tiers only (app + Host Setup + Core Bundle,
   no machine) — the way to trigger Host Setup's admin prompt on its own, or to
   hand a provisioned host over, before `dokimos vm create`.
+- Missing-Launchpad guidance: `vm status`/`preflight` point at `dokimos vm
+  setup`, and `run --vm` / `decrypt` abort with "vphone-launchpad is not
+  installed; run `dokimos vm setup`" instead of a bare `FileNotFoundError`.
 - The preflight Local Network Privacy advisory no longer degrades the host on the
   normal path. Dokimos never dials the guest unless Frida deep mode is on (the
   control plane is a UNIX socket and the proxy capture is guest→host), so the

@@ -254,7 +254,7 @@ def host_status(
             "launchpad-app",
             bool(app_cli),
             f"vphone-launchpad at {app_cli}" if app_cli else "vphone-launchpad is not installed",
-            None if app_cli else "`dokimos vm create` downloads and installs it",
+            None if app_cli else "`dokimos vm setup` downloads and installs it",
         )
     )
     if not app_cli:

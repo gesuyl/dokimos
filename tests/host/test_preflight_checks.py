@@ -34,6 +34,12 @@ def test_launchpad_pass_detail_leaves_the_bundle_to_the_pin_check():
     assert out.detail == "host ready; helper ready (22)"  # no duplicate bundle version
 
 
+def test_launchpad_unavailable_remediation_points_at_vm_setup():
+    out = _probe_launchpad(None, FileNotFoundError("vphone-launchpad-cli"))
+    assert out.status == "fail"
+    assert "vm setup" in (out.remediation or "")
+
+
 def test_boot_args_empty_reads_as_none():
     out = _probe_boot_args(_Runner(""))
     assert out.status == "pass" and out.detail == "(none)"

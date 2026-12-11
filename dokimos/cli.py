@@ -171,11 +171,17 @@ def _cmd_run(args: argparse.Namespace) -> int:
 
 
 def _cmd_decrypt(args: argparse.Namespace) -> int:
-    from dokimos.env.vphone2 import LaunchpadCLI
+    from dokimos.env.vphone2 import LaunchpadCLI, find_launchpad_cli
     from dokimos.env.vphone2 import frida as v2frida
     from dokimos.env.vphone2.fairplay import FairPlayError, decrypt_installed_app
     from dokimos.pipeline.drive2 import session_for
 
+    if find_launchpad_cli() is None:
+        print(
+            "vphone-launchpad is not installed; run `dokimos vm setup`",
+            file=sys.stderr,
+        )
+        return 1
     cfg = load_config()
     machine = args.vm or cfg.golden_name
     cli = LaunchpadCLI()

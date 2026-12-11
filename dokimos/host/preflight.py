@@ -119,7 +119,7 @@ def _probe_launchpad(status: LaunchpadStatus | None, error: Exception | None) ->
             "vphone-launchpad",
             "fail",
             f"launchpad status unavailable ({detail})",
-            "Install and open vphone-launchpad, then finish Host Setup",
+            "`dokimos vm setup` installs vphone-launchpad and finishes Host Setup",
         )
     if not status.host_ready:
         return CheckResult(

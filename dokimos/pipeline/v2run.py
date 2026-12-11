@@ -33,6 +33,7 @@ from dokimos.env.vphone2 import (
     LaunchpadCLI,
     VphonedRPC,
     VphoneSession,
+    find_launchpad_cli,
     flush_preferences,
     install_ipa,
     locate_data_container,
@@ -72,6 +73,11 @@ def run_assessment_2x(
 
     machine = vm_name or config.golden_name
     try:
+        if find_launchpad_cli() is None:
+            raise _abort(
+                "vphone-launchpad is not installed",
+                diagnosis="run `dokimos vm setup` to install it and finish Host Setup",
+            )
         provenance = inspect(ipa_path)
         manifest.vphone_cli_version = "vphone 2.x"
         manifest.vphone_cli_pin = config.bundle_version_pin

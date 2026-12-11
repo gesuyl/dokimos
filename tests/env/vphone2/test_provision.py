@@ -226,7 +226,9 @@ def test_host_status_is_read_only(tmp_path: Path) -> None:
 def test_host_status_app_missing_stops_early() -> None:
     report = host_status(bundle_version="2.19.0", cli=None, find_cli=lambda: None)
     assert not report.ok
-    assert report.first_blocker is not None and report.first_blocker.tier == "launchpad-app"
+    blocker = report.first_blocker
+    assert blocker is not None and blocker.tier == "launchpad-app"
+    assert "vm setup" in (blocker.remediation or "")
 
 
 def test_host_status_unpinned_bundle_is_reported() -> None:
