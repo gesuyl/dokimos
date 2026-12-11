@@ -64,6 +64,7 @@ def test_tty_redraws_in_place_and_clears_on_finish(monkeypatch):
     live.finish("summary")
     out = stream.text()
     assert "\x1b[" in out  # cursor control, not a plain dump
+    assert "\x1b[48;5;236m" in out  # shaded log panel
     assert "summary" in out
 
 
