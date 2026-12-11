@@ -12,6 +12,7 @@ from __future__ import annotations
 import os
 import re
 import shutil
+import threading
 import time
 from collections import deque
 from collections.abc import Callable
@@ -70,6 +71,7 @@ class LiveLog:
         tail: int = 6,
         enabled: bool = True,
         clock: Callable[[], float] = time.monotonic,
+        tick: float = 0.5,
     ) -> None:
         self._stream = stream
         self._tail = max(0, tail)
@@ -82,30 +84,57 @@ class LiveLog:
         self._spin = 0
         self._height = 0
         self._drawn = False
+        self._tick = tick
+        self._lock = threading.Lock()
+        self._stop = threading.Event()
+        self._ticker: threading.Thread | None = None
 
     @property
     def enabled(self) -> bool:
         return self._enabled
 
+    def start(self) -> None:
+        """Start the keep-alive ticker.
+
+        The child can go quiet for long stretches (a restore, a wait), so the
+        spinner and elapsed time are advanced on a timer rather than only when a
+        line arrives — otherwise the window looks hung while work continues.
+        """
+        if self._enabled and self._ticker is None:
+            self._ticker = threading.Thread(target=self._tick_loop, daemon=True)
+            self._ticker.start()
+
     def feed(self, line: str) -> None:
-        line = line.split("\r")[-1].rstrip()  # collapse progress-bar repaints
+        line = line.rstrip("\r\n").split("\r")[-1]  # collapse progress-bar repaints
         if not self._enabled:
             self._stream.write(line + "\n")
             self._stream.flush()
             return
+        self.start()
         stage = stage_for(line)
-        if stage:
-            self._status = stage
-        if line and self._tail:
-            self._lines.append(line)
-        self._draw()
+        with self._lock:
+            if stage:
+                self._status = stage
+            if line and self._tail:
+                self._lines.append(line)
+            self._draw()
 
     def finish(self, summary: str | None = None) -> None:
-        if self._enabled and self._drawn:
-            self._clear()
+        self._stop.set()
+        if self._ticker is not None:
+            self._ticker.join(timeout=1)
+        with self._lock:
+            if self._enabled and self._drawn:
+                self._clear()
         if summary:
             self._stream.write(summary + "\n")
         self._stream.flush()
+
+    def _tick_loop(self) -> None:
+        while not self._stop.wait(self._tick):
+            with self._lock:
+                if self._drawn:
+                    self._draw()
 
     def frame(self) -> list[str]:
         """The window as it would be drawn (status line + tail) — for tests."""

@@ -141,6 +141,15 @@ def test_unknown_command_exits_nonzero(capsys):
     assert main(["nope"]) == 2
 
 
+def test_main_returns_130_on_interrupt(monkeypatch, capsys):
+    def boom(json_out):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr("dokimos.cli._cmd_preflight", boom)
+    assert main(["preflight"]) == 130
+    assert "interrupted" in capsys.readouterr().err
+
+
 def test_preflight_renders_and_exit_code(monkeypatch, capsys):
     monkeypatch.setattr(
         "dokimos.cli.run_preflight",

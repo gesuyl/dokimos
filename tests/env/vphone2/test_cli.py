@@ -157,13 +157,17 @@ class _FakeProc:
         self.stdout = iter(stdout)
         self.stderr = iter(stderr)
 
-    def wait(self) -> int:
+    def wait(self, timeout: float | None = None) -> int:
         return self.returncode
 
 
 class _Live:
     def __init__(self) -> None:
         self.events: list[str] = []
+        self.started = False
+
+    def start(self) -> None:
+        self.started = True
 
     def feed(self, line: str) -> None:
         self.events.append(line)
@@ -188,6 +192,35 @@ def test_vm_create_stream_finishes_and_raises_on_failure(monkeypatch: pytest.Mon
     with pytest.raises(Vphone2Error):
         LaunchpadCLI(binary="vp").vm_create("Durian", live=live)
     assert live.events == ["boom", "<finish>"]  # the window is cleared even on failure
+    assert live.started  # the keep-alive ticker was started
+
+
+class _InterruptProc(_FakeProc):
+    def __init__(self) -> None:
+        super().__init__(1, [], [])
+        self.stderr = self._interrupting()
+        self.terminated = False
+
+    @staticmethod
+    def _interrupting():
+        yield "working\n"
+        raise KeyboardInterrupt
+
+    def terminate(self) -> None:
+        self.terminated = True
+
+    def kill(self) -> None:  # pragma: no cover - only if terminate is ignored
+        pass
+
+
+def test_vm_create_takes_the_child_down_on_ctrl_c(monkeypatch: pytest.MonkeyPatch) -> None:
+    proc = _InterruptProc()
+    monkeypatch.setattr("dokimos.env.vphone2.cli._popen", lambda *a, **k: proc)
+    live = _Live()
+    with pytest.raises(KeyboardInterrupt):
+        LaunchpadCLI(binary="vp").vm_create("Durian", live=live)
+    assert proc.terminated  # the child is not orphaned
+    assert live.events == ["working", "<finish>"]
 
 
 def test_non_json_is_our_bug() -> None:

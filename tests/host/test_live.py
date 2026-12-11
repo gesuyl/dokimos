@@ -1,4 +1,5 @@
 import io
+import time
 
 from dokimos.host.live import LiveLog, stage_for
 
@@ -53,6 +54,18 @@ def test_window_keeps_the_last_lines_and_tracks_the_stage(monkeypatch):
     frame = live.frame()
     assert frame[0].startswith("  ") and "cloning template" in frame[0]
     assert frame[1:] == ["line 4", "$ vphone-cli vm create Durian --template b3f8"]
+    live.finish()
+
+
+def test_keep_alive_ticker_redraws_while_the_child_is_silent(monkeypatch):
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    stream = _Tty()
+    live = LiveLog(stream, tail=1, tick=0.01)
+    live.feed("a")  # one frame from the child
+    before = len(stream.text())
+    time.sleep(0.1)  # no further feed: the ticker must keep redrawing
+    live.finish()
+    assert len(stream.text()) > before
 
 
 def test_tty_redraws_in_place_and_clears_on_finish(monkeypatch):
@@ -82,3 +95,4 @@ def test_progress_repaint_collapses_to_the_last_segment(monkeypatch):
     live = LiveLog(_Tty(), tail=3, clock=lambda: 0.0)
     live.feed("downloading 10%\rdownloading 90%")
     assert live.frame()[1] == "downloading 90%"
+    live.finish()

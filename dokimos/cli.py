@@ -433,22 +433,26 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         print(exc.code, file=sys.stderr)
         return 1
-    if args.command == "preflight":
-        return _cmd_preflight(args.json)
-    if args.command == "intake":
-        return _cmd_intake(args.ipa)
-    if args.command == "run":
-        return _cmd_run(args)
-    if args.command == "decrypt":
-        return _cmd_decrypt(args)
-    if args.command == "vm":
-        if args.vm_command == "status":
-            return _cmd_vm_status(args.name)
-        if args.vm_command == "setup":
-            return _cmd_vm_setup(args)
-        return _cmd_vm_create(args)
-    if args.command == "coverage":
-        return _cmd_coverage()
-    if args.command == "mcp":
-        return _cmd_mcp()
+    try:
+        if args.command == "preflight":
+            return _cmd_preflight(args.json)
+        if args.command == "intake":
+            return _cmd_intake(args.ipa)
+        if args.command == "run":
+            return _cmd_run(args)
+        if args.command == "decrypt":
+            return _cmd_decrypt(args)
+        if args.command == "vm":
+            if args.vm_command == "status":
+                return _cmd_vm_status(args.name)
+            if args.vm_command == "setup":
+                return _cmd_vm_setup(args)
+            return _cmd_vm_create(args)
+        if args.command == "coverage":
+            return _cmd_coverage()
+        if args.command == "mcp":
+            return _cmd_mcp()
+    except KeyboardInterrupt:
+        print("\nABORTED: interrupted", file=sys.stderr)
+        return 130
     return 0  # pragma: no cover - argparse enforces required subcommands

@@ -224,11 +224,23 @@ class LaunchpadCLI:
 
         reader = threading.Thread(target=drain, daemon=True)
         reader.start()
+        start = getattr(live, "start", None)  # keep the window alive while the child is quiet
+        if start is not None:
+            start()
         try:
             if proc.stderr is not None:
                 for line in proc.stderr:
                     live.feed(line.rstrip("\n"))
             proc.wait()
+        except KeyboardInterrupt:
+            # Ctrl-C must take the child with it; otherwise the launchpad keeps
+            # building in the background with nothing to report to.
+            proc.terminate()
+            try:
+                proc.wait(timeout=10)
+            except Exception:  # noqa: BLE001 — escalate to a hard kill
+                proc.kill()
+            raise
         finally:
             reader.join(timeout=10)
             live.finish()
