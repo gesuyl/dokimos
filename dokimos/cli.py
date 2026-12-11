@@ -92,6 +92,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_vm_create.add_argument(
         "--recreate", action="store_true", help="stop and delete an existing machine first"
     )
+    p_vm_setup = vm_sub.add_parser(
+        "setup",
+        help="Provision the host only (app + Host Setup + Core Bundle); no machine.",
+    )
+    p_vm_setup.add_argument("--bundle", help="Core Bundle version (default: bundle_version_pin)")
     sub.add_parser(
         "coverage",
         help="Print the MASTG coverage matrix (registry refs + overlay) to stdout",
@@ -283,6 +288,33 @@ def _cmd_vm_status(name: str | None) -> int:
     return 0 if ready else 1
 
 
+def _cmd_vm_setup(args: argparse.Namespace) -> int:
+    """Tiers 1 + 2 only: install the app, open it for Host Setup, pin the bundle.
+
+    The same code path `vm create` runs first, stopped before a machine exists.
+    """
+    from dokimos.env.vphone2.provision import provision_host
+
+    cfg = load_config()
+    bundle = args.bundle or cfg.bundle_version_pin
+    styler = Styler(use_colour())
+    report = provision_host(
+        bundle_version=bundle,
+        repo=cfg.launchpad_repo,
+        version=cfg.launchpad_version,
+        asset=cfg.launchpad_asset_url,
+    )
+    _render_provision(report, styler=styler)
+    blocker = report.first_blocker
+    if blocker is not None:
+        print(f"provisioning blocked at {blocker.tier}", file=sys.stderr)
+        return 1
+    print()
+    print(styler.bold("host is ready"))
+    print(styler.dim("  next: dokimos vm create <name>   (then: dokimos vm status)"))
+    return 0
+
+
 def _cmd_vm_create(args: argparse.Namespace) -> int:
     from dokimos.env.vphone2 import LaunchpadCLI
     from dokimos.env.vphone2.errors import Vphone2Error
@@ -371,6 +403,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "vm":
         if args.vm_command == "status":
             return _cmd_vm_status(args.name)
+        if args.vm_command == "setup":
+            return _cmd_vm_setup(args)
         return _cmd_vm_create(args)
     if args.command == "coverage":
         return _cmd_coverage()

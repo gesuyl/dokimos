@@ -44,6 +44,49 @@ def test_vm_create_parses_its_options():
     assert args.name == "Durian" and args.bundle == "2.19.0" and args.recreate
 
 
+def test_vm_exposes_status_setup_and_create():
+    top = next(a for a in build_parser()._actions if getattr(a, "dest", None) == "command")
+    vm = top.choices["vm"]
+    sub = next(a for a in vm._actions if getattr(a, "dest", None) == "vm_command")
+    assert set(sub.choices) == {"status", "setup", "create"}
+
+
+def test_vm_setup_provisions_without_a_machine(monkeypatch, capsys):
+    from dokimos.env.vphone2.provision import ProvisionReport, TierOutcome
+
+    seen: dict = {}
+    monkeypatch.setattr(
+        "dokimos.env.vphone2.provision.provision_host",
+        lambda **kw: (
+            seen.update(kw)
+            or ProvisionReport(
+                (
+                    TierOutcome("launchpad-app", True, "vphone-launchpad at /x"),
+                    TierOutcome("host-setup", True, "host ready; helper ready (22)"),
+                    TierOutcome("bundle", True, "bundle 2.19.0 is installed and default"),
+                )
+            )
+        ),
+    )
+    assert main(["vm", "setup", "--bundle", "2.19.0"]) == 0
+    assert seen["bundle_version"] == "2.19.0"
+    out = capsys.readouterr().out
+    assert "host setup" in out and "host is ready" in out
+
+
+def test_vm_setup_stops_when_host_setup_is_blocked(monkeypatch, capsys):
+    from dokimos.env.vphone2.provision import ProvisionReport, TierOutcome
+
+    monkeypatch.setattr(
+        "dokimos.env.vphone2.provision.provision_host",
+        lambda **kw: ProvisionReport(
+            (TierOutcome("host-setup", False, "Host Setup incomplete", "open vphone-launchpad"),)
+        ),
+    )
+    assert main(["vm", "setup"]) == 1
+    assert "blocked at host-setup" in capsys.readouterr().err
+
+
 def test_vm_status_reports_and_exits_nonzero_when_blocked(monkeypatch, capsys):
     from dokimos.env.vphone2.provision import ProvisionReport, TierOutcome
 

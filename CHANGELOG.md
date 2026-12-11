@@ -12,6 +12,9 @@ the road to 1.0; the parenthesised hash is that version's commit (its tag).
   and polling `status`; **tier 2** installs, verifies and pins the Core Bundle.
   Each tier is verified or returns the exact fix; `vm create` is idempotent.
   Only SIP/Research Guests (Recovery) and Host Setup's admin prompt stay manual.
+- `dokimos vm setup`: run the host tiers only (app + Host Setup + Core Bundle,
+  no machine) — the way to trigger Host Setup's admin prompt on its own, or to
+  hand a provisioned host over, before `dokimos vm create`.
 - The preflight Local Network Privacy advisory no longer degrades the host on the
   normal path. Dokimos never dials the guest unless Frida deep mode is on (the
   control plane is a UNIX socket and the proxy capture is guest→host), so the

@@ -47,8 +47,14 @@ Launchpad UI as much as the tooling allows:
 
 ```sh
 uv run dokimos vm status          # what's ready, and what's next
+uv run dokimos vm setup           # host only: app → Host Setup → Core Bundle
 uv run dokimos vm create          # app → Host Setup → Core Bundle → create → boot
 ```
+
+`dokimos vm setup` provisions the host without creating a machine: it installs
+the app, opens it for the one-time **Host Setup**, and pins the Core Bundle.
+Use it to finish Host Setup (or hand a host to someone) without committing to a
+machine; `dokimos vm create` runs the same tiers and then creates + boots.
 
 `dokimos vm create` downloads and installs `vphone-launchpad.app` from the pinned
 release when it is missing, walks you through the one-time **Host Setup**
