@@ -27,6 +27,14 @@ from dokimos.env.vphone2.install import (
 )
 from dokimos.env.vphone2.machine import Machine, machine_dir, machines_root, socket_path
 from dokimos.env.vphone2.net import configure_guest_proxy, install_ca, prepare_guest_network
+from dokimos.env.vphone2.provision import (
+    ProvisionReport,
+    TierOutcome,
+    ensure_bundle,
+    ensure_host_setup,
+    ensure_launchpad_app,
+    provision_host,
+)
 from dokimos.env.vphone2.rpc import Rpc, VphonedRPC
 from dokimos.env.vphone2.session import (
     Element,
@@ -59,8 +67,10 @@ __all__ = [
     "LaunchpadStatus",
     "Machine",
     "Plane",
+    "ProvisionReport",
     "Rpc",
     "StepResult",
+    "TierOutcome",
     "TransportError",
     "Vphone2Error",
     "VphoneDrive",
@@ -68,6 +78,9 @@ __all__ = [
     "VphonedRPC",
     "classify_code",
     "configure_guest_proxy",
+    "ensure_bundle",
+    "ensure_host_setup",
+    "ensure_launchpad_app",
     "find_launchpad_cli",
     "flush_preferences",
     "install_app",
@@ -81,6 +94,7 @@ __all__ = [
     "net",
     "parse_element",
     "prepare_guest_network",
+    "provision_host",
     "read_bytes",
     "sign_ipa",
     "snapshot",

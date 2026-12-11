@@ -3,6 +3,16 @@
 Notable changes. Entries below v1.0.0 were reconstructed from the git history on
 the road to 1.0; the parenthesised hash is that version's commit (its tag).
 
+## Unreleased
+
+- `dokimos vm create` / `dokimos vm status`: provision the vphone 2.x host in
+  the tiers the Launchpad CLI allows — **tier 1** installs `vphone-launchpad.app`
+  from the pinned release (`Lakr233/vphone-cli` 2.19.0) and drives the one-time
+  Host Setup (Developer Tools access + the SMJobBless helper) by opening the app
+  and polling `status`; **tier 2** installs, verifies and pins the Core Bundle.
+  Each tier is verified or returns the exact fix; `vm create` is idempotent.
+  Only SIP/Research Guests (Recovery) and Host Setup's admin prompt stay manual.
+
 ## v1.0.0 — 2026-12-10
 
 Re-based guest control on **vphone 2.x** (`VPhone.bundle` + `vphoned` +

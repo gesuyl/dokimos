@@ -107,8 +107,15 @@ def _drive_steps(drive_data: dict) -> tuple[DriveStep, ...]:
 @dataclass(frozen=True)
 class DokimosConfig:
     golden_name: str = "dokimos-golden"
-    # The vphone 2.x Core Bundle version preflight pins against.
+    # The vphone 2.x Core Bundle version preflight pins against (and that
+    # `dokimos vm create` installs, verifies and sets as default).
     bundle_version_pin: str | None = "2.19.0"
+    # The pinned vphone-launchpad app release `dokimos vm create` installs when
+    # the app is absent. The asset is `<repo> .../download/<version>/
+    # vphone-launchpad-<version>-notarized.zip`.
+    launchpad_repo: str = "Lakr233/vphone-cli"
+    launchpad_version: str = "2.19.0"
+    launchpad_asset_url: str | None = None
     # Opt-in Frida deep mode: in-app hooks for plaintext request capture and
     # keychain writes (and pinning bypass). Needs frida_server to point at a
     # frida-server binary for the guest's architecture.

@@ -40,6 +40,28 @@ unsupported.
 Run `uv run dokimos preflight` first — it checks Launchpad readiness, the Core
 Bundle pin, SIP, and Research Guests.
 
+## Provision a VM
+
+From a fresh host, one command stands a machine up and keeps you out of the
+Launchpad UI as much as the tooling allows:
+
+```sh
+uv run dokimos vm status          # what's ready, and what's next
+uv run dokimos vm create          # app → Host Setup → Core Bundle → create → boot
+```
+
+`dokimos vm create` downloads and installs `vphone-launchpad.app` from the pinned
+release when it is missing, walks you through the one-time **Host Setup**
+(Developer Tools access + the privileged helper) by opening the app and waiting,
+then installs, verifies and pins the Core Bundle, creates the machine
+(`download → patch → DFU restore → CFW → first boot`, in the foreground with
+progress), and boots it.
+
+Only two things are yours to do: **SIP + Research Guests** (a Recovery-OS
+setting) and Host Setup's admin prompt. `dokimos vm status` names whichever is
+unmet and the exact fix. `dokimos vm create` is idempotent — on a provisioned
+host it reports each tier ready and touches nothing.
+
 ## Run with a VM
 
 ```sh

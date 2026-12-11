@@ -34,8 +34,55 @@ def test_version_flag_reports_package_version(capsys):
 
 def test_parser_exposes_the_2x_surface_only():
     names = _subcommands()
-    assert {"preflight", "intake", "run", "decrypt", "coverage", "mcp"} <= names
+    assert {"preflight", "intake", "run", "decrypt", "coverage", "mcp", "vm"} <= names
     assert {"env", "install", "attach"}.isdisjoint(names), "1.x commands retired"
+
+
+def test_vm_create_parses_its_options():
+    args = build_parser().parse_args(["vm", "create", "Durian", "--bundle", "2.19.0", "--recreate"])
+    assert args.command == "vm" and args.vm_command == "create"
+    assert args.name == "Durian" and args.bundle == "2.19.0" and args.recreate
+
+
+def test_vm_status_reports_and_exits_nonzero_when_blocked(monkeypatch, capsys):
+    from dokimos.env.vphone2.provision import ProvisionReport, TierOutcome
+
+    monkeypatch.setattr(
+        "dokimos.cli.run_preflight",
+        lambda **kw: PreflightReport((CheckResult("arch", "pass", "arm64"),)),
+    )
+    monkeypatch.setattr(
+        "dokimos.env.vphone2.provision.host_status",
+        lambda **kw: ProvisionReport(
+            (
+                TierOutcome(
+                    "launchpad-app", False, "vphone-launchpad is not installed", "install it"
+                ),
+            )
+        ),
+    )
+
+    class _Cli:
+        def machine(self, name):
+            return None
+
+    monkeypatch.setattr("dokimos.env.vphone2.LaunchpadCLI", lambda: _Cli())
+    assert main(["vm", "status", "Durian"]) == 1
+    out = capsys.readouterr().out
+    assert "launchpad-app" in out and "not installed" in out
+
+
+def test_vm_create_stops_when_provisioning_is_blocked(monkeypatch, capsys):
+    from dokimos.env.vphone2.provision import ProvisionReport, TierOutcome
+
+    monkeypatch.setattr(
+        "dokimos.env.vphone2.provision.provision_host",
+        lambda **kw: ProvisionReport(
+            (TierOutcome("host-setup", False, "Host Setup incomplete", "open it"),)
+        ),
+    )
+    assert main(["vm", "create", "Durian"]) == 1
+    assert "blocked at host-setup" in capsys.readouterr().err
 
 
 def test_unknown_command_exits_nonzero(capsys):

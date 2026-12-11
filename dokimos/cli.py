@@ -8,6 +8,7 @@ SSH-based `install`/`attach` commands retired with the 1.x stack.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import sys
 from dataclasses import asdict
@@ -73,6 +74,22 @@ def build_parser() -> argparse.ArgumentParser:
     p_decrypt.add_argument("--vm", help="the vphone 2.x machine")
     p_decrypt.add_argument("--bundle", required=True, help="bundle id of the installed app")
     p_decrypt.add_argument("-o", "--out", required=True, type=Path, help="output binary path")
+    p_vm = sub.add_parser("vm", help="Provision and manage the vphone 2.x machine.")
+    vm_sub = p_vm.add_subparsers(dest="vm_command", required=True)
+    p_vm_status = vm_sub.add_parser(
+        "status", help="Report provisioning readiness (app, Host Setup, bundle, machine)."
+    )
+    p_vm_status.add_argument("name", nargs="?", help="a machine to report on")
+    p_vm_create = vm_sub.add_parser(
+        "create", help="Provision the host (app + bundle) and create + boot a machine."
+    )
+    p_vm_create.add_argument("name", nargs="?", help="machine name (default: golden_name)")
+    p_vm_create.add_argument("--device", help="device model (default: config device)")
+    p_vm_create.add_argument("--bundle", help="Core Bundle version (default: bundle_version_pin)")
+    p_vm_create.add_argument("--preset", help="a Launchpad preset name or preset plist path")
+    p_vm_create.add_argument(
+        "--recreate", action="store_true", help="stop and delete an existing machine first"
+    )
     sub.add_parser(
         "coverage",
         help="Print the MASTG coverage matrix (registry refs + overlay) to stdout",
@@ -190,6 +207,104 @@ def _cmd_mcp() -> int:
     return 0
 
 
+def _render_provision(report: object) -> None:
+    for outcome in report.outcomes:  # type: ignore[attr-defined]
+        print(f"  [{'ok' if outcome.ok else 'BLOCKED':>7}] {outcome.tier}: {outcome.detail}")
+        if outcome.remediation:
+            print(f"            fix: {outcome.remediation}")
+
+
+def _cmd_vm_status(name: str | None) -> int:
+    from dokimos.env.vphone2 import LaunchpadCLI
+    from dokimos.env.vphone2.provision import host_status
+
+    cfg = load_config()
+    machine_name = name or cfg.golden_name
+    preflight = run_preflight(
+        runner=LocalCommandRunner(), expected_bundle_version=cfg.bundle_version_pin
+    )
+    host = "ok" if preflight.verdict != "blocked" else "BLOCKED"
+    print("vphone 2.x provisioning status")
+    print(f"  [{host:>7}] host: {preflight.verdict}")
+    for result in preflight.results:
+        if result.status != "pass":
+            print(f"            {result.name}: {result.detail}")
+            if result.remediation:
+                print(f"            fix: {result.remediation}")
+
+    report = host_status(bundle_version=cfg.bundle_version_pin)
+    _render_provision(report)
+
+    machine = None
+    with contextlib.suppress(Exception):
+        machine = LaunchpadCLI().machine(machine_name)
+    if machine is None:
+        print(f"  [BLOCKED] machine: {machine_name} does not exist")
+        print(f"            fix: `dokimos vm create {machine_name}`")
+    else:
+        state = "running" if machine.running else machine.state
+        print(f"  [     ok] machine: {machine_name} ({state})")
+
+    ready = preflight.verdict != "blocked" and report.ok and machine is not None
+    return 0 if ready else 1
+
+
+def _cmd_vm_create(args: argparse.Namespace) -> int:
+    from dokimos.env.vphone2 import LaunchpadCLI
+    from dokimos.env.vphone2.errors import Vphone2Error
+    from dokimos.env.vphone2.provision import provision_host
+
+    cfg = load_config()
+    name = args.name or cfg.golden_name
+    bundle = args.bundle or cfg.bundle_version_pin
+    print("provisioning the vphone 2.x host (tier 1: app + Host Setup, tier 2: Core Bundle)")
+    report = provision_host(
+        bundle_version=bundle,
+        repo=cfg.launchpad_repo,
+        version=cfg.launchpad_version,
+        asset=cfg.launchpad_asset_url,
+    )
+    _render_provision(report)
+    blocker = report.first_blocker
+    if blocker is not None:
+        print(f"provisioning blocked at {blocker.tier}", file=sys.stderr)
+        return 1
+
+    cli = LaunchpadCLI()
+    try:
+        existing = cli.machine(name)
+    except Vphone2Error as exc:
+        print(f"ABORTED: {exc}", file=sys.stderr)
+        return 1
+    if existing is not None and args.recreate:
+        print(f"recreating machine {name}")
+        cli.vm_stop(name)
+        cli.vm_delete(name)
+        existing = None
+    if existing is None:
+        print(f"creating machine {name} (download -> patch -> DFU restore -> CFW -> first boot)")
+        cli.vm_create(
+            name,
+            iphone_source=cfg.iphone_source,
+            cloudos_source=cfg.cloudos_source,
+            device=args.device or cfg.device,
+            preset=args.preset,
+        )
+        existing = cli.machine(name)
+    if existing is None:
+        print(
+            f"machine {name} was not created; read `vphone-launchpad-cli vm log {name}`",
+            file=sys.stderr,
+        )
+        return 1
+    if not existing.running:
+        print(f"booting machine {name} (waiting for vphoned)")
+        cli.vm_start(name, wait=True, timeout=300)
+    print(f"machine {name} is ready")
+    print(f"  next: dokimos run --vm {name} app.ipa")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     try:
@@ -212,6 +327,10 @@ def main(argv: list[str] | None = None) -> int:
         return _cmd_run(args)
     if args.command == "decrypt":
         return _cmd_decrypt(args)
+    if args.command == "vm":
+        if args.vm_command == "status":
+            return _cmd_vm_status(args.name)
+        return _cmd_vm_create(args)
     if args.command == "coverage":
         return _cmd_coverage()
     if args.command == "mcp":

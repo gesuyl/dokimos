@@ -58,6 +58,7 @@ class LaunchpadStatus:
     machines: int
     running: int
     libraries: tuple[str, ...]
+    developer_tools: bool = False
 
     @property
     def helper_ready(self) -> bool:
@@ -66,6 +67,22 @@ class LaunchpadStatus:
     @property
     def ready(self) -> bool:
         return self.host_ready and self.bundle_ready and self.helper_ready
+
+    @property
+    def host_gap(self) -> str | None:
+        """The exact unmet Host Setup item, or None when the host is ready.
+
+        Host Setup is two things (per the app's own strings): Developer Tools
+        access, and the privileged helper. Naming which one is missing turns a
+        generic "not ready" into a one-line fix.
+        """
+        if not self.developer_tools:
+            return "Developer Tools access"
+        if not self.helper_ready:
+            return f"the privileged helper (helper={self.helper or 'missing'})"
+        if not self.host_ready:
+            return "Host Setup"
+        return None
 
 
 class LaunchpadCLI:
@@ -98,6 +115,7 @@ class LaunchpadCLI:
             machines=int(data.get("machines", 0)),
             running=int(data.get("running", 0)),
             libraries=tuple(str(x) for x in data.get("libraries", [])),
+            developer_tools=bool(data.get("developerTools", False)),
         )
 
     def vm_list(self) -> list[Machine]:
@@ -155,7 +173,7 @@ class LaunchpadCLI:
         no_wait: bool = False,
     ) -> None:
         """Create a machine in the foreground (the app owns the pipeline)."""
-        args = [self._binary, "vm", "create", name]
+        args = ["vm", "create", name]
         if iphone_source:
             args += ["--iphone-source", iphone_source]
         if cloudos_source:
@@ -168,15 +186,58 @@ class LaunchpadCLI:
             args.append("--no-template")
         if no_wait:
             args.append("--no-wait")
-        proc = _run_foreground(args, check=False)
-        if getattr(proc, "returncode", 0) != 0:
-            raise Vphone2Error(
-                f"vm create {name} exited {proc.returncode}",
-                diagnosis=(
-                    "The create pipeline (prepare, patch, restore, CFW, first boot) "
-                    "failed. Read `vm log <name> --kind create|dfu|patch`."
-                ),
-            )
+        self._foreground(
+            args,
+            what=f"vm create {name}",
+            diagnosis=(
+                "The create pipeline (prepare, patch, restore, CFW, first boot) "
+                "failed. Read `vm log <name> --kind create|dfu|patch`."
+            ),
+        )
+
+    # -- bundles ---------------------------------------------------------
+
+    def bundle_versions(self) -> set[str]:
+        """Installed Core Bundle versions, tolerating the shapes ``bundle list``
+        may use (a list of objects with a version field, or of bare strings)."""
+        data = self._json(self._run(["bundle", "list"], timeout=self._timeout * 4))
+        if isinstance(data, dict):
+            data = data.get("bundles", [])
+        versions: set[str] = set()
+        for item in data if isinstance(data, list) else []:
+            if isinstance(item, str):
+                versions.add(item)
+            elif isinstance(item, dict):
+                for key in ("version", "name", "id"):
+                    value = item.get(key)
+                    if isinstance(value, str) and value:
+                        versions.add(value)
+                        break
+        return versions
+
+    def bundle_install_release(self, version: str) -> None:
+        """Download and install a Core Bundle release (may prompt via the helper)."""
+        self._foreground(
+            ["bundle", "install-release", version],
+            what=f"bundle install-release {version}",
+            diagnosis="the download or the privileged install failed; see the output above",
+        )
+
+    def bundle_verify(self, version: str) -> None:
+        """Add the execution-policy exception and run the host preflight for a bundle."""
+        self._foreground(
+            ["bundle", "verify", version],
+            what=f"bundle verify {version}",
+            diagnosis="the bundle's host checks failed; see the output above",
+        )
+
+    def bundle_set_default(self, version: str) -> None:
+        """Make an installed Core Bundle the default (the pin), and check it."""
+        self._foreground(
+            ["bundle", "set-default", version],
+            what=f"bundle set-default {version}",
+            diagnosis="the bundle is not installed, or its checks failed",
+        )
 
     def vm_launch_args(self, name: str, *, headless: bool = False) -> list[str]:
         """``vm launch`` argv for a caller that detaches it itself (e.g. to add
@@ -236,6 +297,13 @@ class LaunchpadCLI:
 
     def _run(self, args: Sequence[str], timeout: float | None = None) -> CommandResult:
         return self._runner.run([self._binary, *args], timeout=timeout or self._timeout)
+
+    def _foreground(self, args: Sequence[str], *, what: str, diagnosis: str) -> None:
+        """Run a command that belongs to the app's window (it may prompt for
+        admin or stream a long download), so its output is not captured."""
+        proc = _run_foreground([self._binary, *args], check=False)
+        if getattr(proc, "returncode", 0) != 0:
+            raise Vphone2Error(f"{what} exited {proc.returncode}", diagnosis=diagnosis)
 
     def _json(self, res: CommandResult) -> Any:
         if res.returncode != 0:

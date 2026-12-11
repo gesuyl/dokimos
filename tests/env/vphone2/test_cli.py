@@ -108,6 +108,49 @@ def test_vm_start_parses_machine() -> None:
     assert "--wait" in runner.calls[0]
 
 
+def test_vm_create_builds_its_argv_and_runs_foreground(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[list[str]] = []
+
+    class _Proc:
+        returncode = 0
+
+    monkeypatch.setattr(
+        "dokimos.env.vphone2.cli._run_foreground",
+        lambda args, **kw: calls.append(list(args)) or _Proc(),
+    )
+    LaunchpadCLI(binary="vp").vm_create(
+        "Durian",
+        iphone_source="ipsw",
+        cloudos_source="cloud",
+        device="iPhone17,3",
+        preset="minimal",
+    )
+    assert calls[0] == [
+        "vp",
+        "vm",
+        "create",
+        "Durian",
+        "--iphone-source",
+        "ipsw",
+        "--cloudos-source",
+        "cloud",
+        "--device",
+        "iPhone17,3",
+        "--preset",
+        "minimal",
+    ]
+
+
+def test_vm_create_failure_raises(monkeypatch: pytest.MonkeyPatch) -> None:
+    class _Proc:
+        returncode = 2
+
+    monkeypatch.setattr("dokimos.env.vphone2.cli._run_foreground", lambda args, **kw: _Proc())
+    with pytest.raises(Vphone2Error) as excinfo:
+        LaunchpadCLI(binary="vp").vm_create("Durian")
+    assert "vm create Durian" in str(excinfo.value)
+
+
 def test_non_json_is_our_bug() -> None:
     cli = LaunchpadCLI(FakeRunner([ok("not json")]), binary="vp")
     with pytest.raises(Vphone2Error) as excinfo:
