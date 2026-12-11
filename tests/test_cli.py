@@ -124,6 +124,64 @@ def test_vm_status_reports_and_exits_nonzero_when_blocked(monkeypatch, capsys):
     assert "launchpad app" in out and "not installed" in out
 
 
+def test_vm_status_verifies_the_bundle_by_default(monkeypatch, capsys):
+    from dokimos.env.vphone2.provision import ProvisionReport, TierOutcome
+
+    monkeypatch.setattr(
+        "dokimos.cli.run_preflight",
+        lambda **kw: PreflightReport((CheckResult("arch", "pass", "arm64"),)),
+    )
+    monkeypatch.setattr(
+        "dokimos.env.vphone2.provision.host_status",
+        lambda **kw: ProvisionReport(
+            (
+                TierOutcome("launchpad-app", True, "ok"),
+                TierOutcome("host-setup", True, "host ready; helper ready (22)"),
+                TierOutcome("bundle", True, "bundle 2.19.0 is installed and default"),
+            )
+        ),
+    )
+    verified: list[str] = []
+
+    class _Cli:
+        def machine(self, name):
+            return None
+
+        def bundle_verify(self, version):
+            verified.append(version)
+            return {"preflight": "passed"}
+
+    monkeypatch.setattr("dokimos.env.vphone2.LaunchpadCLI", lambda: _Cli())
+    assert main(["vm", "status", "Durian"]) == 1  # machine missing
+    assert verified == ["2.19.0"]  # bundle verify re-armed the allowlist
+    assert "host verify" in capsys.readouterr().out
+
+
+def test_vm_status_no_verify_is_read_only(monkeypatch, capsys):
+    from dokimos.env.vphone2.provision import ProvisionReport, TierOutcome
+
+    monkeypatch.setattr(
+        "dokimos.cli.run_preflight",
+        lambda **kw: PreflightReport((CheckResult("arch", "pass", "arm64"),)),
+    )
+    monkeypatch.setattr(
+        "dokimos.env.vphone2.provision.host_status",
+        lambda **kw: ProvisionReport((TierOutcome("launchpad-app", True, "ok"),)),
+    )
+    calls: list[str] = []
+
+    class _Cli:
+        def machine(self, name):
+            return None
+
+        def bundle_verify(self, version):  # pragma: no cover - must not run
+            calls.append(version)
+
+    monkeypatch.setattr("dokimos.env.vphone2.LaunchpadCLI", lambda: _Cli())
+    main(["vm", "status", "Durian", "--no-verify"])
+    assert calls == []
+
+
 def test_vm_create_stops_when_provisioning_is_blocked(monkeypatch, capsys):
     from dokimos.env.vphone2.provision import ProvisionReport, TierOutcome
 

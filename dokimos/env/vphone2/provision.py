@@ -208,16 +208,18 @@ def ensure_host_setup(
 
 
 def ensure_bundle(cli: LaunchpadCLI, version: str) -> TierOutcome:
-    """Install the pinned Core Bundle if absent, verify it, and make it the default.
+    """Install the pinned Core Bundle if absent, then verify and default it.
 
-    Idempotent: an already-installed bundle that is *the default* is left alone,
-    so a re-run never re-downloads or re-prompts for the privileged verify.
+    ``bundle verify`` runs **every** time, not only after an install: it adds the
+    execution-policy exception and re-arms the ``vphone-vm`` AMFI allowlist. That
+    allowlist is an in-memory patch to ``amfid`` (the escalator changes one byte
+    in its heap) and is lost when ``amfid`` restarts — a reboot, or an app
+    reinstall. So a bundle that is already installed *and* the default can still
+    be blocked by AMFI ("AMFI blocked vphone-vm") until it is re-verified, which
+    is why this cannot be skipped on the installed-and-default fast path.
     """
     try:
-        installed = cli.bundle_versions()
-        if version in installed and cli.status().default_bundle == version:
-            return TierOutcome("bundle", True, f"bundle {version} is installed and default")
-        if version not in installed:
+        if version not in cli.bundle_versions():
             cli.bundle_install_release(version)
         cli.bundle_verify(version)
         cli.bundle_set_default(version)

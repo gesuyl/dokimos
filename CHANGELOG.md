@@ -18,6 +18,12 @@ the road to 1.0; the parenthesised hash is that version's commit (its tag).
 - Missing-Launchpad guidance: `vm status`/`preflight` point at `dokimos vm
   setup`, and `run --vm` / `decrypt` abort with "vphone-launchpad is not
   installed; run `dokimos vm setup`" instead of a bare `FileNotFoundError`.
+- `vm setup`/`vm create` now run `bundle verify` **every** time, not only after
+  an install. That step re-arms the `vphone-vm` AMFI allowlist — an in-memory
+  amfid patch lost on reboot or an app reinstall — so a bundle that is installed
+  and default can no longer leave a create blocked with "AMFI blocked
+  vphone-vm". `vm status` verifies too and reports a `host verify` row;
+  `--no-verify` keeps it read-only.
 - `dokimos vm create` renders the long create pipeline as a BuildKit-style live
   window (a stage line + the last few log lines in a muted grey, redrawn in
   place) instead of flooding the terminal. `--verbose` streams the raw log,

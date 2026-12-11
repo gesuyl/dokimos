@@ -71,6 +71,11 @@ setting) and Host Setup's admin prompt. `dokimos vm status` names whichever is
 unmet and the exact fix. `dokimos vm create` is idempotent — on a provisioned
 host it reports each tier ready and touches nothing.
 
+`vm create` (and `vm setup`) always run `bundle verify`, which re-arms the
+`vphone-vm` AMFI allowlist; that allowlist is an in-memory patch lost on reboot
+or an app reinstall, so it is re-applied rather than assumed. `vm status` runs it
+too (shown as a `host verify` row); `--no-verify` keeps `vm status` read-only.
+
 ## Run with a VM
 
 ```sh

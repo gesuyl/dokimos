@@ -276,13 +276,19 @@ class LaunchpadCLI:
             diagnosis="the download or the privileged install failed; see the output above",
         )
 
-    def bundle_verify(self, version: str) -> None:
-        """Add the execution-policy exception and run the host preflight for a bundle."""
-        self._foreground(
-            ["bundle", "verify", version],
-            what=f"bundle verify {version}",
-            diagnosis="the bundle's host checks failed; see the output above",
-        )
+    def bundle_verify(self, version: str) -> dict[str, Any]:
+        """Add the execution-policy exception, re-arm the VM allowlist, and run
+        the host preflight. Returns the result (``preflight``, ``cdhashes``…).
+
+        This is the operation that patches ``amfid`` to consult the ``vphone-vm``
+        allowlist, so it is what makes a VM actually launch; it is cheap and
+        idempotent, so callers run it rather than cache "the bundle is default".
+        """
+        try:
+            result: dict[str, Any] = self._json(self._run(["bundle", "verify", version]))
+        except Vphone2Error as exc:
+            raise Vphone2Error(f"bundle verify {version} failed", diagnosis=exc.diagnosis) from exc
+        return result
 
     def bundle_set_default(self, version: str) -> None:
         """Make an installed Core Bundle the default (the pin), and check it."""

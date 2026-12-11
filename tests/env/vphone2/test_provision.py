@@ -182,15 +182,11 @@ def test_ensure_bundle_installs_verifies_and_pins(tmp_path: Path) -> None:
     assert session.defaulted == ["2.19.0"]
 
 
-def test_ensure_bundle_installed_and_default_is_a_noop() -> None:
+def test_ensure_bundle_installed_and_default_still_verifies() -> None:
+    # Regression: `bundle verify` re-arms the in-memory AMFI allowlist, which is
+    # lost when amfid restarts, so an installed+default bundle must still verify
+    # (skipping it let a create be blocked by AMFI on an otherwise "ready" host).
     session = _Session([_status()], versions={"2.19.0"})
-    outcome = ensure_bundle(session, "2.19.0")  # type: ignore[arg-type]
-    assert outcome.ok
-    assert session.installed == [] and session.verified == [] and session.defaulted == []
-
-
-def test_ensure_bundle_installed_but_not_default_verifies_and_pins() -> None:
-    session = _Session([_status(default_bundle="2.18.0")], versions={"2.19.0"})
     outcome = ensure_bundle(session, "2.19.0")  # type: ignore[arg-type]
     assert outcome.ok
     assert session.installed == []  # no re-download
@@ -287,7 +283,7 @@ def test_bundle_versions_tolerates_objects_and_strings() -> None:
     assert runner.calls[0] == ["vp", "bundle", "list"]
 
 
-def test_bundle_commands_run_foreground(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_bundle_install_and_set_default_run_foreground(monkeypatch: pytest.MonkeyPatch) -> None:
     calls: list[list[str]] = []
 
     class _Proc:
@@ -299,20 +295,24 @@ def test_bundle_commands_run_foreground(monkeypatch: pytest.MonkeyPatch) -> None
     )
     cli = LaunchpadCLI(binary="vp")
     cli.bundle_install_release("2.19.0")
-    cli.bundle_verify("2.19.0")
     cli.bundle_set_default("2.19.0")
     assert calls == [
         ["vp", "bundle", "install-release", "2.19.0"],
-        ["vp", "bundle", "verify", "2.19.0"],
         ["vp", "bundle", "set-default", "2.19.0"],
     ]
 
 
-def test_bundle_command_failure_raises(monkeypatch: pytest.MonkeyPatch) -> None:
-    class _Proc:
-        returncode = 1
+def test_bundle_verify_captures_and_returns_the_result() -> None:
+    # `bundle verify` re-arms the AMFI allowlist and reports the host preflight;
+    # callers need that result without it being dumped onto the terminal.
+    runner = FakeRunner([ok(json.dumps({"preflight": "passed", "cdhashes": {"vphone-vm": "x"}}))])
+    cli = LaunchpadCLI(runner, binary="vp")
+    assert cli.bundle_verify("2.19.0")["preflight"] == "passed"
+    assert runner.calls[0] == ["vp", "bundle", "verify", "2.19.0"]
 
-    monkeypatch.setattr("dokimos.env.vphone2.cli._run_foreground", lambda args, **kw: _Proc())
+
+def test_bundle_verify_failure_raises() -> None:
+    runner = FakeRunner([ok("", stderr="host checks failed", returncode=1)])
     with pytest.raises(Vphone2Error) as excinfo:
-        LaunchpadCLI(binary="vp").bundle_verify("2.19.0")
+        LaunchpadCLI(runner, binary="vp").bundle_verify("2.19.0")
     assert "bundle verify 2.19.0" in str(excinfo.value)

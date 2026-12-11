@@ -83,6 +83,12 @@ def build_parser() -> argparse.ArgumentParser:
         "status", help="Report provisioning readiness (app, Host Setup, bundle, machine)."
     )
     p_vm_status.add_argument("name", nargs="?", help="a machine to report on")
+    p_vm_status.add_argument(
+        "--no-verify",
+        dest="verify",
+        action="store_false",
+        help="read-only: skip `bundle verify` (which re-arms the VM AMFI allowlist)",
+    )
     p_vm_create = vm_sub.add_parser(
         "create", help="Provision the host (app + bundle) and create + boot a machine."
     )
@@ -271,8 +277,9 @@ def _create_summary(raw: str) -> str | None:
     return " · ".join(parts) or None
 
 
-def _cmd_vm_status(name: str | None) -> int:
+def _cmd_vm_status(name: str | None, *, verify: bool = True) -> int:
     from dokimos.env.vphone2 import LaunchpadCLI
+    from dokimos.env.vphone2.errors import Vphone2Error
     from dokimos.env.vphone2.provision import host_status
 
     cfg = load_config()
@@ -283,9 +290,27 @@ def _cmd_vm_status(name: str | None) -> int:
         frida_deep=cfg.frida_deep,
     )
     report = host_status(bundle_version=cfg.bundle_version_pin)
+    cli = LaunchpadCLI()
     machine = None
     with contextlib.suppress(Exception):
-        machine = LaunchpadCLI().machine(machine_name)
+        machine = cli.machine(machine_name)
+
+    # `bundle verify` is the only thing that can see (and re-arm) the AMFI
+    # allowlist — it patches amfid in memory, so a reboot or an app reinstall
+    # silently drops it while every other check still reads ready.
+    verify_row: tuple[Status, str, str, str | None] | None = None
+    if verify and report.ok and cfg.bundle_version_pin:
+        try:
+            verified = cli.bundle_verify(cfg.bundle_version_pin)
+            state = verified.get("preflight", "unknown") if isinstance(verified, dict) else "unknown"
+            verify_row = (
+                "pass" if state == "passed" else "fail",
+                "host verify",
+                f"bundle {cfg.bundle_version_pin} verified (preflight {state})",
+                None,
+            )
+        except Vphone2Error as exc:
+            verify_row = ("fail", "host verify", f"bundle verify failed: {exc}", None)
 
     styler = Styler(use_colour())
     rows: list[tuple[Status, str, str, str | None]] = [
@@ -296,6 +321,8 @@ def _cmd_vm_status(name: str | None) -> int:
             label = f"host · {result.name.replace('-', ' ')}"
             rows.append((result.status, label, result.detail, result.remediation))
     rows.extend(_tier_rows(report.outcomes))
+    if verify_row is not None:
+        rows.append(verify_row)
     if machine is None:
         rows.append(
             (
@@ -311,7 +338,8 @@ def _cmd_vm_status(name: str | None) -> int:
 
     _print_rows(rows, styler=styler)
 
-    ready = preflight.verdict != "blocked" and report.ok and machine is not None
+    verify_ok = verify_row is None or verify_row[0] == "pass"
+    ready = preflight.verdict != "blocked" and report.ok and machine is not None and verify_ok
     print()
     if ready:
         print(styler.dim(f"  ready — next: dokimos run --vm {machine_name} app.ipa"))
@@ -444,7 +472,7 @@ def main(argv: list[str] | None = None) -> int:
             return _cmd_decrypt(args)
         if args.command == "vm":
             if args.vm_command == "status":
-                return _cmd_vm_status(args.name)
+                return _cmd_vm_status(args.name, verify=args.verify)
             if args.vm_command == "setup":
                 return _cmd_vm_setup(args)
             return _cmd_vm_create(args)
