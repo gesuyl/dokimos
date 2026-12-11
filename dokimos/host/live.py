@@ -19,9 +19,9 @@ from typing import TextIO
 
 _SPINNER = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
 
-#: Background of the rolling log panel — a subtle dark grey (256-colour #303030).
-#: Tune this single escape to go lighter/darker or theme it.
-_LOG_BG = "\x1b[48;5;236m"
+#: Foreground of the rolling log lines — a muted grey so the status line stands
+#: out. Tune this single escape to go lighter/darker or theme it.
+_LOG_FG = "\x1b[38;5;245m"
 _RESET = "\x1b[0m"
 
 #: ``$ vphone-cli …`` command echoes and stage markers → a human stage label.
@@ -135,8 +135,8 @@ class LiveLog:
         block = self.frame()
         rows = []
         for i, line in enumerate(block):
-            # Shade the log panel (padding to full width) but not the status line.
-            body = f"{_LOG_BG}{line.ljust(self._width)}{_RESET}" if i else line
+            # Dim the log lines' foreground; the status line keeps the default.
+            body = f"{_LOG_FG}{line}{_RESET}" if i else line
             rows.append(f"\r\x1b[K{body}")
         self._stream.write("\n".join(rows))
         self._stream.flush()
