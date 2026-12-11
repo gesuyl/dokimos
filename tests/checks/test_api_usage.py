@@ -77,6 +77,25 @@ def test_component_api_hits_identify_the_archive_binary(tmp_path: Path) -> None:
     assert [row["needle"] for row in data] == ["CC_MD5", "CC_MD5"]
 
 
+def test_components_aggregate_into_one_finding_per_category(tmp_path: Path) -> None:
+    ctx = _ctx(tmp_path, b"\x00call_CC_MD5\x00")
+    first = ctx.run.artifact("l1")
+    first.write_bytes(b"\x00call_CC_MD5\x00")
+    second = ctx.run.artifact("l2")
+    second.write_bytes(b"\x00call_CC_SHA1\x00")
+    ctx = replace(
+        ctx,
+        bundle_components=(
+            BundleComponent("dylib", "Payload/Demo.app/Frameworks/A.dylib", first, None),
+            BundleComponent("dylib", "Payload/Demo.app/Frameworks/B.dylib", second, None),
+        ),
+    )
+    findings = CHECK.run(ctx)
+    bundled = [f for f in findings if f.id == "api-usage-weak-crypto-components"]
+    assert len(bundled) == 1
+    assert "A.dylib" in bundled[0].notes and "B.dylib" in bundled[0].notes
+
+
 def test_category_tables_are_curated_constants():
     keys = [c[0] for c in CATEGORIES]
     assert keys == ["backup-exclusion", "jailbreak-detection", "anti-debug", "weak-crypto"]

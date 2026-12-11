@@ -113,6 +113,36 @@ def test_component_secret_hits_retain_identity_and_are_redacted(tmp_path: Path) 
     assert set(values) == {None, archive_path}
 
 
+def test_credential_literal_is_flagged(tmp_path: Path) -> None:
+    ctx = _ctx(tmp_path, b"\x00admin123\x00\x00usrpayload\x00")
+    findings = CHECK.run(ctx)
+    creds = [f for f in findings if f.id.startswith("secrets-credential")]
+    assert len(creds) == 1 and creds[0].severity == "high"
+    assert creds[0].status == "needs-manual-review"
+    assert "admin123" not in creds[0].preview  # masked in the report
+
+
+def test_vendor_component_entropy_is_skipped(tmp_path: Path) -> None:
+    ctx = _ctx(tmp_path, b"nothing here")
+    binary = ctx.run.artifact("swiftlib")
+    binary.write_bytes(b"\x00" + PLANTED + b"\x00")
+    archive_path = "Payload/Demo.app/Frameworks/libswiftCore.dylib"
+    ctx = replace(ctx, bundle_components=(BundleComponent("dylib", archive_path, binary, None),))
+    assert CHECK.run(ctx) == []
+
+
+def test_vendor_component_pattern_is_still_scanned(tmp_path: Path) -> None:
+    ctx = _ctx(tmp_path, b"nothing here")
+    binary = ctx.run.artifact("sdk")
+    binary.write_bytes(b"\x00" + GCP_KEY + b"\x00")
+    archive_path = "Payload/Demo.app/Frameworks/Sdk.framework/Sdk"
+    ctx = replace(
+        ctx, bundle_components=(BundleComponent("framework", archive_path, binary, None),)
+    )
+    findings = CHECK.run(ctx)
+    assert [f.id for f in findings] == ["secrets-1"] and "gcp-api-key" in findings[0].title
+
+
 def test_js_bundle_asset_is_scanned(tmp_path: Path) -> None:
     # A secret that lives only in the JS bundle used to be invisible.
     ipa = tmp_path / "app.ipa"

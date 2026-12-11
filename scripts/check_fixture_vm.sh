@@ -27,7 +27,10 @@ IPA="${IPA:A}"
 
 echo "== 2. dokimos run --allow-unsigned (clone + install + drive + checks) =="
 # Load the fixture drive profile by running the assessment from fixtures/.
-RUN_OUTPUT=$(cd fixtures && uv run dokimos run --allow-unsigned "$IPA")
+# DOKIMOS_VM names the 2.x machine (reuse when set, else clone/create the golden).
+RUN_ARGS=(--allow-unsigned)
+[[ -n "${DOKIMOS_VM:-}" ]] && RUN_ARGS+=(--vm "$DOKIMOS_VM")
+RUN_OUTPUT=$(cd fixtures && uv run dokimos run "${RUN_ARGS[@]}" "$IPA")
 printf '%s\n' "$RUN_OUTPUT"
 RUN_DIR=$(cd fixtures && printf '%s\n' "$RUN_OUTPUT" | fixture_run_dir)
 
@@ -91,6 +94,34 @@ for name, hits in planted.items():
             path = (run_dir / rel).resolve()
             inside = path == run_dir or run_dir in path.parents
             check(f"{name}: evidence exists under run dir: {rel}", path.is_file() and inside)
+
+# (d) the runtime data-at-rest and interfaces checks fire on the planted
+# behavior: a token written to the system log and the general pasteboard, a
+# background snapshot, and an exported URL scheme.
+RUNTIME = (
+    ("sensitive-logging", "logging-1", "confirmed"),
+    ("pasteboard-leakage", "pasteboard-1", "needs-manual-review"),
+    ("background-snapshot", "snapshot-1", "needs-manual-review"),
+    ("url-scheme-fuzz", "url-scheme-1", "needs-manual-review"),
+)
+for name, want_id, want_status in RUNTIME:
+    outcome = checks.get(name)
+    check(f"{name}: check present in findings.json", outcome is not None)
+    hits = [
+        f
+        for f in (outcome or {}).get("findings", [])
+        if f.get("id") == want_id and f.get("status") == want_status
+    ]
+    check(f"{name}: {want_id} reported as {want_status}", bool(hits))
+    if name == "url-scheme-fuzz":
+        check(
+            "url-scheme-fuzz: inventory lists the exported scheme",
+            any("vulnfixture" in f.get("preview", "") for f in hits),
+        )
+    for finding in hits:
+        for rel in finding.get("evidence", []):
+            path = (run_dir / rel).resolve()
+            check(f"{name}: evidence exists under run dir: {rel}", path.is_file())
 
 # Compute the expected fingerprint directly from the synthetic fixture source.
 src = Path("fixtures/fixture-app/Sources/VulnFixtureApp.swift").read_text()

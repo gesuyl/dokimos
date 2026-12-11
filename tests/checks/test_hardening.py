@@ -45,6 +45,24 @@ def test_missing_pie_is_info_finding(tmp_path):
     assert "PIE" in findings[0].title
 
 
+def test_apple_runtime_components_are_skipped(tmp_path: Path) -> None:
+    ctx = _ctx(tmp_path, HARDENED)
+    runtime = ctx.run.artifact("swift")
+    runtime.write_bytes(struct.pack("<8I", 0xFEEDFACF, 0x0100000C, 0, 6, 0, 0, 0, 0))
+    ctx = replace(
+        ctx,
+        bundle_components=(
+            BundleComponent(
+                "dylib",
+                "Payload/Demo.app/Frameworks/libswiftCore.dylib",
+                runtime,
+                None,
+            ),
+        ),
+    )
+    assert CHECK.run(ctx) == []
+
+
 def test_component_hardening_records_symbol_hints_without_a_pie_finding(tmp_path: Path) -> None:
     ctx = _ctx(tmp_path, HARDENED)
     binary = ctx.run.artifact("framework")

@@ -67,9 +67,8 @@ reason = "Requires source review."
 status = "needs-source"
 reason = "Requires source review."
 
-[status.MASTG-TEST-0277]
-status = "needs-runtime-manual"
-reason = "Requires manual runtime testing."
+[partial.MASTG-TEST-0277]
+note = "pasteboard-leakage reads the general pasteboard after the drive; the full test (clearing/expiry/scope) is manual."
 
 [status.MASTG-TEST-0278]
 status = "needs-source"
@@ -87,13 +86,11 @@ reason = "Requires source review."
 status = "needs-source"
 reason = "Requires source review."
 
-[status.MASTG-TEST-0290]
-status = "needs-runtime-manual"
-reason = "Requires manual runtime testing."
+[partial.MASTG-TEST-0290]
+note = "background-snapshot detects the app-switcher snapshot; confirming sensitive content in it is manual."
 
-[status.MASTG-TEST-0296]
-status = "needs-runtime-manual"
-reason = "Requires manual runtime testing."
+[partial.MASTG-TEST-0296]
+note = "sensitive-logging scans the runtime syslog for credential patterns; source-level logging APIs are separate."
 
 [status.MASTG-TEST-0298]
 status = "needs-runtime-manual"
@@ -179,9 +176,8 @@ reason = "Requires manual runtime testing."
 status = "needs-runtime-manual"
 reason = "Requires manual runtime testing."
 
-[status.MASTG-TEST-0370]
-status = "needs-source"
-reason = "URL-scheme handler deep audit deferred"
+[partial.MASTG-TEST-0370]
+note = "url-scheme-fuzz sends malformed deep links and observes the app; the handler source audit is separate."
 
 [status.MASTG-TEST-0371]
 status = "needs-source"

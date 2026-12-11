@@ -143,9 +143,7 @@ def test_appstore_ipa_aborts_static_only(tmp_path, monkeypatch):
 
     ipa = make_fixture_like_ipa(tmp_path)
     run = RunDeps(
-        install=None,
         inspect=lambda p: Provenance("appstore", 1, "c", None, "encrypted"),
-        extract=None,
     )
     with pytest.raises(RunAborted) as exc:
         run_assessment(ipa, DokimosConfig(), static_only=True, deps=run)

@@ -1,15 +1,25 @@
 """Find candidate hardcoded secrets in the app's binaries and text assets.
 
-Two tiers:
+Three tiers:
 - **pattern** — a high-confidence credential shape (AWS/GCP/Slack/GitHub/Stripe
   keys, JWTs, bearer tokens, PEM private keys). Each becomes its own finding.
 - **entropy** — keyword-adjacent high-entropy runs. These collapse into ONE
   aggregated finding so a noisy React Native / Hermes bundle does not bury the
   real hits; the full list stays in the evidence artifact.
+- **credential** — a hardcoded username/password literal (``admin123``,
+  ``password=Winter2023``) in the app's own binary. Short keyword-free literals
+  slip past both other tiers; each becomes its own finding.
 
 Only the Mach-O binary and bundled Mach-O components used to be scanned, so a
 secret living in ``main.jsbundle`` (or other text assets) was invisible. The
 text-ish members of the primary bundle are now scanned too.
+
+The entropy tier is scoped to app-owned code: the main binary, app extensions
+and text assets. Bundled third-party SDKs and the Swift runtime
+(``Frameworks/*``, ``libswift*.dylib``) are skipped there — their strings are
+vendor noise that buries the app's real hits (a stock Swift app produced 3400+
+such candidates from ``libswiftFoundation``/``libswiftCore`` alone). The
+high-confidence pattern tier still scans every component.
 """
 
 from __future__ import annotations
@@ -25,6 +35,7 @@ from pathlib import Path
 from dokimos.checks.context import CAP_IPA, CheckContext
 from dokimos.checks.registry import Check
 from dokimos.evidence.redact import fingerprint, redact
+from dokimos.intake.classify import is_vendor_component
 from dokimos.intake.strings import extract_strings
 from dokimos.report.model import Finding
 
@@ -84,6 +95,23 @@ _CONTEXT_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
 )
 _HIGH_CONFIDENCE_LIMIT = 50
 
+# Credential-literal tier: a hardcoded username/password (DVIA ships
+# ``admin123``). These are short and keyword-free, so the entropy gate (keyword
+# + >=3.2 bits) and the shape patterns both miss them.
+_CRED_CONTEXT = re.compile(
+    r"(user|login|admin|pass|passwd|pwd|secret|credential|apikey|token)", re.IGNORECASE
+)
+# A word-shaped literal ending in a digit run: ``admin123``, ``Passw0rd2023``.
+# The trailing digits matter — without them ``base64Credentials`` and Swift
+# mangled symbols (``q7showTouchIDBypassyyF``) pollute the results.
+_CRED_SHAPE = re.compile(r"[A-Za-z][A-Za-z0-9_\-]*[A-Za-z_\-][0-9]{2,}")
+_CRED_PAIR = re.compile(
+    r"(?:user|login|admin|pass|passwd|pwd|secret|credential|apikey|token)"
+    r"\s*[=:]\s*([A-Za-z0-9_\-]{5,24})",
+    re.IGNORECASE,
+)
+_CREDENTIAL_LIMIT = 20
+
 # Raw `string`/`run` values are triage-only and must never reach evidence.
 _NAME = "hardcoded-secrets"
 _EVIDENCE_REL = "evidence/secrets/hits.json"
@@ -128,6 +156,7 @@ def _scan_strings(
     *,
     seen: set[str] | None = None,
     archive_path: str | None = None,
+    allow_entropy: bool = True,
 ) -> list[dict]:
     seen = set() if seen is None else seen
     hits: list[dict] = []
@@ -143,10 +172,11 @@ def _scan_strings(
             if run in seen:
                 continue
             pattern_name = _classify(run, string)
-            # Entropy tier (no pattern match): keyword-adjacent and high-entropy only.
-            if pattern_name is None and (not keyword or entropy(run) < MIN_ENTROPY):
-                continue
             ent = entropy(run)
+            # Entropy tier (no pattern match): keyword-adjacent and high-entropy
+            # only, and never in a vendored component (pure noise there).
+            if pattern_name is None and (not allow_entropy or not keyword or ent < MIN_ENTROPY):
+                continue
             seen.add(run)
             hit = {
                 "offset": offset + run_match.start() * char_width,
@@ -163,6 +193,48 @@ def _scan_strings(
             if archive_path is not None:
                 hit["archive_path"] = archive_path
             hits.append(hit)
+    return hits
+
+
+def _credential_shape(text: str) -> bool:
+    """A word-shaped literal ending in a digit run, 6-24 chars (``admin123``)."""
+    return 6 <= len(text) <= 24 and text.isascii() and bool(_CRED_SHAPE.fullmatch(text))
+
+
+def _scan_credential_literals(strings: Iterable[tuple[int, str]]) -> list[dict]:
+    """Find standalone / ``key=value`` credential literals in an app binary."""
+    hits: list[dict] = []
+    seen: set[str] = set()
+    for offset, string in strings:
+        candidates: list[str] = []
+        stripped = string.strip()
+        # A bare literal only counts when the word itself names a credential;
+        # a ``key=value`` pair carries its context in the key.
+        if _credential_shape(stripped) and _CRED_CONTEXT.search(stripped):
+            candidates.append(stripped)
+        for match in _CRED_PAIR.finditer(string):
+            value = match.group(1)
+            if _credential_shape(value):
+                candidates.append(value)
+        for run in candidates:
+            if run in seen:
+                continue
+            seen.add(run)
+            keyword = _CRED_CONTEXT.search(run) or _CRED_CONTEXT.search(string)
+            hits.append(
+                {
+                    "offset": offset,
+                    "string": string,
+                    "run": run,
+                    "run_length": len(run),
+                    "keyword": keyword.group().lower() if keyword else "credential",
+                    "entropy": round(entropy(run), 3),
+                    "fingerprint": fingerprint(run),
+                    "masked": redact(run, [run]),
+                    "tier": "credential",
+                    "pattern": "",
+                }
+            )
     return hits
 
 
@@ -206,15 +278,20 @@ def _run(ctx: CheckContext) -> list[Finding]:
             data = component.binary_path.read_bytes()
         except OSError:
             continue
+        # Pattern tier still scans every component; the noisy entropy tier is
+        # skipped for vendored SDKs and the Swift runtime.
         hits.extend(
             _scan_strings(
                 data,
                 extract_strings(data),
                 seen=seen,
                 archive_path=component.archive_path,
+                allow_entropy=not is_vendor_component(component.archive_path),
             )
         )
     hits.extend(_scan_assets(ctx, seen))
+    credential_hits = _scan_credential_literals(ctx.binary_strings)
+    hits.extend(credential_hits)
     if not hits:
         return []
 
@@ -222,7 +299,7 @@ def _run(ctx: CheckContext) -> list[Finding]:
     ctx.run.artifact("secrets/hits.json").write_text(json.dumps(rows, indent=2))
 
     pattern_hits = [h for h in hits if h["tier"] == "pattern"]
-    entropy_hits = [h for h in hits if h["tier"] != "pattern"]
+    entropy_hits = [h for h in hits if h["tier"] == "entropy"]
     findings: list[Finding] = []
     for hit in pattern_hits[:_HIGH_CONFIDENCE_LIMIT]:
         findings.append(
@@ -281,6 +358,46 @@ def _run(ctx: CheckContext) -> list[Finding]:
                     "artifact"
                 ),
                 preview=f"{len(entropy_hits)} entropy candidates",
+                mastg_refs=("MASTG-TEST-0213",),
+            )
+        )
+    ordered_credentials = sorted(credential_hits, key=lambda h: (h["run_length"], h["run"]))
+    for hit in ordered_credentials[:_CREDENTIAL_LIMIT]:
+        findings.append(
+            Finding(
+                id=f"secrets-credential-{len(findings) + 1}",
+                check=_NAME,
+                title=f"Hardcoded credential literal in {_source(hit)}",
+                masvs_refs=("MASVS-CRYPTO-1",),
+                severity="high",
+                status="needs-manual-review",
+                evidence=(Path(_EVIDENCE_REL),),
+                notes=(
+                    f"A short credential literal ({hit['keyword']}-shaped, length "
+                    f"{hit['run_length']}) sits in {_source(hit)} at offset "
+                    f"{hit['offset']:#x}, fingerprint {hit['fingerprint']} — confirm it is "
+                    "not a shipped default username/password"
+                ),
+                preview=hit["masked"],
+                mastg_refs=("MASTG-TEST-0213",),
+            )
+        )
+    suppressed_creds = len(ordered_credentials) - _CREDENTIAL_LIMIT
+    if suppressed_creds > 0:
+        findings.append(
+            Finding(
+                id=f"secrets-credential-{len(findings) + 1}",
+                check=_NAME,
+                title=f"{suppressed_creds} further credential literal(s) suppressed",
+                masvs_refs=("MASVS-CRYPTO-1",),
+                severity="high",
+                status="needs-manual-review",
+                evidence=(Path(_EVIDENCE_REL),),
+                notes=(
+                    f"{len(ordered_credentials)} credential literals total; the rest are in "
+                    "the evidence artifact"
+                ),
+                preview=f"{suppressed_creds} suppressed",
                 mastg_refs=("MASTG-TEST-0213",),
             )
         )

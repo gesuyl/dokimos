@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 
 from dokimos.evidence.store import RunDir
-from dokimos.net.guest_proxy import CANARY_HOST
+from dokimos.net.trust import CANARY_HOST
 
 _INFRA_HOSTS = {CANARY_HOST, "127.0.0.1", "localhost", "::1", "[::1]"}
 _ARTIFACT = "network/drive-flows.json"

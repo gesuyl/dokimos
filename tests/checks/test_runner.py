@@ -2,7 +2,7 @@
 import time
 from pathlib import Path
 
-from dokimos.checks.context import CAP_FRIDA, CAP_IPA, CAP_SSH, CheckContext
+from dokimos.checks.context import CAP_IPA, CAP_KEYCHAIN, CAP_MITM, CheckContext
 from dokimos.checks.registry import Check
 from dokimos.checks.runner import run_checks
 from dokimos.evidence.store import RunStore
@@ -34,10 +34,10 @@ def _check(name: str, requires: frozenset[str], behavior=lambda ctx: []) -> Chec
 
 def test_missing_capability_is_skipped_with_sorted_reason():
     outcomes = run_checks(
-        [_check("d1", frozenset({CAP_IPA, CAP_FRIDA, CAP_SSH}))], _ctx(frozenset({CAP_IPA}))
+        [_check("d1", frozenset({CAP_IPA, CAP_MITM, CAP_KEYCHAIN}))], _ctx(frozenset({CAP_IPA}))
     )
     assert outcomes[0].status == "skipped"
-    assert outcomes[0].reason == "missing capabilities: ['frida', 'ssh']"
+    assert outcomes[0].reason == "missing capabilities: ['keychain', 'mitm']"
     assert outcomes[0].findings == ()
 
 

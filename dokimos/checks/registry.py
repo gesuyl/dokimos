@@ -9,12 +9,8 @@ from typing import Any
 from dokimos.checks.context import (
     CAP_APP,
     CAP_APP_LIVE,
-    CAP_DRIVE,
-    CAP_FRIDA,
     CAP_IPA,
     CAP_MITM,
-    CAP_RELAY,
-    CAP_SSH,
     CheckContext,
 )
 from dokimos.report.model import Finding
@@ -23,11 +19,7 @@ __all__ = [
     "CAP_IPA",
     "CAP_APP",
     "CAP_APP_LIVE",
-    "CAP_DRIVE",
-    "CAP_SSH",
-    "CAP_FRIDA",
     "CAP_MITM",
-    "CAP_RELAY",
     "Check",
     "CHECKS",
 ]
@@ -58,11 +50,15 @@ def __getattr__(name: str) -> Any:
             entitlements,
             hardening,
             keychain,
+            pasteboard,
             pinning,
             plist_audit,
             secrets,
+            sensitive_logging,
+            snapshot,
             source_scan,
             storage,
+            url_scheme,
         )
 
         return (
@@ -76,5 +72,9 @@ def __getattr__(name: str) -> Any:
             keychain.CHECK,
             pinning.CHECK,
             cleartext.CHECK,
+            sensitive_logging.CHECK,
+            pasteboard.CHECK,
+            snapshot.CHECK,
+            url_scheme.CHECK,
         )
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

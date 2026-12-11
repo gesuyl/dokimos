@@ -42,6 +42,15 @@ built fixture alone, run `python3 fixtures/verify-fixture.py`.
 | `NSKeyedUnarchiver.unarchiveObject(with:)` | `LegacySupport.decodeBlob`, called from `login()` | `insecure-deserialization` |
 | `http://api.dokimos.test/dev-config` | `LegacySupport.devEndpoint`, kept alive through Release `-O` by the login catch-path reference | `hardcoded-http-urls` |
 
+## Runtime (data-at-rest / interfaces) markers
+
+| Planted runtime | Where | Consuming check |
+|---|---|---|
+| Session token written to the system log (`NSLog`) | `login()` in `VulnFixtureApp.swift` | `sensitive-logging` (confirmed) |
+| Session token copied to `UIPasteboard.general` | `login()` in `VulnFixtureApp.swift` | `pasteboard-leakage` (confirmed) |
+| App-switcher snapshot left in the container (no opt-out) | OS default at `Library/SplashBoard/Snapshots` | `background-snapshot` |
+| Exported URL scheme `vulnfixture` | `project.yml` `CFBundleURLTypes` | `url-scheme-fuzz` (inventory) |
+
 ## UI automation fixture
 
 Build VulnFixtureV2 with `./build-fixture.sh --app v2`. It includes editable

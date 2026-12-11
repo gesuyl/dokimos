@@ -72,3 +72,16 @@ def test_apple_ignore_hosts_covers_the_docs_daemon_hosts():
         "ocsp.apple.com:80",
     ):
         assert re.search(joined, host_port), host_port
+
+
+def test_mitm_argv_chains_an_upstream_proxy(tmp_path):
+    from dokimos.net.process import _mitm_argv
+
+    argv = _mitm_argv(8080, tmp_path / "mitm", upstream="http://127.0.0.1:8080")
+    assert argv[argv.index("--mode") + 1] == "upstream:http://127.0.0.1:8080"
+
+
+def test_mitm_argv_without_upstream_has_no_mode(tmp_path):
+    from dokimos.net.process import _mitm_argv
+
+    assert "--mode" not in _mitm_argv(8080, tmp_path / "mitm")

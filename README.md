@@ -1,8 +1,8 @@
 # Dokimos
 
 Dokimos assesses iOS apps and produces evidence-backed findings mapped to
-OWASP MASVS and MASTG. Run static checks from an IPA, use vphone-cli for VM
-assessments, or connect through MCP.
+OWASP MASVS and MASTG. Run static checks from an IPA, use vphone 2.x
+(Launchpad) for VM assessments, or connect through MCP.
 
 ## Static quickstart
 
@@ -30,46 +30,38 @@ unsupported.
 
 ## VM requirements
 
-- Apple Silicon Mac with macOS 15 or later, configured for Research Guests
-  and AMFI. [vphone-cli host setup](https://github.com/Lakr233/vphone-cli/tree/1.0.12#prerequisites)
-- vphone-cli 1.0.12 with its matching `rpcserver_ios`, iOS 26.1 (23B85),
-  iPhone17,3, and the `jb` variant.
-- One running VM at a time.
+- Apple Silicon Mac with macOS 15 or later, configured for Research Guests.
+- [vphone-launchpad](https://github.com/Lakr233/vphone-cli) 2.19.x with a
+  `VPhone.bundle` installed, and one vphone 2.x machine (e.g. iPhone17,3,
+  iOS 27.2). Host Setup must be finished (Developer Tools access + the
+  privileged helper).
+- One running machine at a time.
 
-Run `uv run dokimos preflight` first. If it flags amfidont, run
-`sudo -b scripts/amfidont_supervisor.sh` from the checkout and rerun preflight.
+Run `uv run dokimos preflight` first — it checks Launchpad readiness, the Core
+Bundle pin, SIP, and Research Guests.
 
 ## Run with a VM
 
 ```sh
-uv run dokimos env ensure
-uv run dokimos run app.ipa
-uv run dokimos attach <run-dir> --no-shell
+uv run dokimos run --vm <machine> app.ipa     # assess on a vphone 2.x machine
+uv run dokimos run --static-only app.ipa      # no VM
 ```
 
-Proxy observations cover the VM drive window. App attribution requires review.
+Dokimos installs the IPA over the vphoned API (host re-sign + `apps.install`),
+drives it element-gated, and reads the container, keychain and network for the
+checks. `--clean` deletes the machine after success (default: keep it).
 
-- Use `uv run dokimos env list` to list VMs and
-  `uv run dokimos env ensure --export` to back up the golden VM.
-- Add `--clean` to a run to remove its clone after success. Use
-  `uv run dokimos env clean` for existing clones and add `--dry-run` to preview.
-- Use `uv run dokimos env clean --runs --keep 30` to prune older run directories.
-  Add `--dry-run` to preview or put a `PINNED` file in a run directory to keep it.
+If `golden_name` names an absent machine and `iphone_source`/`cloudos_source`
+are set in `dokimos.toml`, Dokimos creates it from a cached template first.
 
-For repeated assessments, run `uv run dokimos env prepare-app app.ipa` once.
-Add `--reuse-template` to `run` or `install` to clone the saved template.
-If the template is unavailable, Dokimos uses the regular install path.
-Use `uv run dokimos install app.ipa --vm <name>` to install on a running VM, and
-`--allow-unsigned` for unsigned fixtures.
+Proxy observations cover the 2.x drive window; app attribution requires review.
 
 ## MCP
 
-Start the stdio server with `uv run dokimos mcp`. Use the status tools to
-poll an asynchronous run or install, and `vm_rebind` to reconnect.
-
-`vm_capture(collector, name)` accepts `os_arch` or `disk_capacity` and returns
-a run-relative evidence path. Use existing run artifacts for app-specific
-evidence and `agent_notes` to hand off manual review.
+Start the stdio server with `uv run dokimos mcp`. It exposes the assessment
+tools (`dokimos_run_*`, `dokimos_list_*`) and the MASTG agent tools
+(`agent_playbooks`, `agent_record_finding`, `agent_notes`). The 1.x interactive
+`vm_*` tools retired with the 1.x stack.
 
 ## Develop and verify
 

@@ -21,22 +21,24 @@ CAP_IPA = "ipa"
 # CAP_APP means "the app's process was verified running this run" — NOT "the UI
 # drive completed". A drive abort after the verified launch still grants it, so
 # app-dependent checks run against the pre-abort state instead of silently
-# skipping. CAP_DRIVE records a completed UI drive.
+# skipping.
 CAP_APP = "app"
+# CAP_STORAGE means "guest storage is readable for snapshots" (the vphoned file
+# API). CAP_KEYCHAIN means "keychain items are readable" (keychain.*). Naming
+# the *capability* keeps the check independent of how it is supplied.
+CAP_STORAGE = "storage"
+CAP_KEYCHAIN = "keychain"
+# CAP_GUEST means "the vphone 2.x session is available" for checks that read the
+# guest directly (system log, pasteboard, background snapshots).
+CAP_GUEST = "guest"
 # CAP_APP_LIVE means the app's process is confirmed running AT CHECK TIME. The
 # drive-abort diagnostic can background (and get the app reaped), so after an
 # abort the pipeline relaunches and re-probes; only then is this granted. A check
-# that must attach to a live process (keychain) requires it, so an app that
-# cannot be recovered SKIPS (a missing capability) rather than ERRORING.
+# that must read a live process (keychain) requires it, so an app that cannot be
+# recovered SKIPS (a missing capability) rather than ERRORING.
 CAP_APP_LIVE = "app-live"
-CAP_DRIVE = "drive"
-CAP_SSH = "ssh"
-CAP_FRIDA = "frida"
 CAP_MITM = "mitm"
 CAP_SOURCE = "source"
-# Set when the guest transport had to relay over an Apple ssh loopback tunnel
-# (direct path blocked by macOS Local Network Privacy).
-CAP_RELAY = "relay"
 
 # Appended to app-dependent findings when the UI drive did not complete, so a
 # pre-abort observation is never read as a full-drive observation.
@@ -58,6 +60,9 @@ class CheckContext:
     frida: Any | None = None
     mitm: Any | None = None
     sock: Any | None = None
+    # The vphone 2.x session, when the run is on the 2.x substrate. Checks that
+    # used Frida/SSH prefer this when present.
+    guest: Any | None = None
     container_path: str | None = None
     snapshots: dict[str, Path | None] = field(default_factory=dict)
     drive_flows: list[dict] | None = None
@@ -69,6 +74,10 @@ class CheckContext:
     # check scans its text-ish members. None for legacy contexts/tests.
     archive_app_path: str | None = None
     drive_completed: bool = False
+    # Opt-in: deliver malformed deep links via apps.open_url. Off by default
+    # because the guest's self-scheme confirmation modal cannot be dismissed
+    # (see dokimos/checks/url_scheme.py).
+    url_scheme_fuzz: bool = False
 
     @property
     def drive_note(self) -> str:

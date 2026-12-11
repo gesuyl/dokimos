@@ -45,6 +45,8 @@ class EnvironmentManifest:
     traffic_verified: bool = False
     # Guest transport mode actually used: "direct" or "relay" (Apple ssh loopback).
     transport: str | None = None
+    # Guest-state source actually used: "poll", "stream", or a fallback note.
+    guest_state: str | None = None
     drive_status: str | None = None
     known_limitations: list[str] = field(default_factory=lambda: list(_DEFAULT_LIMITATIONS))
     bundle_id: str | None = None  # attach's run-dir card reads it from here

@@ -1,0 +1,128 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from dokimos.env.vphone2.cli import CliRpc, LaunchpadCLI, find_launchpad_cli
+from dokimos.env.vphone2.errors import GuestError, Vphone2Error
+from tests.env.vphone2._fakes import FakeRunner, ok
+
+
+def test_status(monkeypatch: pytest.MonkeyPatch) -> None:
+    payload = {
+        "hostReady": True,
+        "helper": "ready (22)",
+        "defaultBundle": "2.19.0",
+        "activeBundle": "2.19.0",
+        "bundleReady": True,
+        "canInstallBundles": True,
+        "machines": 1,
+        "running": 0,
+        "libraries": ["/Users/x/.vphone/machines"],
+    }
+    cli = LaunchpadCLI(FakeRunner([ok(json.dumps(payload))]), binary="vp")
+    status = cli.status()
+    assert status.ready
+    assert status.helper_ready
+    assert status.machines == 1
+    assert status.libraries == ("/Users/x/.vphone/machines",)
+
+
+def test_status_not_ready() -> None:
+    cli = LaunchpadCLI(
+        FakeRunner([ok(json.dumps({"hostReady": True, "helper": "missing"}))]), binary="vp"
+    )
+    assert not cli.status().ready
+
+
+def test_vm_list_and_machine() -> None:
+    machines = [
+        {"name": "Papaya", "state": "stopped", "ios": "27.2 (24B119)"},
+        {"name": "Kumquat", "state": "running", "ios": "26.1 (23B85)"},
+    ]
+    cli = LaunchpadCLI(FakeRunner([ok(json.dumps(machines))]), binary="vp")
+    listed = cli.vm_list()
+    assert [m.name for m in listed] == ["Papaya", "Kumquat"]
+    assert listed[1].running
+
+
+def test_guest_rpc_ok_omits_empty_params() -> None:
+    runner = FakeRunner([ok(json.dumps({"ok": True, "result": {"hello": 1}}))])
+    cli = LaunchpadCLI(runner, binary="vp")
+    assert cli.guest_rpc("Papaya", "device.info") == {"hello": 1}
+    assert runner.calls[0] == ["vp", "guest", "rpc", "Papaya", "device.info"]
+
+
+def test_guest_rpc_passes_params_and_screen() -> None:
+    runner = FakeRunner([ok(json.dumps({"ok": True, "result": {}}))])
+    cli = LaunchpadCLI(runner, binary="vp")
+    cli.guest_rpc("Papaya", "apps.launch", {"bundle_id": "com.x"}, screen=True)
+    assert runner.calls[0] == [
+        "vp",
+        "guest",
+        "rpc",
+        "Papaya",
+        "apps.launch",
+        '{"bundle_id": "com.x"}',
+        "--screen",
+    ]
+
+
+def test_guest_rpc_error_from_stderr_json() -> None:
+    stderr = 'progress\n{"code":"not_found","message":"Unknown method: nope"}\n'
+    runner = FakeRunner([ok("", stderr=stderr, returncode=1)])
+    cli = LaunchpadCLI(runner, binary="vp")
+    with pytest.raises(GuestError) as excinfo:
+        cli.guest_rpc("Papaya", "nope")
+    assert excinfo.value.code == "not_found"
+    assert excinfo.value.plane == "target"
+
+
+def test_guest_rpc_not_connected_is_environment() -> None:
+    runner = FakeRunner([ok("", stderr="error: guest not connected\n", returncode=1)])
+    cli = LaunchpadCLI(runner, binary="vp")
+    with pytest.raises(GuestError) as excinfo:
+        cli.guest_rpc("Papaya", "device.info")
+    assert excinfo.value.plane == "environment"
+
+
+def test_guest_rpc_ok_false_on_stdout() -> None:
+    runner = FakeRunner(
+        [ok(json.dumps({"ok": False, "error": {"code": "invalid_param", "message": "x"}}))]
+    )
+    cli = LaunchpadCLI(runner, binary="vp")
+    with pytest.raises(GuestError) as excinfo:
+        cli.guest_rpc("Papaya", "ui.tree", {"bogus": 1})
+    assert excinfo.value.code == "invalid_param"
+    assert excinfo.value.plane == "dokimos"
+
+
+def test_vm_start_parses_machine() -> None:
+    runner = FakeRunner([ok(json.dumps({"name": "Papaya", "state": "running"}))])
+    cli = LaunchpadCLI(runner, binary="vp")
+    machine = cli.vm_start("Papaya", wait=True)
+    assert machine is not None and machine.running
+    assert runner.calls[0][:4] == ["vp", "vm", "start", "Papaya"]
+    assert "--wait" in runner.calls[0]
+
+
+def test_non_json_is_our_bug() -> None:
+    cli = LaunchpadCLI(FakeRunner([ok("not json")]), binary="vp")
+    with pytest.raises(Vphone2Error) as excinfo:
+        cli.status()
+    assert excinfo.value.plane == "dokimos"
+
+
+def test_cli_rpc_delegates() -> None:
+    runner = FakeRunner([ok(json.dumps({"ok": True, "result": {"a": 1}}))])
+    cli = LaunchpadCLI(runner, binary="vp")
+    assert CliRpc(cli, "P").rpc("device.info") == {"a": 1}
+
+
+def test_find_launchpad_cli_env_override(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    fake = tmp_path / "cli"
+    fake.write_text("#!/bin/sh\n")
+    monkeypatch.setenv("VPHONE_LAUNCHPAD_CLI", str(fake))
+    assert find_launchpad_cli() == str(fake)
