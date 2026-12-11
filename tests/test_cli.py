@@ -106,6 +106,16 @@ def test_preflight_blocked_exit_one(monkeypatch, capsys):
     assert main(["preflight"]) == 1
 
 
+def test_preflight_forwards_frida_deep(monkeypatch, capsys):
+    seen: dict = {}
+    monkeypatch.setattr(
+        "dokimos.cli.run_preflight",
+        lambda **kw: seen.update(kw) or PreflightReport((CheckResult("arch", "pass", "arm64"),)),
+    )
+    main(["preflight"])
+    assert seen.get("frida_deep") is False  # config default; the probe gates on it
+
+
 def test_intake_command_prints_json(monkeypatch, capsys, tmp_path):
     from dokimos.intake.provenance import Provenance
 

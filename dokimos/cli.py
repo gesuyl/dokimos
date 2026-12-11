@@ -99,9 +99,11 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def _cmd_preflight(json_out: bool = False, runner: CommandRunner | None = None) -> int:
+    cfg = load_config()
     report = run_preflight(
         runner=runner or LocalCommandRunner(),
-        expected_bundle_version=load_config().bundle_version_pin,
+        expected_bundle_version=cfg.bundle_version_pin,
+        frida_deep=cfg.frida_deep,
     )
     print(render_json(report) if json_out else render_text(report))
     return 1 if report.verdict == "blocked" else 0
@@ -221,7 +223,9 @@ def _cmd_vm_status(name: str | None) -> int:
     cfg = load_config()
     machine_name = name or cfg.golden_name
     preflight = run_preflight(
-        runner=LocalCommandRunner(), expected_bundle_version=cfg.bundle_version_pin
+        runner=LocalCommandRunner(),
+        expected_bundle_version=cfg.bundle_version_pin,
+        frida_deep=cfg.frida_deep,
     )
     host = "ok" if preflight.verdict != "blocked" else "BLOCKED"
     print("vphone 2.x provisioning status")

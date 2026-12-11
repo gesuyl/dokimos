@@ -8,6 +8,7 @@ pin) plus the host settings vphone still needs (SIP, research guests, boot-args)
 
 from __future__ import annotations
 
+import os
 import shutil
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -224,26 +225,60 @@ def _probe_boot_args(runner: CommandRunner) -> CheckResult:
     return CheckResult("boot-args", "pass", detail)
 
 
-def _probe_local_network(runner: CommandRunner) -> CheckResult:
-    """Advisory: macOS Local Network Privacy can block host↔guest networking.
+def _terminal_exempt() -> bool:
+    """TN3179 exempts command-line tools run from Terminal or over SSH.
 
-    It is NOT TCC (tccutil/MDM cannot change it); it exempts root processes,
-    launchd daemons, and tools run from Terminal/SSH. Reads state only.
+    macOS decides the exemption by the *responsible* process; a tool spawned by
+    Terminal or an SSH session is covered. There is no supported query for it, so
+    the launch context is the best available proxy: Terminal variants and sshd
+    both set these.
     """
+    return any(os.environ.get(name) for name in ("SSH_CONNECTION", "SSH_TTY", "TERM_PROGRAM"))
+
+
+def _probe_local_network(
+    runner: CommandRunner,
+    *,
+    frida_deep: bool,
+    terminal_exempt: bool | None = None,
+) -> CheckResult:
+    """Advisory, and only when it can actually bite.
+
+    Local Network Privacy gates host-initiated *outbound* connections to the
+    subnet (TN3179). Dokimos' default host↔guest paths never do that: the control
+    plane is a UNIX socket, and the proxy capture is guest→host (accepting inbound
+    needs no privilege). Only Frida deep mode dials ``guest_ip:27042`` from the
+    host, so that is the one case worth warning about. Root, a configured subnet
+    exemption and a Terminal/SSH launch are all exempt, so they pass silently.
+    """
+    if terminal_exempt is None:
+        terminal_exempt = _terminal_exempt()
     uid = runner.run([_ID, "-u"]).stdout.strip()
     if uid == "0":
         return CheckResult(
             "local-network", "pass", "running as root — exempt from Local Network Privacy"
         )
+    if terminal_exempt:
+        return CheckResult(
+            "local-network",
+            "pass",
+            "launched from Terminal/SSH — exempt from Local Network Privacy",
+        )
     res = runner.run([_DEFAULTS, "read", "com.apple.network.local-network"])
     text = (res.stdout or "") + (res.stderr or "")
     if "192.168.64" in text or "LocalNetworkAddresses" in text:
         return CheckResult("local-network", "pass", "Local Network subnet exemption configured")
+    if not frida_deep:
+        return CheckResult(
+            "local-network",
+            "pass",
+            "no Local Network exemption, but nothing dials the guest (Frida deep mode is off)",
+        )
     return CheckResult(
         "local-network",
         "warn",
-        "this process is not root and no Local Network subnet exemption is set — VM networking "
-        "may be blocked (not TCC; tccutil/MDM cannot change it)",
+        "not root, not Terminal/SSH, and no Local Network subnet exemption — Frida deep "
+        "mode cannot reach the guest (not TCC; tccutil/MDM cannot change it)",
         "exempt the VM subnet: sudo defaults write com.apple.network.local-network "
         'AllowedEthernetLocalNetworkAddresses -array "192.168.64.0/24" (and the WiFi key), then '
         "reboot; OR run as root / as a system LaunchDaemon; OR launch from Terminal/SSH.",
@@ -254,6 +289,8 @@ def run_preflight(
     runner: CommandRunner,
     *,
     expected_bundle_version: str | None = None,
+    frida_deep: bool = False,
+    terminal_exempt: bool | None = None,
 ) -> PreflightReport:
     from dokimos.env.vphone2 import LaunchpadCLI
 
@@ -271,6 +308,8 @@ def run_preflight(
         lambda: _probe_sip(runner),
         lambda: _probe_research_guests(runner),
         lambda: _probe_boot_args(runner),
-        lambda: _probe_local_network(runner),
+        lambda: _probe_local_network(
+            runner, frida_deep=frida_deep, terminal_exempt=terminal_exempt
+        ),
     ]
     return PreflightReport(tuple(probe() for probe in probes))

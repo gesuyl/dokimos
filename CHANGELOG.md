@@ -12,6 +12,12 @@ the road to 1.0; the parenthesised hash is that version's commit (its tag).
   and polling `status`; **tier 2** installs, verifies and pins the Core Bundle.
   Each tier is verified or returns the exact fix; `vm create` is idempotent.
   Only SIP/Research Guests (Recovery) and Host Setup's admin prompt stay manual.
+- The preflight Local Network Privacy advisory no longer degrades the host on the
+  normal path. Dokimos never dials the guest unless Frida deep mode is on (the
+  control plane is a UNIX socket and the proxy capture is guest→host), so the
+  probe now passes when root, when launched from Terminal/SSH, or when the
+  subnet exemption is set — and warns only when Frida deep mode would genuinely
+  be blocked.
 
 ## v1.0.0 — 2026-12-10
 
