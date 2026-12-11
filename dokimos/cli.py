@@ -17,7 +17,7 @@ from typing import Any
 
 import dokimos
 from dokimos.config import load_config
-from dokimos.host.live import LiveLog
+from dokimos.host.live import CREATE_STAGES, StageLog
 from dokimos.host.preflight import run_preflight
 from dokimos.host.render import render_json, render_text
 from dokimos.host.runner import CommandRunner, LocalCommandRunner
@@ -302,7 +302,9 @@ def _cmd_vm_status(name: str | None, *, verify: bool = True) -> int:
     if verify and report.ok and cfg.bundle_version_pin:
         try:
             verified = cli.bundle_verify(cfg.bundle_version_pin)
-            state = verified.get("preflight", "unknown") if isinstance(verified, dict) else "unknown"
+            state = (
+                verified.get("preflight", "unknown") if isinstance(verified, dict) else "unknown"
+            )
             verify_row = (
                 "pass" if state == "passed" else "fail",
                 "host verify",
@@ -411,7 +413,9 @@ def _cmd_vm_create(args: argparse.Namespace) -> int:
         existing = None
     if existing is None:
         print(f"creating machine {name} (download -> patch -> DFU restore -> CFW -> first boot)")
-        live = LiveLog(sys.stderr, tail=0 if args.quiet else 6, enabled=not args.verbose)
+        live = StageLog(
+            sys.stderr, stages=CREATE_STAGES, tail=0 if args.quiet else 6, enabled=not args.verbose
+        )
         try:
             raw = cli.vm_create(
                 name,

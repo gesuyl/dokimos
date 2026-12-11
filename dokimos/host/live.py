@@ -1,10 +1,10 @@
-"""A BuildKit-style live console for long child processes.
+"""BuildKit-style live stage output for ``dokimos vm create``.
 
-``vphone-launchpad-cli vm create`` streams its progress to stderr and its result
-to stdout. Instead of flooding scrollback, this keeps a fixed-height window — a
-spinner status line plus the last few log lines — and redraws it in place with
-ANSI. When the stream is not a terminal (or ``NO_COLOR`` is set) it degrades to
-plain line passes, so logs and CI see exactly what they saw before.
+The create pipeline prints a lot and goes quiet for long stretches (a restore, a
+wait for the VM). Instead of flooding scrollback this keeps the whole pipeline as
+a stage list — done / active / pending — over a fixed-height tail of the last few
+log lines, and redraws it in place with ANSI. On a non-TTY (or ``NO_COLOR``) it
+degrades to plain line passes, so logs and CI are unaffected.
 """
 
 from __future__ import annotations
@@ -15,38 +15,55 @@ import shutil
 import threading
 import time
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 from typing import TextIO
 
 _SPINNER = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
-
-#: Foreground of the rolling log lines — a muted grey so the status line stands
-#: out. Tune this single escape to go lighter/darker or theme it.
-_LOG_FG = "\x1b[38;5;245m"
+_DIM = "\x1b[2m"
 _RESET = "\x1b[0m"
+_GREEN = "\x1b[32m"
+_CYAN = "\x1b[36m"
 
-#: ``$ vphone-cli …`` command echoes and stage markers → a human stage label.
-_STAGE_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
-    (re.compile(r"^\$ .*\bvm template find\b"), "finding template"),
-    (re.compile(r"^\$ .*\bvm template trim\b"), "trimming template"),
-    (re.compile(r"^\$ .*\bvm template setup\b"), "setting up template"),
-    (re.compile(r"^\$ .*\bvm template adopt\b"), "adopting template"),
-    (re.compile(r"^\$ .*\bvm create\b.*(?:--template|--from)\b"), "cloning template"),
-    (re.compile(r"^\$ .*\bvm create\b"), "creating machine"),
-    (re.compile(r"^\$ .*\bvm (?:launch|start)\b"), "booting machine"),
-    (re.compile(r"^=== Clone from template\b"), "cloning template"),
-    (re.compile(r"^\[cfw\]"), "installing CFW"),
-    (re.compile(r"^\[setup\]"), "setting up template"),
-    (re.compile(r"^● template \S+ saved"), "template saved"),
+#: The launchpad ``vm create`` pipeline, in order (the "full list" the stages are
+#: ticked off against).
+CREATE_STAGES: tuple[str, ...] = (
+    "find template",
+    "create machine",
+    "prepare firmware",
+    "patch firmware",
+    "restore",
+    "install CFW",
+    "trim template",
+    "setup template",
+    "adopt template",
+    "clone machine",
+    "first boot",
+)
+
+#: Output marker -> the stage it means. Keyed on the ``$ vphone-cli …`` command
+#: echoes and the tool's own ``[cfw]`` / ``dfu`` prefixes.
+_MARKERS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"\bvm template find\b", re.I), "find template"),
+    (re.compile(r"\bvm new\b", re.I), "create machine"),
+    (re.compile(r"\bfw (?:prepare|kernelcache)\b", re.I), "prepare firmware"),
+    (re.compile(r"\bfw patch\b", re.I), "patch firmware"),
+    (re.compile(r"^\s*dfu\b", re.I), "restore"),
+    (re.compile(r"^\[cfw\]|CFW system install", re.I), "install CFW"),
+    (re.compile(r"\bvm template trim\b", re.I), "trim template"),
+    (re.compile(r"\bvm template setup\b", re.I), "setup template"),
+    (re.compile(r"\bvm template adopt\b", re.I), "adopt template"),
+    (re.compile(r"\bvm create\b.*--template", re.I), "clone machine"),
+    (re.compile(r"\bvm (?:launch|start)\b", re.I), "first boot"),
 )
 
 
 def stage_for(line: str) -> str | None:
     """The stage a line announces, or None if it is ordinary progress."""
     text = line.strip()
-    for pattern, label in _STAGE_PATTERNS:
+    for pattern, name in _MARKERS:
         if pattern.search(text):
-            return label
+            return name
     return None
 
 
@@ -57,49 +74,54 @@ def _is_tty(stream: TextIO) -> bool:
         return False
 
 
-class LiveLog:
-    """A fixed-height, in-place status + log tail.
+@dataclass
+class _Stage:
+    name: str
+    state: str = "pending"  # pending | active | done
 
-    ``feed`` one raw stderr line at a time; the window redraws itself. Call
-    ``finish`` once at the end to clear it and optionally emit a summary.
+
+class StageLog:
+    """A fixed stage list over a fixed-height log tail, redrawn in place.
+
+    ``feed`` one raw stderr line at a time; the stage is advanced from its
+    markers and the line joins the tail. A ticker keeps the spinner and elapsed
+    time moving even while the child is silent. Call ``finish`` once at the end.
     """
 
     def __init__(
         self,
         stream: TextIO,
         *,
+        stages: Sequence[str] = CREATE_STAGES,
         tail: int = 6,
         enabled: bool = True,
         clock: Callable[[], float] = time.monotonic,
         tick: float = 0.5,
     ) -> None:
         self._stream = stream
+        self._names = list(stages)
         self._tail = max(0, tail)
         self._enabled = enabled and _is_tty(stream) and os.environ.get("NO_COLOR") is None
         self._clock = clock
         self._width = max(40, shutil.get_terminal_size((100, 24)).columns)
-        self._lines: deque[str] = deque(maxlen=self._tail)
-        self._status = "creating machine"
-        self._started = clock()
+        self._lines = [_Stage(name) for name in self._names]
+        self._current = -1
+        self._logs: deque[str] = deque(maxlen=self._tail)
+        self._stage_started = clock()
         self._spin = 0
         self._height = 0
         self._drawn = False
-        self._tick = tick
         self._lock = threading.Lock()
         self._stop = threading.Event()
         self._ticker: threading.Thread | None = None
+        self._tick = tick
 
     @property
     def enabled(self) -> bool:
         return self._enabled
 
     def start(self) -> None:
-        """Start the keep-alive ticker.
-
-        The child can go quiet for long stretches (a restore, a wait), so the
-        spinner and elapsed time are advanced on a timer rather than only when a
-        line arrives — otherwise the window looks hung while work continues.
-        """
+        """Start the keep-alive ticker (the pipeline can go quiet for minutes)."""
         if self._enabled and self._ticker is None:
             self._ticker = threading.Thread(target=self._tick_loop, daemon=True)
             self._ticker.start()
@@ -114,9 +136,9 @@ class LiveLog:
         stage = stage_for(line)
         with self._lock:
             if stage:
-                self._status = stage
+                self._advance(stage)
             if line and self._tail:
-                self._lines.append(line)
+                self._logs.append(line)
             self._draw()
 
     def finish(self, summary: str | None = None) -> None:
@@ -124,11 +146,38 @@ class LiveLog:
         if self._ticker is not None:
             self._ticker.join(timeout=1)
         with self._lock:
+            for stage in self._lines:
+                stage.state = "done"
+            self._logs.clear()
             if self._enabled and self._drawn:
-                self._clear()
+                self._draw()
         if summary:
-            self._stream.write(summary + "\n")
+            prefix = "\n" if (self._enabled and self._drawn) else ""
+            self._stream.write(prefix + summary + "\n")
         self._stream.flush()
+
+    def frame(self) -> list[str]:
+        """The window as it would be drawn (stage list + tail) — for tests."""
+        return self._block()
+
+    # -- stage tracking --------------------------------------------------
+
+    def _advance(self, name: str) -> None:
+        try:
+            index = self._names.index(name)
+        except ValueError:
+            return
+        if index <= self._current:
+            return  # never go backwards
+        if self._current >= 0:
+            self._lines[self._current].state = "done"
+        for skipped in range(self._current + 1, index):
+            self._lines[skipped].state = "done"
+        self._current = index
+        self._lines[index].state = "active"
+        self._stage_started = self._clock()
+
+    # -- rendering -------------------------------------------------------
 
     def _tick_loop(self) -> None:
         while not self._stop.wait(self._tick):
@@ -136,49 +185,39 @@ class LiveLog:
                 if self._drawn:
                     self._draw()
 
-    def frame(self) -> list[str]:
-        """The window as it would be drawn (status line + tail) — for tests."""
-        return self._clip(self._block())
-
-    # -- rendering -------------------------------------------------------
-
-    def _status_line(self) -> str:
-        elapsed = int(self._clock() - self._started)
+    def _active_line(self, stage: _Stage, width: int) -> str:
         spin = _SPINNER[self._spin % len(_SPINNER)]
         self._spin += 1
-        return f"  {spin} {self._status}  ({elapsed // 60}:{elapsed % 60:02d})"
+        elapsed = int(self._clock() - self._stage_started)
+        clock = f"{elapsed // 60}:{elapsed % 60:02d}"
+        return f"  {_CYAN}{spin}{_RESET} {stage.name:<{width}}  {_DIM}({clock}){_RESET}"
 
     def _block(self) -> list[str]:
-        lines = [self._status_line(), *self._lines]
-        lines += [""] * (self._tail + 1 - len(lines))
+        width = max((len(stage.name) for stage in self._lines), default=0)
+        lines: list[str] = []
+        for stage in self._lines:
+            if stage.state == "done":
+                lines.append(f"  {_GREEN}✓{_RESET} {stage.name}")
+            elif stage.state == "active":
+                lines.append(self._active_line(stage, width))
+            else:
+                lines.append(f"  {_DIM}○ {stage.name}{_RESET}")
+        if self._tail:
+            lines.append(f"  {_DIM}{'─' * max(0, self._width - 4)}{_RESET}")
+            for log in self._logs:
+                lines.append(f"  {_DIM}{log[: self._width - 4]}{_RESET}")
+            lines.extend([""] * (self._tail - len(self._logs)))
         return lines
 
-    def _clip(self, lines: list[str]) -> list[str]:
-        return [
-            line if len(line) <= self._width else line[: self._width - 1] + "…" for line in lines
-        ]
-
     def _draw(self) -> None:
+        if not self._enabled:
+            return
         if self._drawn and self._height:
             self._stream.write(f"\r\x1b[{self._height}A")
-        block = self.frame()
-        rows = []
-        for i, line in enumerate(block):
-            # Dim the log lines' foreground; the status line keeps the default.
-            body = f"{_LOG_FG}{line}{_RESET}" if i else line
-            rows.append(f"\r\x1b[K{body}")
-        self._stream.write("\n".join(rows))
+        block = self._block()
+        out = "".join(f"\r\x1b[K{line}\n" for line in block[:-1])
+        out += f"\r\x1b[K{block[-1]}"
+        self._stream.write(out)
         self._stream.flush()
         self._height = len(block) - 1
         self._drawn = True
-
-    def _clear(self) -> None:
-        if self._height:
-            self._stream.write(f"\r\x1b[{self._height}A")
-        for i in range(self._height + 1):
-            self._stream.write("\r\x1b[K")
-            if i < self._height:
-                self._stream.write("\n")
-        self._stream.write("\r")
-        self._drawn = False
-        self._height = 0

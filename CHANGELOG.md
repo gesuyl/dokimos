@@ -26,10 +26,11 @@ the road to 1.0; the parenthesised hash is that version's commit (its tag).
   `--no-verify` keeps it read-only. The verify/set-default output is captured, so
   its JSON no longer leaks into `vm setup`/`vm create`'s output.
 - `dokimos vm create` renders the long create pipeline as a BuildKit-style live
-  window (a stage line + the last few log lines in a muted grey, redrawn in
-  place) instead of flooding the terminal. `--verbose` streams the raw log,
-  `--quiet` keeps only the status line, and both fall back to plain output when
-  piped. Preview it with `uv run python scripts/demo_live_log.py`.
+  view — the whole stage list (`find template` → … → `first boot`) ticked off as
+  it runs, over a fixed 6-line log tail in a muted grey, redrawn in place —
+  instead of flooding the terminal. `--verbose` streams the raw log, `--quiet`
+  keeps only the stage list, and both fall back to plain output when piped.
+  Preview it with `uv run python scripts/demo_stages.py`.
 - The preflight Local Network Privacy advisory no longer degrades the host on the
   normal path. Dokimos never dials the guest unless Frida deep mode is on (the
   control plane is a UNIX socket and the proxy capture is guest→host), so the
