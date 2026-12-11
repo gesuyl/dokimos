@@ -80,7 +80,7 @@ def test_drive_steps_tap_needs_no_prior_screenshot(tmp_path, monkeypatch):
 
 def test_toml_deep_merge(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
-    (tmp_path / "dokimos.toml").write_text('[proxy]\nlisten_port = 8888\n')
+    (tmp_path / "dokimos.toml").write_text("[proxy]\nlisten_port = 8888\n")
     cfg = load_config()
     assert cfg.proxy.listen_port == 8888
     assert cfg.proxy.control_port == 8797  # untouched field keeps the default

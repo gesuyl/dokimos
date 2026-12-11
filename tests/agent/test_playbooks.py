@@ -81,7 +81,10 @@ def test_unknown_budget_key_is_loud(tmp_path):
         load_playbooks(root)
 
 
-def test_repo_playbooks_are_the_nineteen_manual_tests():
+def test_repo_playbooks_are_exactly_the_manual_tests():
+    """The playbook set IS the coverage overlay's `needs-runtime-manual` set —
+    no gaps, no orphans. (The other tests are needs-source / out-of-scope, or
+    partial and covered by a check, so they need no playbook.)"""
     repo_root = Path(dokimos.__file__).resolve().parents[1]
     overlay = tomllib.loads((repo_root / "dokimos" / "mastg" / "coverage.toml").read_text())
     manual = {
@@ -89,4 +92,3 @@ def test_repo_playbooks_are_the_nineteen_manual_tests():
     }
     playbooks = load_playbooks()  # the repo root
     assert {p.test_id for p in playbooks} == manual
-    assert len(playbooks) == 16

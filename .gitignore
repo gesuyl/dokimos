@@ -9,6 +9,9 @@
 # Decrypted binaries pulled from a VM
 /decrypted/
 
+# Internal design notes (kept out of Git on purpose)
+/docs/
+
 # Python
 __pycache__/
 *.pyc

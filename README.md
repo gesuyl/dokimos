@@ -1,8 +1,8 @@
 # Dokimos
 
 Dokimos assesses iOS apps and produces evidence-backed findings mapped to
-OWASP MASVS and MASTG. Run static checks from an IPA, use vphone-cli for VM
-assessments, or connect through MCP.
+OWASP MASVS and MASTG. Run static checks from an IPA, use vphone 2.x
+(Launchpad) for VM assessments, or connect through MCP.
 
 ## Static quickstart
 
