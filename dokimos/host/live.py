@@ -49,7 +49,10 @@ _MARKERS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"\bfw (?:prepare|kernelcache)\b", re.I), "prepare firmware"),
     (re.compile(r"\bfw patch\b", re.I), "patch firmware"),
     (re.compile(r"^\s*dfu\b", re.I), "restore"),
-    (re.compile(r"^\[cfw\]|CFW system install", re.I), "install CFW"),
+    # `[CFW]` (caps) is the boot-chain patch talking; `[cfw]` (lower) is the CFW
+    # install. They are one step apart in the pipeline, so the case matters.
+    (re.compile(r"^\[CFW\]"), "patch firmware"),
+    (re.compile(r"^\[cfw\]|CFW system install"), "install CFW"),
     (re.compile(r"\bvm template trim\b", re.I), "trim template"),
     (re.compile(r"\bvm template setup\b", re.I), "setup template"),
     (re.compile(r"\bvm template adopt\b", re.I), "adopt template"),
