@@ -18,6 +18,11 @@ the road to 1.0; the parenthesised hash is that version's commit (its tag).
 - Missing-Launchpad guidance: `vm status`/`preflight` point at `dokimos vm
   setup`, and `run --vm` / `decrypt` abort with "vphone-launchpad is not
   installed; run `dokimos vm setup`" instead of a bare `FileNotFoundError`.
+- `dokimos vm create` renders the long create pipeline as a BuildKit-style live
+  window (a stage line + the last few log lines, redrawn in place) instead of
+  flooding the terminal. `--verbose` streams the raw log, `--quiet` keeps only
+  the status line, and both fall back to plain output when piped. Preview it
+  with `uv run python scripts/demo_live_log.py`.
 - The preflight Local Network Privacy advisory no longer degrades the host on the
   normal path. Dokimos never dials the guest unless Frida deep mode is on (the
   control plane is a UNIX socket and the proxy capture is guest→host), so the

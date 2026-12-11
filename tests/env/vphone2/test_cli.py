@@ -151,6 +151,45 @@ def test_vm_create_failure_raises(monkeypatch: pytest.MonkeyPatch) -> None:
     assert "vm create Durian" in str(excinfo.value)
 
 
+class _FakeProc:
+    def __init__(self, returncode: int, stdout: list[str], stderr: list[str]) -> None:
+        self.returncode = returncode
+        self.stdout = iter(stdout)
+        self.stderr = iter(stderr)
+
+    def wait(self) -> int:
+        return self.returncode
+
+
+class _Live:
+    def __init__(self) -> None:
+        self.events: list[str] = []
+
+    def feed(self, line: str) -> None:
+        self.events.append(line)
+
+    def finish(self) -> None:
+        self.events.append("<finish>")
+
+
+def test_vm_create_streams_stderr_and_returns_stdout(monkeypatch: pytest.MonkeyPatch) -> None:
+    proc = _FakeProc(0, ['{"template": "b3f8"}\n'], ["$ vphone-cli vm create Durian\n", "hi\n"])
+    monkeypatch.setattr("dokimos.env.vphone2.cli._popen", lambda *a, **k: proc)
+    live = _Live()
+    out = LaunchpadCLI(binary="vp").vm_create("Durian", live=live)
+    assert out == '{"template": "b3f8"}\n'
+    assert live.events == ["$ vphone-cli vm create Durian", "hi", "<finish>"]
+
+
+def test_vm_create_stream_finishes_and_raises_on_failure(monkeypatch: pytest.MonkeyPatch) -> None:
+    proc = _FakeProc(1, [], ["boom\n"])
+    monkeypatch.setattr("dokimos.env.vphone2.cli._popen", lambda *a, **k: proc)
+    live = _Live()
+    with pytest.raises(Vphone2Error):
+        LaunchpadCLI(binary="vp").vm_create("Durian", live=live)
+    assert live.events == ["boom", "<finish>"]  # the window is cleared even on failure
+
+
 def test_non_json_is_our_bug() -> None:
     cli = LaunchpadCLI(FakeRunner([ok("not json")]), binary="vp")
     with pytest.raises(Vphone2Error) as excinfo:

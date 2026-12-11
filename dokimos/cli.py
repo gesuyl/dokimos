@@ -17,6 +17,7 @@ from typing import Any
 
 import dokimos
 from dokimos.config import load_config
+from dokimos.host.live import LiveLog
 from dokimos.host.preflight import run_preflight
 from dokimos.host.render import render_json, render_text
 from dokimos.host.runner import CommandRunner, LocalCommandRunner
@@ -91,6 +92,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_vm_create.add_argument("--preset", help="a Launchpad preset name or preset plist path")
     p_vm_create.add_argument(
         "--recreate", action="store_true", help="stop and delete an existing machine first"
+    )
+    p_vm_create.add_argument(
+        "-v", "--verbose", action="store_true", help="stream the raw create log (no live window)"
+    )
+    p_vm_create.add_argument(
+        "-q", "--quiet", action="store_true", help="live status only; no rolling log tail"
     )
     p_vm_setup = vm_sub.add_parser(
         "setup",
@@ -245,6 +252,25 @@ def _render_provision(report: Any, *, styler: Styler) -> None:
     _print_rows(_tier_rows(report.outcomes), styler=styler)
 
 
+def _create_summary(raw: str) -> str | None:
+    """A one-line summary from the create JSON: the template and total time."""
+    try:
+        data = json.loads(raw)
+    except (json.JSONDecodeError, TypeError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    parts: list[str] = []
+    if data.get("template"):
+        parts.append(f"template {data['template']}")
+    steps = data.get("steps")
+    if isinstance(steps, list):
+        total = sum(int(s.get("seconds", 0)) for s in steps if isinstance(s, dict))
+        if total:
+            parts.append(f"{total // 60}m{total % 60:02d}s")
+    return " · ".join(parts) or None
+
+
 def _cmd_vm_status(name: str | None) -> int:
     from dokimos.env.vphone2 import LaunchpadCLI
     from dokimos.env.vphone2.provision import host_status
@@ -357,13 +383,26 @@ def _cmd_vm_create(args: argparse.Namespace) -> int:
         existing = None
     if existing is None:
         print(f"creating machine {name} (download -> patch -> DFU restore -> CFW -> first boot)")
-        cli.vm_create(
-            name,
-            iphone_source=cfg.iphone_source,
-            cloudos_source=cfg.cloudos_source,
-            device=args.device or cfg.device,
-            preset=args.preset,
-        )
+        live = LiveLog(sys.stderr, tail=0 if args.quiet else 6, enabled=not args.verbose)
+        try:
+            raw = cli.vm_create(
+                name,
+                iphone_source=cfg.iphone_source,
+                cloudos_source=cfg.cloudos_source,
+                device=args.device or cfg.device,
+                preset=args.preset,
+                live=live,
+            )
+        except Vphone2Error as exc:
+            print(f"ABORTED: {exc}", file=sys.stderr)
+            return 1
+        if args.verbose:
+            if raw:
+                print(raw, end="" if raw.endswith("\n") else "\n")
+        else:
+            summary = _create_summary(raw)
+            if summary:
+                print(styler.dim(f"  {summary}"))
         existing = cli.machine(name)
     if existing is None:
         print(

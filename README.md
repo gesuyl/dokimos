@@ -60,8 +60,11 @@ machine; `dokimos vm create` runs the same tiers and then creates + boots.
 release when it is missing, walks you through the one-time **Host Setup**
 (Developer Tools access + the privileged helper) by opening the app and waiting,
 then installs, verifies and pins the Core Bundle, creates the machine
-(`download → patch → DFU restore → CFW → first boot`, in the foreground with
-progress), and boots it.
+(`download → patch → DFU restore → CFW → first boot`), and boots it. The create
+pipeline is long, so its output is a BuildKit-style live window — a stage line
+plus the last few log lines, redrawn in place — not the raw firehose;
+`--verbose` streams the raw log and `--quiet` keeps only the status line. Both
+degrade to plain output when piped, so CI sees the full log.
 
 Only two things are yours to do: **SIP + Research Guests** (a Recovery-OS
 setting) and Host Setup's admin prompt. `dokimos vm status` names whichever is

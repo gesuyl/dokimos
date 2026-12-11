@@ -44,6 +44,15 @@ def test_vm_create_parses_its_options():
     assert args.name == "Durian" and args.bundle == "2.19.0" and args.recreate
 
 
+def test_create_summary_reads_template_and_total_time():
+    from dokimos.cli import _create_summary
+
+    raw = json.dumps({"template": "b3f8", "steps": [{"seconds": 100}, {"seconds": 62}]})
+    assert _create_summary(raw) == "template b3f8 · 2m42s"
+    assert _create_summary("not json") is None
+    assert _create_summary("") is None
+
+
 def test_vm_exposes_status_setup_and_create():
     top = next(a for a in build_parser()._actions if getattr(a, "dest", None) == "command")
     vm = top.choices["vm"]

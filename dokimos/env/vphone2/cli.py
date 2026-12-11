@@ -13,6 +13,7 @@ import json
 import os
 import shutil
 import subprocess
+import threading
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -25,6 +26,9 @@ from dokimos.host.runner import CommandResult, CommandRunner, LocalCommandRunner
 # Seam for tests: vm create runs foreground (it may prompt for admin and belongs
 # to the app's window), so it bypasses the capturing CommandRunner.
 _run_foreground: Callable[..., Any] = subprocess.run
+# Seam for tests: the streaming create path drives a Popen whose stderr is the
+# progress feed and whose stdout is the JSON result.
+_popen: Callable[..., Any] = subprocess.Popen
 
 _APP_CLI = "Contents/MacOS/vphone-launchpad-cli"
 
@@ -171,8 +175,15 @@ class LaunchpadCLI:
         preset: str | None = None,
         no_template: bool = False,
         no_wait: bool = False,
-    ) -> None:
-        """Create a machine in the foreground (the app owns the pipeline)."""
+        live: Any = None,
+    ) -> str:
+        """Create a machine in the foreground (the app owns the pipeline).
+
+        With ``live`` (a :class:`~dokimos.host.live.LiveLog`) the pipeline's
+        stderr is fed to it line by line and the JSON result is captured and
+        returned; without it the output streams straight through and ``""`` is
+        returned.
+        """
         args = ["vm", "create", name]
         if iphone_source:
             args += ["--iphone-source", iphone_source]
@@ -186,14 +197,44 @@ class LaunchpadCLI:
             args.append("--no-template")
         if no_wait:
             args.append("--no-wait")
-        self._foreground(
-            args,
-            what=f"vm create {name}",
-            diagnosis=(
-                "The create pipeline (prepare, patch, restore, CFW, first boot) "
-                "failed. Read `vm log <name> --kind create|dfu|patch`."
-            ),
+        what = f"vm create {name}"
+        diagnosis = (
+            "The create pipeline (prepare, patch, restore, CFW, first boot) "
+            "failed. Read `vm log <name> --kind create|dfu|patch`."
         )
+        if live is None:
+            self._foreground(args, what=what, diagnosis=diagnosis)
+            return ""
+        return self._stream(args, what=what, diagnosis=diagnosis, live=live)
+
+    def _stream(self, args: Sequence[str], *, what: str, diagnosis: str, live: Any) -> str:
+        """Run argv, feeding stderr to ``live`` and returning stdout (the JSON)."""
+        proc = _popen(
+            [self._binary, *args],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            bufsize=1,
+        )
+        captured: list[str] = []
+
+        def drain() -> None:
+            if proc.stdout is not None:
+                captured.extend(proc.stdout)
+
+        reader = threading.Thread(target=drain, daemon=True)
+        reader.start()
+        try:
+            if proc.stderr is not None:
+                for line in proc.stderr:
+                    live.feed(line.rstrip("\n"))
+            proc.wait()
+        finally:
+            reader.join(timeout=10)
+            live.finish()
+        if proc.returncode != 0:
+            raise Vphone2Error(f"{what} exited {proc.returncode}", diagnosis=diagnosis)
+        return "".join(captured)
 
     # -- bundles ---------------------------------------------------------
 
