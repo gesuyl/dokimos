@@ -12,7 +12,7 @@ def render_text(report: PreflightReport, *, colour: bool | None = None) -> str:
     styler = Styler(use_colour() if colour is None else colour)
     labels = [r.name.replace("-", " ") for r in report.results]
     width = max((len(label) for label in labels), default=0)
-    lines = [styler.heading("dokimos preflight", "vphone 2.x host posture"), ""]
+    lines: list[str] = []
     for result, label in zip(report.results, labels, strict=True):
         lines.append(styler.row(result.status, label, result.detail, width=width))
         if result.status in {"fail", "warn", "unknown"} and result.remediation:

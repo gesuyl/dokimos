@@ -272,8 +272,6 @@ def _cmd_vm_status(name: str | None) -> int:
         state = "running" if machine.running else machine.state
         rows.append(("pass", "machine", f"{machine_name} ({state})", None))
 
-    print(styler.heading(f"dokimos vm status   {machine_name}", "vphone 2.x"))
-    print()
     _print_rows(rows, styler=styler)
 
     ready = preflight.verdict != "blocked" and report.ok and machine is not None
