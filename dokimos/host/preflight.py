@@ -168,21 +168,55 @@ def _probe_bundle_pin(status: LaunchpadStatus | None, expected: str | None) -> C
     return CheckResult("bundle-pin", "pass", f"bundle {installed} (matches the pin)")
 
 
+def _sip_field(out: str, label: str) -> str | None:
+    """The value on ``label:`` in ``csrutil status`` output, lowercased, or None.
+
+    Matches the whole ``label:`` line rather than a substring: ``csrutil`` prints
+    a ``Configuration:`` breakdown where ``Apple Internal: disabled`` appears even
+    on a stock host, so a bare ``"disabled" in out`` would pass a locked-down Mac.
+    """
+    for line in out.splitlines():
+        stripped = line.strip()
+        if stripped.lower().startswith(label):
+            return stripped.split(":", 1)[1].strip().lower()
+    return None
+
+
+def _sip_state(out: str) -> str | None:
+    value = _sip_field(out, "system integrity protection status:")
+    if value is None:
+        return None
+    return value.rstrip(".").split()[0] if value else None
+
+
 def _probe_sip(runner: CommandRunner) -> CheckResult:
     csrutil = _resolve_csrutil()
     if csrutil is None:
         return _csrutil_unresolved("sip")
     out = runner.run([csrutil, "status"]).stdout
-    if "disabled" in out:
-        return CheckResult("sip", "pass", out.strip().splitlines()[0])
-    if "enabled" in out:
+    state = _sip_state(out)
+    debugging = _sip_field(out, "debugging restrictions:")
+    # The vphone floor (docs, "Option A") is SIP on with debugging restrictions
+    # relaxed; Option B accepts SIP fully disabled. The first line reads
+    # "unknown (Custom Configuration)" in the Option A case — that is macOS's
+    # wording, not a failed check.
+    if debugging == "disabled":
         return CheckResult(
             "sip",
-            "fail",
-            "SIP enabled",
-            "Recovery OS: csrutil enable --without debug (vphone documented floor)",
+            "pass",
+            "SIP custom configuration — debugging restrictions disabled (the vphone floor)",
         )
-    return CheckResult("sip", "unknown", out.strip()[:120], None)
+    if state == "disabled":
+        return CheckResult("sip", "pass", "SIP disabled")
+    if state is None and debugging is None:
+        first = out.strip().splitlines()[0] if out.strip() else "no output"
+        return CheckResult("sip", "unknown", first[:120], None)
+    return CheckResult(
+        "sip",
+        "fail",
+        f"SIP {state or 'configuration'} — debugging restrictions not relaxed",
+        "Recovery OS: csrutil enable --without debug (vphone documented floor)",
+    )
 
 
 def _probe_research_guests(runner: CommandRunner) -> CheckResult:

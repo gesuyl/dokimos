@@ -22,6 +22,12 @@ the road to 1.0; the parenthesised hash is that version's commit (its tag).
   rows with ✓/✗/!/? glyphs and colour on an interactive terminal, falling back to
   plain `OK`/`FAIL`/`WARN` words (no ANSI) when piped, under `NO_COLOR`, or on a
   `dumb` terminal. `vm create` uses the same rows.
+- The SIP preflight keys on the `Debugging Restrictions:` line from `csrutil
+  status` rather than any occurrence of "disabled" — `Apple Internal: disabled`
+  is present even on a locked-down host, so the old check passed a machine that
+  did not meet the floor. The Option A state (`csrutil enable --without debug`)
+  now reads "debugging restrictions disabled (the vphone floor)" instead of
+  echoing macOS's "unknown (Custom Configuration)".
 
 ## v1.0.0 — 2026-12-10
 
