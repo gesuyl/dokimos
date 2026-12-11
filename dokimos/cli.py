@@ -330,11 +330,7 @@ def _cmd_vm_create(args: argparse.Namespace) -> int:
     name = args.name or cfg.golden_name
     bundle = args.bundle or cfg.bundle_version_pin
     styler = Styler(use_colour())
-    print(
-        styler.heading(
-            f"dokimos vm create   {name}", "tier 1 app + Host Setup · tier 2 Core Bundle"
-        )
-    )
+    print(styler.heading(f"dokimos vm create   {name}"))
     print()
     report = provision_host(
         bundle_version=bundle,
