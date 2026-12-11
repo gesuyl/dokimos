@@ -24,9 +24,7 @@ def test_defaults_without_file(tmp_path, monkeypatch):
     monkeypatch.delenv("VPHONE_ROOT", raising=False)
     cfg = load_config()
     assert cfg.golden_name == "dokimos-golden"
-    assert cfg.variant == "jb" and cfg.frida_deep is False
-    assert cfg.install_route == "auto"
-    assert cfg.ssh.port == 22222 and cfg.ssh.user == "mobile"
+    assert cfg.frida_deep is False
     assert cfg.proxy.control_port == 8797
     assert cfg.vphone_root == Path.home() / ".vphone"
     assert cfg.drive_steps == (), (
@@ -82,14 +80,10 @@ def test_drive_steps_tap_needs_no_prior_screenshot(tmp_path, monkeypatch):
 
 def test_toml_deep_merge(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
-    (tmp_path / "dokimos.toml").write_text(
-        '[ssh]\nuser = "root"\nport = 22222\n\n[proxy]\nlisten_port = 8888\n'
-    )
+    (tmp_path / "dokimos.toml").write_text('[proxy]\nlisten_port = 8888\n')
     cfg = load_config()
-    assert cfg.ssh.user == "root"  # overridden
-    assert cfg.ssh.password == "alpine"  # default preserved
     assert cfg.proxy.listen_port == 8888
-    assert cfg.proxy.control_port == 8797  # untouched section keeps defaults
+    assert cfg.proxy.control_port == 8797  # untouched field keeps the default
 
 
 def test_vphone_root_env_override(tmp_path, monkeypatch):

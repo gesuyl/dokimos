@@ -19,7 +19,6 @@ from typing import Any
 from dokimos.checks.context import (
     CAP_APP,
     CAP_APP_LIVE,
-    CAP_DRIVE,
     CAP_GUEST,
     CAP_IPA,
     CAP_KEYCHAIN,
@@ -229,8 +228,6 @@ def run_assessment_2x(
         capabilities = {CAP_IPA, CAP_STORAGE, CAP_KEYCHAIN, CAP_GUEST, CAP_MITM}
         if app_verified:
             capabilities |= {CAP_APP, CAP_APP_LIVE}
-        if drive_completed:
-            capabilities.add(CAP_DRIVE)
         if source is not None:
             capabilities.add(CAP_SOURCE)
         ctx = CheckContext(

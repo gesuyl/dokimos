@@ -20,7 +20,7 @@ from dokimos.env.vphone2.errors import Vphone2Error
 from dokimos.env.vphone2.session import VphoneSession
 from dokimos.net.ca import ca_fingerprint, ensure_confdir
 from dokimos.net.control import MitmController
-from dokimos.net.guest_proxy import TrustOutcome, _summarize_system_profile
+from dokimos.net.trust import TrustOutcome, summarize_system_profile
 
 GUEST_PREFS = "/var/preferences/SystemConfiguration/preferences.plist"
 
@@ -135,7 +135,7 @@ def prepare_guest_network(
     return TrustOutcome(
         cli_trust="trust" not in errors,
         cli_verified=False,
-        system_profile=_summarize_system_profile(None, fingerprint, None),
+        system_profile=summarize_system_profile(None, fingerprint, None),
         canary=False,
         ca_fingerprint=fingerprint,
         profile_state=None,

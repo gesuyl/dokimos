@@ -51,23 +51,12 @@ def _default_checks() -> Any:
 @dataclass
 class RunDeps:
     """Injectable seams. Fields left as `None` resolve to the real callables
-    lazily at use time. The 1.x-only fields are retained so existing callers that
-    still pass them do not break; the 2.x path uses only ``inspect``/``extract``/
-    ``checks``/``controller_factory``."""
+    lazily at use time."""
 
-    install: Callable[..., Any] | None = None
     inspect: Callable[..., Any] | None = None
     extract: Callable[..., Any] | None = None
-    reconnect: Callable[..., Any] | None = None
-    locate: Callable[..., Any] | None = None
-    snapshot: Callable[..., Any] | None = None
-    trust: Callable[..., Any] | None = None
-    drive: Callable[..., Any] | None = None
-    frida_factory: Callable[[str], Any] | None = None
-    sock_factory: Callable[..., Any] | None = None
     controller_factory: Callable[[], Any] | None = None
     checks: Callable[[], Any] | None = None
-    recover_app: Callable[..., Any] | None = None
 
 
 @dataclass(frozen=True)

@@ -11,14 +11,6 @@ CONFIG_FILENAME = "dokimos.toml"
 
 
 @dataclass(frozen=True)
-class SshConfig:
-    user: str = "mobile"
-    password: str = "alpine"
-    port: int = 22222
-    connect_timeout: float = 10.0
-
-
-@dataclass(frozen=True)
 class ProxyConfig:
     listen_port: int = 8080
     control_port: int = 8797
@@ -115,7 +107,6 @@ def _drive_steps(drive_data: dict) -> tuple[DriveStep, ...]:
 @dataclass(frozen=True)
 class DokimosConfig:
     golden_name: str = "dokimos-golden"
-    variant: str = "jb"
     # The vphone 2.x Core Bundle version preflight pins against.
     bundle_version_pin: str | None = "2.19.0"
     # Opt-in Frida deep mode: in-app hooks for plaintext request capture and
@@ -130,10 +121,6 @@ class DokimosConfig:
     # Opt-in URL-scheme fuzzing. Off because opening the app's own scheme on the
     # guest raises an undismissable "Open in <app>?" confirmation.
     url_scheme_fuzz: bool = False
-    install_route: str = "auto"  # auto | trollstore | ldid
-    # Guest transport: auto (direct, fall back to the Apple-ssh relay on a
-    # Local Network Privacy EHOSTUNREACH) | direct (never relay) | relay.
-    transport: str = "auto"
     # Guest state: poll (request/response; the default) | stream (push) | auto.
     guest_state: str = "poll"
     # Guest control: only 2x (the vphone 2.x vphoned API) remains.
@@ -143,7 +130,6 @@ class DokimosConfig:
     iphone_source: str | None = None
     cloudos_source: str | None = None
     device: str = "iPhone17,3"
-    ssh: SshConfig = field(default_factory=SshConfig)
     proxy: ProxyConfig = field(default_factory=ProxyConfig)
     vphone_root: Path | None = None
     drive_steps: tuple[DriveStep, ...] = ()
@@ -159,7 +145,6 @@ def load_config(path: Path | None = None) -> DokimosConfig:
     for candidate in candidates:
         if candidate is not None and candidate.is_file():
             data = tomllib.loads(candidate.read_text())
-            ssh_data = data.pop("ssh", {})
             proxy_data = data.pop("proxy", {})
             if "confdir" in proxy_data:
                 # TOML carries a string; the field is a Path — convert here so
@@ -174,7 +159,6 @@ def load_config(path: Path | None = None) -> DokimosConfig:
             cfg = replace(
                 cfg,
                 **known,
-                ssh=replace(cfg.ssh, **ssh_data),
                 proxy=replace(cfg.proxy, **proxy_data),
                 drive_steps=_drive_steps(drive_data),
                 sast_exclude=tuple(str(x) for x in sast_data.get("exclude", [])),

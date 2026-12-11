@@ -8,7 +8,7 @@ from dokimos.checks.context import CAP_APP, CAP_IPA, CAP_MITM, CheckContext
 from dokimos.checks.registry import CHECKS
 from dokimos.checks.runner import run_checks
 from dokimos.evidence.store import RunStore
-from dokimos.net.guest_proxy import CANARY_HOST
+from dokimos.net.trust import CANARY_HOST
 
 APP_HOST = "fixture.dokimos.test"
 EVIDENCE_REL = Path("evidence/network/drive-flows.json")

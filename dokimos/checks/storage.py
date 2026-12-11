@@ -11,7 +11,7 @@ from typing import Any
 from dokimos.checks.context import CAP_APP, CAP_STORAGE, CheckContext
 from dokimos.checks.registry import Check
 from dokimos.evidence.redact import fingerprint, redact
-from dokimos.pipeline.snapshots import PLIST_ENCODING, encode_plist_values, plist_report_value
+from dokimos.pipeline.plist_codec import PLIST_ENCODING, encode_plist_values, plist_report_value
 from dokimos.report.model import Finding
 
 # tok_/sk_ prefixed keys, Bearer headers, JWT prefixes, each followed by a

@@ -1,7 +1,7 @@
 """2.x guest storage snapshot + keychain readers (over the vphoned RPC API).
 
 The checks consume these values, not the transport: :func:`snapshot_container`
-writes the **same JSON shape** ``dokimos.pipeline.snapshots`` does, so
+writes the **same JSON shape** ``dokimos.pipeline.plist_codec`` does, so
 ``checks/storage.py`` runs unchanged on the 2.x substrate. Replaces the SSH
 ``find``/``scp`` path with ``apps.data_dir`` + ``files.list`` + ``files.read``.
 """
@@ -19,7 +19,7 @@ from xml.parsers.expat import ExpatError
 
 from dokimos.env.vphone2.errors import Vphone2Error
 from dokimos.env.vphone2.session import VphoneSession
-from dokimos.pipeline.snapshots import PLIST_ENCODING, encode_plist_values
+from dokimos.pipeline.plist_codec import PLIST_ENCODING, encode_plist_values
 
 # Keep oversized files in the inventory (listed, not pulled) — same bound as 1.x.
 MAX_PULL_BYTES = 4 * 1024 * 1024

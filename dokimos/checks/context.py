@@ -21,12 +21,11 @@ CAP_IPA = "ipa"
 # CAP_APP means "the app's process was verified running this run" — NOT "the UI
 # drive completed". A drive abort after the verified launch still grants it, so
 # app-dependent checks run against the pre-abort state instead of silently
-# skipping. CAP_DRIVE records a completed UI drive.
+# skipping.
 CAP_APP = "app"
-# CAP_STORAGE means "guest storage is readable for snapshots" (1.x: SSH; 2.x: the
-# vphoned file API). CAP_KEYCHAIN means "keychain items are readable" (1.x:
-# Frida; 2.x: keychain.*). Naming the *capability* keeps the check independent of
-# which substrate supplies it.
+# CAP_STORAGE means "guest storage is readable for snapshots" (the vphoned file
+# API). CAP_KEYCHAIN means "keychain items are readable" (keychain.*). Naming
+# the *capability* keeps the check independent of how it is supplied.
 CAP_STORAGE = "storage"
 CAP_KEYCHAIN = "keychain"
 # CAP_GUEST means "the vphone 2.x session is available" for checks that read the
@@ -35,17 +34,11 @@ CAP_GUEST = "guest"
 # CAP_APP_LIVE means the app's process is confirmed running AT CHECK TIME. The
 # drive-abort diagnostic can background (and get the app reaped), so after an
 # abort the pipeline relaunches and re-probes; only then is this granted. A check
-# that must attach to a live process (keychain) requires it, so an app that
-# cannot be recovered SKIPS (a missing capability) rather than ERRORING.
+# that must read a live process (keychain) requires it, so an app that cannot be
+# recovered SKIPS (a missing capability) rather than ERRORING.
 CAP_APP_LIVE = "app-live"
-CAP_DRIVE = "drive"
-CAP_SSH = "ssh"
-CAP_FRIDA = "frida"
 CAP_MITM = "mitm"
 CAP_SOURCE = "source"
-# Set when the guest transport had to relay over an Apple ssh loopback tunnel
-# (direct path blocked by macOS Local Network Privacy).
-CAP_RELAY = "relay"
 
 # Appended to app-dependent findings when the UI drive did not complete, so a
 # pre-abort observation is never read as a full-drive observation.

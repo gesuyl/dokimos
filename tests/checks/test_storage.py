@@ -11,7 +11,7 @@ from dokimos.checks.registry import CHECKS
 from dokimos.checks.runner import run_checks
 from dokimos.checks.storage import CHECK
 from dokimos.evidence.store import RunStore
-from dokimos.pipeline.snapshots import PLIST_ENCODING, encode_plist_values
+from dokimos.pipeline.plist_codec import PLIST_ENCODING, encode_plist_values
 
 TOKEN = "tok_0f8e7d6c-1111-2222-3333-444455556666"
 
