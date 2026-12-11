@@ -28,6 +28,9 @@ the road to 1.0; the parenthesised hash is that version's commit (its tag).
   did not meet the floor. The Option A state (`csrutil enable --without debug`)
   now reads "debugging restrictions disabled (the vphone floor)" instead of
   echoing macOS's "unknown (Custom Configuration)".
+- The launchpad preflight row no longer repeats the Core Bundle version (the
+  `bundle pin` row already reports it), and an unset `kern.bootargs` reads
+  `(none)` rather than `''`.
 
 ## v1.0.0 — 2026-12-10
 

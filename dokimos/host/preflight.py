@@ -145,7 +145,7 @@ def _probe_launchpad(status: LaunchpadStatus | None, error: Exception | None) ->
     return CheckResult(
         "vphone-launchpad",
         "pass",
-        f"host ready; helper {status.helper}; bundle {status.default_bundle}",
+        f"host ready; helper {status.helper}",
     )
 
 
@@ -248,7 +248,7 @@ def _probe_research_guests(runner: CommandRunner) -> CheckResult:
 
 def _probe_boot_args(runner: CommandRunner) -> CheckResult:
     current = runner.run([_SYSCTL, "-n", "kern.bootargs"]).stdout.strip()
-    detail = f"kern.bootargs={current!r}"
+    detail = f"kern.bootargs={current!r}" if current else "(none)"
     if "amfi_get_out_of_my_way" in current:
         return CheckResult(
             "boot-args",
