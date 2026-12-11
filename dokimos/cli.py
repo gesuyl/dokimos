@@ -13,12 +13,14 @@ import json
 import sys
 from dataclasses import asdict
 from pathlib import Path
+from typing import Any
 
 import dokimos
 from dokimos.config import load_config
 from dokimos.host.preflight import run_preflight
 from dokimos.host.render import render_json, render_text
 from dokimos.host.runner import CommandRunner, LocalCommandRunner
+from dokimos.host.style import Status, Styler, status_for, use_colour
 from dokimos.intake.provenance import inspect_ipa
 from dokimos.pipeline.run import RunAborted, run_assessment
 
@@ -209,11 +211,27 @@ def _cmd_mcp() -> int:
     return 0
 
 
-def _render_provision(report: object) -> None:
-    for outcome in report.outcomes:  # type: ignore[attr-defined]
-        print(f"  [{'ok' if outcome.ok else 'BLOCKED':>7}] {outcome.tier}: {outcome.detail}")
-        if outcome.remediation:
-            print(f"            fix: {outcome.remediation}")
+_TIER_LABELS = {"launchpad-app": "launchpad app", "host-setup": "host setup", "bundle": "bundle"}
+
+
+def _tier_rows(outcomes: Any) -> list[tuple[Status, str, str, str | None]]:
+    rows: list[tuple[Status, str, str, str | None]] = []
+    for outcome in outcomes:
+        label = _TIER_LABELS.get(outcome.tier, outcome.tier.replace("-", " "))
+        rows.append(("pass" if outcome.ok else "fail", label, outcome.detail, outcome.remediation))
+    return rows
+
+
+def _print_rows(rows: list[tuple[Status, str, str, str | None]], *, styler: Styler) -> None:
+    width = max((len(label) for _, label, _, _ in rows), default=0)
+    for status, label, detail, remediation in rows:
+        print(styler.row(status, label, detail, width=width))
+        if remediation:
+            print(styler.fix(remediation))
+
+
+def _render_provision(report: Any, *, styler: Styler) -> None:
+    _print_rows(_tier_rows(report.outcomes), styler=styler)
 
 
 def _cmd_vm_status(name: str | None) -> int:
@@ -227,29 +245,43 @@ def _cmd_vm_status(name: str | None) -> int:
         expected_bundle_version=cfg.bundle_version_pin,
         frida_deep=cfg.frida_deep,
     )
-    host = "ok" if preflight.verdict != "blocked" else "BLOCKED"
-    print("vphone 2.x provisioning status")
-    print(f"  [{host:>7}] host: {preflight.verdict}")
-    for result in preflight.results:
-        if result.status != "pass":
-            print(f"            {result.name}: {result.detail}")
-            if result.remediation:
-                print(f"            fix: {result.remediation}")
-
     report = host_status(bundle_version=cfg.bundle_version_pin)
-    _render_provision(report)
-
     machine = None
     with contextlib.suppress(Exception):
         machine = LaunchpadCLI().machine(machine_name)
+
+    styler = Styler(use_colour())
+    rows: list[tuple[Status, str, str, str | None]] = [
+        (status_for(preflight.verdict), "host", preflight.verdict, None)
+    ]
+    for result in preflight.results:
+        if result.status != "pass":
+            label = f"host · {result.name.replace('-', ' ')}"
+            rows.append((result.status, label, result.detail, result.remediation))
+    rows.extend(_tier_rows(report.outcomes))
     if machine is None:
-        print(f"  [BLOCKED] machine: {machine_name} does not exist")
-        print(f"            fix: `dokimos vm create {machine_name}`")
+        rows.append(
+            (
+                "fail",
+                "machine",
+                f"{machine_name} does not exist",
+                f"`dokimos vm create {machine_name}`",
+            )
+        )
     else:
         state = "running" if machine.running else machine.state
-        print(f"  [     ok] machine: {machine_name} ({state})")
+        rows.append(("pass", "machine", f"{machine_name} ({state})", None))
+
+    print(styler.heading(f"dokimos vm status   {machine_name}", "vphone 2.x"))
+    print()
+    _print_rows(rows, styler=styler)
 
     ready = preflight.verdict != "blocked" and report.ok and machine is not None
+    print()
+    if ready:
+        print(styler.dim(f"  ready — next: dokimos run --vm {machine_name} app.ipa"))
+    else:
+        print(styler.dim("  not ready — resolve the FAIL items above"))
     return 0 if ready else 1
 
 
@@ -261,14 +293,20 @@ def _cmd_vm_create(args: argparse.Namespace) -> int:
     cfg = load_config()
     name = args.name or cfg.golden_name
     bundle = args.bundle or cfg.bundle_version_pin
-    print("provisioning the vphone 2.x host (tier 1: app + Host Setup, tier 2: Core Bundle)")
+    styler = Styler(use_colour())
+    print(
+        styler.heading(
+            f"dokimos vm create   {name}", "tier 1 app + Host Setup · tier 2 Core Bundle"
+        )
+    )
+    print()
     report = provision_host(
         bundle_version=bundle,
         repo=cfg.launchpad_repo,
         version=cfg.launchpad_version,
         asset=cfg.launchpad_asset_url,
     )
-    _render_provision(report)
+    _render_provision(report, styler=styler)
     blocker = report.first_blocker
     if blocker is not None:
         print(f"provisioning blocked at {blocker.tier}", file=sys.stderr)
@@ -304,8 +342,9 @@ def _cmd_vm_create(args: argparse.Namespace) -> int:
     if not existing.running:
         print(f"booting machine {name} (waiting for vphoned)")
         cli.vm_start(name, wait=True, timeout=300)
-    print(f"machine {name} is ready")
-    print(f"  next: dokimos run --vm {name} app.ipa")
+    print()
+    print(styler.bold(f"machine {name} is ready"))
+    print(styler.dim(f"  next: dokimos run --vm {name} app.ipa"))
     return 0
 
 

@@ -18,6 +18,10 @@ the road to 1.0; the parenthesised hash is that version's commit (its tag).
   probe now passes when root, when launched from Terminal/SSH, or when the
   subnet exemption is set — and warns only when Frida deep mode would genuinely
   be blocked.
+- Prettier `dokimos preflight` and `dokimos vm status` output: aligned, grouped
+  rows with ✓/✗/!/? glyphs and colour on an interactive terminal, falling back to
+  plain `OK`/`FAIL`/`WARN` words (no ANSI) when piped, under `NO_COLOR`, or on a
+  `dumb` terminal. `vm create` uses the same rows.
 
 ## v1.0.0 — 2026-12-10
 

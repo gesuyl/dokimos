@@ -69,7 +69,7 @@ def test_vm_status_reports_and_exits_nonzero_when_blocked(monkeypatch, capsys):
     monkeypatch.setattr("dokimos.env.vphone2.LaunchpadCLI", lambda: _Cli())
     assert main(["vm", "status", "Durian"]) == 1
     out = capsys.readouterr().out
-    assert "launchpad-app" in out and "not installed" in out
+    assert "launchpad app" in out and "not installed" in out
 
 
 def test_vm_create_stops_when_provisioning_is_blocked(monkeypatch, capsys):

@@ -5,23 +5,22 @@ from __future__ import annotations
 import json
 
 from dokimos.host.preflight import PreflightReport
+from dokimos.host.style import Styler, use_colour
 
-_ICONS = {"pass": "PASS", "fail": "FAIL", "warn": "WARN", "unknown": "UNKNOWN"}
 
-
-def render_text(report: PreflightReport) -> str:
-    lines = ["Host preflight", "=============="]
-    for r in report.results:
-        lines.append(f"[{_ICONS[r.status]:<7}] {r.name}: {r.detail}")
-        if r.status in {"fail", "warn", "unknown"} and r.remediation:
-            lines.append(f"           fix: {r.remediation}")
+def render_text(report: PreflightReport, *, colour: bool | None = None) -> str:
+    styler = Styler(use_colour() if colour is None else colour)
+    labels = [r.name.replace("-", " ") for r in report.results]
+    width = max((len(label) for label in labels), default=0)
+    lines = [styler.heading("dokimos preflight", "vphone 2.x host posture"), ""]
+    for result, label in zip(report.results, labels, strict=True):
+        lines.append(styler.row(result.status, label, result.detail, width=width))
+        if result.status in {"fail", "warn", "unknown"} and result.remediation:
+            lines.append(styler.fix(result.remediation))
     lines.append("")
-    lines.append(f"Verdict: {report.verdict.upper()}")
+    lines.append(styler.verdict_line(report.verdict))
     if report.verdict == "blocked":
-        lines.append(
-            "The host cannot run vphone-cli until every FAIL above is resolved "
-            "(each carries its `fix:` remediation)."
-        )
+        lines.append(styler.dim("  resolve every FAIL above — each carries its fix"))
     return "\n".join(lines)
 
 
