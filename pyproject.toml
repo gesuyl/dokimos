@@ -1,6 +1,6 @@
 [project]
 name = "dokimos"
-version = "0.1.0"
+version = "1.0.0"
 description = "MSTG/MASTG-style iOS assessment framework on a pinned vphone 2.x VM"
 requires-python = ">=3.12"
 dependencies = ["frida>=17,<18", "mcp>=1.2,<2", "mitmproxy>=11"]
