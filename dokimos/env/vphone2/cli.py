@@ -291,12 +291,18 @@ class LaunchpadCLI:
         return result
 
     def bundle_set_default(self, version: str) -> None:
-        """Make an installed Core Bundle the default (the pin), and check it."""
-        self._foreground(
-            ["bundle", "set-default", version],
-            what=f"bundle set-default {version}",
-            diagnosis="the bundle is not installed, or its checks failed",
-        )
+        """Make an installed Core Bundle the default (the pin), and check it.
+
+        Captured like :meth:`bundle_verify`: it re-runs the host check and prints
+        the same JSON, which would otherwise leak into the provisioning output.
+        """
+        res = self._run(["bundle", "set-default", version])
+        if res.returncode != 0:
+            raise Vphone2Error(
+                f"bundle set-default {version} failed",
+                diagnosis=res.stderr.strip()[:300]
+                or "the bundle is not installed, or its checks failed",
+            )
 
     def vm_launch_args(self, name: str, *, headless: bool = False) -> list[str]:
         """``vm launch`` argv for a caller that detaches it itself (e.g. to add

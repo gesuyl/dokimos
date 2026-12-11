@@ -283,7 +283,7 @@ def test_bundle_versions_tolerates_objects_and_strings() -> None:
     assert runner.calls[0] == ["vp", "bundle", "list"]
 
 
-def test_bundle_install_and_set_default_run_foreground(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_bundle_install_release_runs_foreground(monkeypatch: pytest.MonkeyPatch) -> None:
     calls: list[list[str]] = []
 
     class _Proc:
@@ -293,13 +293,17 @@ def test_bundle_install_and_set_default_run_foreground(monkeypatch: pytest.Monke
         "dokimos.env.vphone2.cli._run_foreground",
         lambda args, **kw: calls.append(list(args)) or _Proc(),
     )
-    cli = LaunchpadCLI(binary="vp")
-    cli.bundle_install_release("2.19.0")
+    LaunchpadCLI(binary="vp").bundle_install_release("2.19.0")
+    assert calls == [["vp", "bundle", "install-release", "2.19.0"]]
+
+
+def test_bundle_set_default_is_captured_not_printed() -> None:
+    # set-default re-runs the host check and would print its JSON to the
+    # terminal; the terminal must stay clean, so it is captured like verify.
+    runner = FakeRunner([ok(json.dumps({"default": True}))])
+    cli = LaunchpadCLI(runner, binary="vp")
     cli.bundle_set_default("2.19.0")
-    assert calls == [
-        ["vp", "bundle", "install-release", "2.19.0"],
-        ["vp", "bundle", "set-default", "2.19.0"],
-    ]
+    assert runner.calls[0] == ["vp", "bundle", "set-default", "2.19.0"]
 
 
 def test_bundle_verify_captures_and_returns_the_result() -> None:

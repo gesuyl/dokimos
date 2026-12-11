@@ -23,7 +23,8 @@ the road to 1.0; the parenthesised hash is that version's commit (its tag).
   amfid patch lost on reboot or an app reinstall — so a bundle that is installed
   and default can no longer leave a create blocked with "AMFI blocked
   vphone-vm". `vm status` verifies too and reports a `host verify` row;
-  `--no-verify` keeps it read-only.
+  `--no-verify` keeps it read-only. The verify/set-default output is captured, so
+  its JSON no longer leaks into `vm setup`/`vm create`'s output.
 - `dokimos vm create` renders the long create pipeline as a BuildKit-style live
   window (a stage line + the last few log lines in a muted grey, redrawn in
   place) instead of flooding the terminal. `--verbose` streams the raw log,
