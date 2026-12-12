@@ -1,0 +1,223 @@
+"""A typed wrapper over one Core Bundle's ``vphone-cli``.
+
+Every create stage is one method, so ``create.py`` composes argv-free and the tests assert
+the exact argument vectors. ``--library-root`` is appended to every machine command.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+from dokimos.env.vphone2.bundle import bundle_executable
+from dokimos.env.vphone2.errors import Vphone2Error
+from dokimos.host.runner import CommandResult, CommandRunner, LocalCommandRunner
+
+if TYPE_CHECKING:
+    from dokimos.env.vphone2.machine import Machine
+
+
+class VphoneCLI:
+    def __init__(
+        self,
+        bundle: Path,
+        *,
+        library_root: Path,
+        runner: CommandRunner | None = None,
+        timeout: float = 60.0,
+    ) -> None:
+        self._bundle = bundle
+        self._binary = bundle_executable(bundle, "vphone-cli")
+        self._library_root = str(library_root)
+        self._runner = runner or LocalCommandRunner()
+        self._timeout = timeout
+
+    @property
+    def binary(self) -> Path:
+        return self._binary
+
+    # -- plumbing --------------------------------------------------------
+
+    def _lib(self) -> list[str]:
+        return ["--library-root", self._library_root]
+
+    def run(self, args: list[str], *, timeout: float | None = None) -> CommandResult:
+        return self._runner.run(
+            [str(self._binary), *args], timeout if timeout is not None else self._timeout
+        )
+
+    def _sudo(self, args: list[str], *, timeout: float | None = None) -> CommandResult:
+        return self._runner.run(
+            ["sudo", str(self._binary), *args], timeout if timeout is not None else self._timeout
+        )
+
+    def json(self, args: list[str]) -> Any:
+        res = self.run(args)
+        try:
+            return json.loads(res.stdout)
+        except json.JSONDecodeError as exc:
+            raise Vphone2Error(
+                "vphone-cli returned unreadable JSON", diagnosis=res.stdout[:300]
+            ) from exc
+
+    # -- machines --------------------------------------------------------
+
+    def vm_list(self) -> list[Machine]:
+        from dokimos.env.vphone2.machine import parse_machine
+
+        data = self.json(["vm", "list", "--json", *self._lib()])
+        return [parse_machine(item) for item in data]
+
+    def machine(self, name: str) -> Machine | None:
+        return next((m for m in self.vm_list() if m.name == name), None)
+
+    def host_preflight(self, *, quiet: bool = False) -> CommandResult:
+        args = ["host", "preflight"] + (["--quiet"] if quiet else [])
+        return self.run(args)
+
+    # -- stages ----------------------------------------------------------
+
+    def template_find(
+        self,
+        *,
+        iphone_source: str,
+        cloudos_source: str,
+        preset: str,
+        disk: int,
+        device: str | None = None,
+    ) -> dict:
+        args = [
+            "vm",
+            "template",
+            "find",
+            "--json",
+            "--iphone-source",
+            iphone_source,
+            "--cloudos-source",
+            cloudos_source,
+        ]
+        if device:
+            args += ["--device", device]
+        args += ["--preset", preset, "--disk-size", str(disk), *self._lib()]
+        return self.json(args)
+
+    def vm_new(self, name: str, *, cpu: int, memory: int, disk: int) -> CommandResult:
+        return self.run(
+            [
+                "vm",
+                "new",
+                name,
+                "--cpu",
+                str(cpu),
+                "--memory",
+                str(memory),
+                "--disk-size",
+                str(disk),
+                *self._lib(),
+            ]
+        )
+
+    def fw_prepare(
+        self, name: str, *, iphone_source: str, cloudos_source: str, device: str | None = None
+    ) -> CommandResult:
+        args = [
+            "fw",
+            "prepare",
+            name,
+            "--iphone-source",
+            iphone_source,
+            "--cloudos-source",
+            cloudos_source,
+        ]
+        if device:
+            args += ["--device", device]
+        return self.run([*args, *self._lib()], timeout=3600.0)
+
+    def fw_kernelcache(self, name: str) -> CommandResult:
+        return self.run(["fw", "kernelcache", name, *self._lib()], timeout=900.0)
+
+    def fw_kernelcache_link(self, name: str) -> CommandResult:
+        return self._sudo(["fw", "kernelcache", name, *self._lib(), "--link-only"], timeout=900.0)
+
+    def fw_patch(self, name: str) -> CommandResult:
+        return self.run(["fw", "patch", name, *self._lib()], timeout=1800.0)
+
+    def vm_launch_dfu(self, name: str) -> CommandResult:
+        return self.run(["vm", "launch", name, "--dfu", *self._lib()], timeout=120.0)
+
+    def recovery_probe(self, ecid: str) -> CommandResult:
+        return self.run(["recovery-probe", "--ecid", ecid, "--timeout", "2"])
+
+    def restore(self, name: str) -> CommandResult:
+        return self.run(["restore", name, *self._lib()], timeout=1800.0)
+
+    def vm_stop(self, name: str) -> CommandResult:
+        return self.run(["vm", "stop", name, "--timeout", "20", *self._lib()])
+
+    def cfw_install(self, name: str) -> CommandResult:
+        return self._sudo(
+            ["cfw", "install", name, *self._lib(), "--keep-artifacts"], timeout=1800.0
+        )
+
+    def template_trim(
+        self, name: str, *, tier: str = "standard", languages: str = "en"
+    ) -> CommandResult:
+        return self.run(
+            [
+                "vm",
+                "template",
+                "trim",
+                name,
+                "--tier",
+                tier,
+                "--keep-languages",
+                languages,
+                *self._lib(),
+            ],
+            timeout=900.0,
+        )
+
+    def template_setup(self, name: str) -> CommandResult:
+        return self.run(["vm", "template", "setup", name, "--strict", *self._lib()], timeout=1800.0)
+
+    def template_adopt(self, name: str, *, iphone_source: str, cloudos_source: str) -> dict:
+        return self.json(
+            [
+                "vm",
+                "template",
+                "adopt",
+                name,
+                "--json",
+                "--iphone-source",
+                iphone_source,
+                "--cloudos-source",
+                cloudos_source,
+                *self._lib(),
+            ]
+        )
+
+    def vm_create_from_template(
+        self, name: str, *, template: str, cpu: int, memory: int, network: str
+    ) -> CommandResult:
+        return self.run(
+            [
+                "vm",
+                "create",
+                name,
+                "--template",
+                template,
+                "--skip-first-boot",
+                "--cpu",
+                str(cpu),
+                "--memory",
+                str(memory),
+                "--network",
+                network,
+                *self._lib(),
+            ],
+            timeout=900.0,
+        )
+
+    def vm_delete(self, name: str) -> CommandResult:
+        return self.run(["vm", "delete", name, "--force", *self._lib()])

@@ -1,0 +1,106 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from dokimos.env.vphone2.bundle import bundle_executable
+from dokimos.env.vphone2.errors import Vphone2Error
+from dokimos.env.vphone2.vphone import VphoneCLI
+from dokimos.host.runner import CommandResult
+from tests.env.vphone2._fakes import FakeRunner, ok
+
+
+def _cli(tmp: Path, results: list[CommandResult]) -> tuple[VphoneCLI, FakeRunner]:
+    bundle = tmp / "VPhone.bundle"
+    (bundle / "Contents" / "MacOS").mkdir(parents=True)
+    bundle_executable(bundle, "vphone-cli").write_text("x")
+    runner = FakeRunner(results)
+    return VphoneCLI(bundle, library_root=tmp / "machines", runner=runner), runner
+
+
+def test_stage_argv_is_exact(tmp_path):
+    # `template_adopt` parses `--json` output, so that one canned result must be JSON.
+    results = [ok(""), ok(""), ok(""), ok(""), ok('{"id": "b3f8db4030e3"}'), ok("")]
+    cli, runner = _cli(tmp_path, results)
+    cli.vm_new("template-abcd1234", cpu=8, memory=8192, disk=64)
+    cli.fw_prepare(
+        "template-abcd1234", iphone_source="IOS", cloudos_source="CLOUD", device="iPhone17,3"
+    )
+    cli.fw_kernelcache_link("template-abcd1234")
+    cli.cfw_install("template-abcd1234")
+    cli.template_adopt("template-abcd1234", iphone_source="IOS", cloudos_source="CLOUD")
+    cli.vm_create_from_template(
+        "Durian", template="b3f8db4030e3", cpu=8, memory=8192, network="nat"
+    )
+
+    bin = str(bundle_executable(tmp_path / "VPhone.bundle", "vphone-cli"))
+    lib = str(tmp_path / "machines")
+    assert runner.calls[0] == [
+        bin,
+        "vm",
+        "new",
+        "template-abcd1234",
+        "--cpu",
+        "8",
+        "--memory",
+        "8192",
+        "--disk-size",
+        "64",
+        "--library-root",
+        lib,
+    ]
+    assert runner.calls[1][1:4] == ["fw", "prepare", "template-abcd1234"]
+    assert "--iphone-source" in runner.calls[1] and "--cloudos-source" in runner.calls[1]
+    assert runner.calls[2] == [
+        "sudo",
+        bin,
+        "fw",
+        "kernelcache",
+        "template-abcd1234",
+        "--library-root",
+        lib,
+        "--link-only",
+    ]
+    assert runner.calls[3] == [
+        "sudo",
+        bin,
+        "cfw",
+        "install",
+        "template-abcd1234",
+        "--library-root",
+        lib,
+        "--keep-artifacts",
+    ]
+    assert (
+        runner.calls[4][1:5] == ["vm", "template", "adopt", "template-abcd1234"]
+        and "--json" in runner.calls[4]
+    )
+    assert (
+        runner.calls[5][1:5] == ["vm", "create", "Durian", "--template"]
+        and "--skip-first-boot" in runner.calls[5]
+    )
+
+
+def test_vm_list_parses_json(tmp_path):
+    payload = json.dumps([{"name": "Durian", "state": "stopped", "running": False}])
+    cli, _ = _cli(tmp_path, [ok(payload)])
+    machines = cli.vm_list()
+    assert [m.name for m in machines] == ["Durian"]
+
+
+def test_template_find_returns_json(tmp_path):
+    cli, _ = _cli(tmp_path, [ok('{"usable": true, "id": "b3f8db4030e3"}')])
+    found = cli.template_find(
+        iphone_source="IOS", cloudos_source="CLOUD", preset="standard", disk=64
+    )
+    assert found["id"] == "b3f8db4030e3"
+
+
+def test_unreadable_json_is_a_diagnosis(tmp_path):
+    cli, _ = _cli(tmp_path, [ok("not json")])
+    with pytest.raises(Vphone2Error) as excinfo:
+        cli.vm_list()
+    assert "unreadable JSON" in str(excinfo.value)
+    assert excinfo.value.plane == "environment"
