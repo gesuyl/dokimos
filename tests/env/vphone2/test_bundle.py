@@ -66,3 +66,17 @@ def test_ensure_bundle_extracts_and_places(tmp_path):
 
 def test_bundle_executable_default_root_is_under_vphone():
     assert Path.home() / ".vphone" / "bundles" == BUNDLES_ROOT
+
+
+def test_fetch_release_wraps_network_errors(monkeypatch):
+    import urllib.error
+
+    from dokimos.env.vphone2 import bundle as mod
+
+    def boom(*_a, **_k):
+        raise urllib.error.URLError("down")
+
+    monkeypatch.setattr(mod.urllib.request, "urlopen", boom)
+    with pytest.raises(Vphone2Error) as exc:
+        mod.fetch_release("Lakr233/vphone-cli", "2.19.0")
+    assert "release list" in str(exc.value).lower()

@@ -50,8 +50,13 @@ def fetch_release(repo: str, version: str) -> Release:
         _API.format(repo=repo),
         headers={"Accept": "application/vnd.github+json", "User-Agent": "dokimos"},
     )
-    with urllib.request.urlopen(request, timeout=30) as response:  # noqa: S310 — fixed https host
-        payload = json.load(response)
+    try:
+        with urllib.request.urlopen(request, timeout=30) as response:  # noqa: S310 — fixed https host
+            payload = json.load(response)
+    except (OSError, ValueError) as exc:  # URLError/HTTPError are OSError; bad JSON is ValueError
+        raise Vphone2Error(
+            f"could not read the {repo} release list", diagnosis=str(exc)[:300]
+        ) from exc
     for release in payload:
         if release.get("tag_name") != version or release.get("draft"):
             continue
@@ -73,7 +78,10 @@ def fetch_release(repo: str, version: str) -> Release:
 
 
 def download(url: str, dest: Path) -> None:
-    urllib.request.urlretrieve(url, dest)  # noqa: S310 — fixed https release URL
+    try:
+        urllib.request.urlretrieve(url, dest)  # noqa: S310 — fixed https release URL
+    except OSError as exc:
+        raise Vphone2Error(f"could not download {url}", diagnosis=str(exc)[:300]) from exc
 
 
 def unpack(archive: Path, into: Path) -> Path:
