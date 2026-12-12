@@ -128,3 +128,14 @@ def test_wait_for_guest_polls_until_device_info(monkeypatch):
 
     rpc = FakeRpc({"device.info": [RuntimeError("not up"), {"ios_version": "27.2"}]})
     assert wait_for_guest(rpc, timeout=5, sleep=lambda _s: None) is True
+
+
+def test_checked_raises_on_non_zero_exit(tmp_path):
+    import pytest
+
+    from dokimos.env.vphone2.errors import Vphone2Error
+
+    cli, _ = _cli(tmp_path, [ok("", stderr="AMFI blocked vphone-vm", returncode=137)])
+    with pytest.raises(Vphone2Error) as exc:
+        cli.fw_patch("Durian")
+    assert "AMFI blocked vphone-vm" in str(exc.value)

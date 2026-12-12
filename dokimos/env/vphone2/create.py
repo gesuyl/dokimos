@@ -63,6 +63,29 @@ class CreateRunner:
     def _stage(self, label: str) -> None:
         self._feed(f"# stage {label}")
 
+    def _boot(self, launch: Callable[[], Any]) -> Any:
+        """Arm, run one guest boot, and re-arm + retry once if AMFI refuses."""
+        from dokimos.env.vphone2.host_policy import is_amfi_blocked
+
+        def blocked(exc: Exception) -> bool:
+            # `_checked` puts the command output in `diagnosis`, not `str(exc)`.
+            return is_amfi_blocked(str(exc)) or is_amfi_blocked(getattr(exc, "diagnosis", ""))
+
+        self._arm()
+        try:
+            return launch()
+        except Exception as exc:  # noqa: BLE001
+            if not blocked(exc):
+                raise
+            self._arm()
+            try:
+                return launch()
+            except Exception as again:  # noqa: BLE001
+                raise RuntimeError(
+                    "AMFI blocked vphone-vm twice; run `dokimos vm setup` to re-arm the "
+                    f"allowlist. ({getattr(again, 'diagnosis', '') or again})"
+                ) from again
+
     def _ecid(self, build: str) -> str:
         path = self._library_root / build / "udid-prediction.txt"
         try:
@@ -122,8 +145,7 @@ class CreateRunner:
         self._cli.fw_patch(build)
         self._current = "restore"
         self._stage("restore")
-        self._arm()
-        self._cli.vm_launch_dfu(build)
+        self._boot(lambda: self._cli.vm_launch_dfu(build))
         for _ in range(90):
             if self._cli.recovery_probe(self._ecid(build)).returncode == 0:
                 break

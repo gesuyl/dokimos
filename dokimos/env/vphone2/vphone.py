@@ -53,8 +53,18 @@ class VphoneCLI:
             ["sudo", str(self._binary), *args], timeout if timeout is not None else self._timeout
         )
 
+    def _checked(
+        self, args: list[str], *, sudo: bool = False, timeout: float | None = None
+    ) -> CommandResult:
+        """Run a stage command, raising `Vphone2Error` on a non-zero exit."""
+        res = self._sudo(args, timeout=timeout) if sudo else self.run(args, timeout=timeout)
+        if res.returncode != 0:
+            detail = (res.stderr or res.stdout).strip()[:300] or f"exit {res.returncode}"
+            raise Vphone2Error(f"vphone-cli {args[0]} failed: {detail}", diagnosis=detail)
+        return res
+
     def json(self, args: list[str]) -> Any:
-        res = self.run(args)
+        res = self._checked(args)
         try:
             return json.loads(res.stdout)
         except json.JSONDecodeError as exc:
@@ -104,7 +114,7 @@ class VphoneCLI:
         return self.json(args)
 
     def vm_new(self, name: str, *, cpu: int, memory: int, disk: int) -> CommandResult:
-        return self.run(
+        return self._checked(
             [
                 "vm",
                 "new",
@@ -133,19 +143,21 @@ class VphoneCLI:
         ]
         if device:
             args += ["--device", device]
-        return self.run([*args, *self._lib()], timeout=3600.0)
+        return self._checked([*args, *self._lib()], timeout=3600.0)
 
     def fw_kernelcache(self, name: str) -> CommandResult:
-        return self.run(["fw", "kernelcache", name, *self._lib()], timeout=900.0)
+        return self._checked(["fw", "kernelcache", name, *self._lib()], timeout=900.0)
 
     def fw_kernelcache_link(self, name: str) -> CommandResult:
-        return self._sudo(["fw", "kernelcache", name, *self._lib(), "--link-only"], timeout=900.0)
+        return self._checked(
+            ["fw", "kernelcache", name, *self._lib(), "--link-only"], sudo=True, timeout=900.0
+        )
 
     def fw_patch(self, name: str) -> CommandResult:
-        return self.run(["fw", "patch", name, *self._lib()], timeout=1800.0)
+        return self._checked(["fw", "patch", name, *self._lib()], timeout=1800.0)
 
     def vm_launch_dfu(self, name: str) -> CommandResult:
-        return self.run(["vm", "launch", name, "--dfu", *self._lib()], timeout=120.0)
+        return self._checked(["vm", "launch", name, "--dfu", *self._lib()], timeout=120.0)
 
     def vm_launch_detached(self, name: str, *, log_path: Path) -> subprocess.Popen:
         """Start `vm launch` in its own session so a wait-for-guest can poll it."""
@@ -164,17 +176,17 @@ class VphoneCLI:
         return self.run(["restore", name, *self._lib()], timeout=1800.0)
 
     def vm_stop(self, name: str) -> CommandResult:
-        return self.run(["vm", "stop", name, "--timeout", "20", *self._lib()])
+        return self._checked(["vm", "stop", name, "--timeout", "20", *self._lib()])
 
     def cfw_install(self, name: str) -> CommandResult:
-        return self._sudo(
-            ["cfw", "install", name, *self._lib(), "--keep-artifacts"], timeout=1800.0
+        return self._checked(
+            ["cfw", "install", name, *self._lib(), "--keep-artifacts"], sudo=True, timeout=1800.0
         )
 
     def template_trim(
         self, name: str, *, tier: str = "standard", languages: str = "en"
     ) -> CommandResult:
-        return self.run(
+        return self._checked(
             [
                 "vm",
                 "template",
@@ -190,7 +202,9 @@ class VphoneCLI:
         )
 
     def template_setup(self, name: str) -> CommandResult:
-        return self.run(["vm", "template", "setup", name, "--strict", *self._lib()], timeout=1800.0)
+        return self._checked(
+            ["vm", "template", "setup", name, "--strict", *self._lib()], timeout=1800.0
+        )
 
     def template_adopt(self, name: str, *, iphone_source: str, cloudos_source: str) -> dict:
         return self.json(
@@ -211,7 +225,7 @@ class VphoneCLI:
     def vm_create_from_template(
         self, name: str, *, template: str, cpu: int, memory: int, network: str
     ) -> CommandResult:
-        return self.run(
+        return self._checked(
             [
                 "vm",
                 "create",
@@ -231,4 +245,4 @@ class VphoneCLI:
         )
 
     def vm_delete(self, name: str) -> CommandResult:
-        return self.run(["vm", "delete", name, "--force", *self._lib()])
+        return self._checked(["vm", "delete", name, "--force", *self._lib()])

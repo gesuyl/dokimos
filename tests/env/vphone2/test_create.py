@@ -111,3 +111,19 @@ def test_failure_names_the_adopt_stage(tmp_path):
         "Durian", iphone_source="IOS", cloudos_source="CLOUD"
     )
     assert not result.ok and result.failed_stage == "adopt template"
+
+
+def test_boot_retries_once_after_rearming(tmp_path):
+    cli = _FakeVphone()
+    boot = {"n": 0}
+
+    def launch():
+        boot["n"] += 1
+        if boot["n"] == 1:
+            raise RuntimeError("error: AMFI blocked vphone-vm, so the VM could not start.")
+
+    arms: list[str] = []
+    runner = _runner(cli, tmp_path, arms)
+    runner._boot(launch)  # first attempt blocked, re-arm, second ok
+    assert boot["n"] == 2
+    assert arms == ["arm", "arm"]  # arm before each attempt
