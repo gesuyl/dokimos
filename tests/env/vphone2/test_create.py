@@ -100,3 +100,14 @@ def test_warm_template_skips_the_build(tmp_path):
     result = _runner(cli, tmp_path, []).run("Durian", iphone_source="IOS", cloudos_source="CLOUD")
     assert result.ok
     assert cli.calls == ["find", "clone", "firstboot"]
+
+
+def test_failure_names_the_adopt_stage(tmp_path):
+    class _AdoptBoom(_FakeVphone):
+        def template_adopt(self, name, **kw):
+            raise RuntimeError("adopt boom")
+
+    result = _runner(_AdoptBoom(), tmp_path, []).run(
+        "Durian", iphone_source="IOS", cloudos_source="CLOUD"
+    )
+    assert not result.ok and result.failed_stage == "adopt template"

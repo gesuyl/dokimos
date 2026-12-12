@@ -53,6 +53,7 @@ class CreateRunner:
         self._library_root = library_root
         self._live = live
         self._sleep = sleep
+        self._current: str = "find template"
         self._arm = arm or (lambda *a, **k: host_policy.arm_amfi(bundle, cli))
 
     def _feed(self, line: str) -> None:
@@ -93,6 +94,8 @@ class CreateRunner:
             if found.get("usable") and found.get("id"):
                 return self._clone(name, found["id"], began)
             self._build(build, iphone_source, cloudos_source, device)
+            self._current = "adopt template"
+            self._stage("adopt template")
             adopted = self._cli.template_adopt(
                 build, iphone_source=iphone_source, cloudos_source=cloudos_source
             )
