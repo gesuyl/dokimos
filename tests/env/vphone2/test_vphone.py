@@ -8,7 +8,7 @@ import pytest
 
 from dokimos.env.vphone2.bundle import bundle_executable
 from dokimos.env.vphone2.errors import Vphone2Error
-from dokimos.env.vphone2.vphone import VphoneCLI
+from dokimos.env.vphone2.vphone import DOWNLOAD_CONNECTIONS, VphoneCLI
 from dokimos.host.runner import CommandResult
 from tests.env.vphone2._fakes import FakeRunner, ok
 
@@ -244,7 +244,18 @@ def test_fw_prepare_passes_download_connections(tmp_path):
     cli, runner = _cli(tmp_path, [ok("")])
     cli.fw_prepare("template-x", iphone_source="IOS", cloudos_source="CLOUD")
     argv = runner.calls[0]
-    assert argv[argv.index("--download-connections") + 1] == "16"
+    assert argv[argv.index("--download-connections") + 1] == str(DOWNLOAD_CONNECTIONS)
+
+
+def test_fw_prepare_uses_the_constructor_connection_count(tmp_path):
+    bundle = tmp_path / "VPhone.bundle"
+    (bundle / "Contents" / "MacOS").mkdir(parents=True)
+    bundle_executable(bundle, "vphone-cli").write_text("x")
+    runner = FakeRunner([ok("")])
+    cli = VphoneCLI(bundle, library_root=tmp_path / "m", runner=runner, download_connections=4)
+    cli.fw_prepare("t", iphone_source="IOS", cloudos_source="CLOUD")
+    argv = runner.calls[0]
+    assert argv[argv.index("--download-connections") + 1] == "4"
 
 
 def test_stream_feeds_each_line_and_captures(tmp_path):

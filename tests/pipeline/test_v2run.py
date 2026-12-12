@@ -77,7 +77,7 @@ def test_booting_a_stopped_machine_arms_amfi_before_launching(tmp_path: Path, mo
     order: list[str] = []
 
     class _Cli:
-        def __init__(self, core_bundle, *, library_root):
+        def __init__(self, core_bundle, *, library_root, **_kwargs):
             pass
 
         def machine(self, name):

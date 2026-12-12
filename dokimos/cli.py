@@ -117,7 +117,9 @@ def build_parser() -> argparse.ArgumentParser:
         "prefetch", help="Download the pinned IPSWs into the shared cache (no build)."
     )
     p_vm_prefetch.add_argument(
-        "--connections", type=int, default=16, help="range connections per IPSW (default: 16)"
+        "--connections",
+        type=int,
+        help="range connections per IPSW (default: the ipsw_connections config)",
     )
     sub.add_parser(
         "coverage",
@@ -173,7 +175,9 @@ def _vphone_cli(cfg: Any) -> Any:
     # bundle must not reach subprocess.run and traceback out of a command.
     if not bundle_executable(bundle, "vphone-cli").is_file():
         return None
-    return VphoneCLI(bundle, library_root=_library_root(cfg))
+    return VphoneCLI(
+        bundle, library_root=_library_root(cfg), download_connections=cfg.ipsw_connections
+    )
 
 
 def _wait_for_vphoned(cfg: Any, machine: str, *, timeout: float = 300.0) -> bool:
@@ -432,7 +436,7 @@ def _cmd_vm_prefetch(args: argparse.Namespace) -> int:
         paths = prefetch(
             sources,
             cache_dir=IPSW_CACHE,
-            connections=args.connections,
+            connections=args.connections or cfg.ipsw_connections,
             on_line=lambda line: print(styler.dim(f"  {line}")),
         )
     except Vphone2Error as exc:
@@ -474,7 +478,7 @@ def _cmd_vm_create(args: argparse.Namespace) -> int:
         return 1
 
     bundle = bundle_path(bundle_version)
-    cli = VphoneCLI(bundle, library_root=library_root)
+    cli = VphoneCLI(bundle, library_root=library_root, download_connections=cfg.ipsw_connections)
     existing = None
     with contextlib.suppress(Vphone2Error):
         existing = cli.machine(name)

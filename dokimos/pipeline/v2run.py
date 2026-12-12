@@ -101,7 +101,9 @@ def run_assessment_2x(
             manifest.source_commit = record_source_commit(source)
 
         lib_root = config.library_root or library_root(config.vphone_root)
-        cli = VphoneCLI(core_bundle, library_root=lib_root)
+        cli = VphoneCLI(
+            core_bundle, library_root=lib_root, download_connections=config.ipsw_connections
+        )
         machine_info = cli.machine(machine)
         if machine_info is None and config.iphone_source and config.cloudos_source:
             progress(f"creating 2.x machine {machine} from its template")

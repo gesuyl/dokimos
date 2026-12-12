@@ -140,7 +140,7 @@ def test_vm_status_verifies_the_bundle_by_default(monkeypatch, capsys, tmp_path)
     )
 
     class _Cli:
-        def __init__(self, bundle, *, library_root):
+        def __init__(self, bundle, *, library_root, **_kwargs):
             self.bundle = bundle
 
         def machine(self, name):
@@ -171,7 +171,7 @@ def test_vm_status_no_verify_is_read_only(monkeypatch, capsys, tmp_path):
     )
 
     class _Cli:
-        def __init__(self, bundle, *, library_root):
+        def __init__(self, bundle, *, library_root, **_kwargs):
             pass
 
         def machine(self, name):
@@ -204,7 +204,7 @@ def test_vm_status_host_verify_row_fails_when_amfi_stays_blocked(monkeypatch, ca
     monkeypatch.setattr("dokimos.env.vphone2.host_policy.arm_amfi", blocked)
 
     class _Cli:
-        def __init__(self, bundle, *, library_root):
+        def __init__(self, bundle, *, library_root, **_kwargs):
             pass
 
         def machine(self, name):
@@ -233,7 +233,7 @@ def test_vm_create_arms_before_booting_a_stopped_machine(monkeypatch, capsys, tm
     order: list[str] = []
 
     class _Cli:
-        def __init__(self, bundle, *, library_root):
+        def __init__(self, bundle, *, library_root, **_kwargs):
             pass
 
         def machine(self, name):
@@ -261,7 +261,7 @@ def test_decrypt_arms_before_booting_a_stopped_machine(monkeypatch, capsys, tmp_
     order: list[str] = []
 
     class _Cli:
-        def __init__(self, bundle, *, library_root):
+        def __init__(self, bundle, *, library_root, **_kwargs):
             pass
 
         def machine(self, name):
@@ -315,7 +315,7 @@ def test_vm_create_provisions_and_creates_the_machine(monkeypatch, capsys, tmp_p
     _patch_bundle(monkeypatch, tmp_path)
 
     class _Cli:
-        def __init__(self, bundle, *, library_root):
+        def __init__(self, bundle, *, library_root, **_kwargs):
             self.bundle = bundle
             self.library_root = library_root
 
@@ -380,7 +380,7 @@ def test_vm_cli_and_wait_resolve_the_same_machine_root(monkeypatch, tmp_path):
     created: dict = {}
 
     class _Cli:
-        def __init__(self, bundle, *, library_root):
+        def __init__(self, bundle, *, library_root, **_kwargs):
             created["library_root"] = library_root
 
     monkeypatch.setattr("dokimos.env.vphone2.vphone.VphoneCLI", _Cli)

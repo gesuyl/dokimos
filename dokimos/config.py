@@ -148,6 +148,10 @@ class DokimosConfig:
         "b89f64746b914cd641d7d6906c21fbd3a1e932953d7e09ac583c643503bb4056"
     )
     device: str = "iPhone17,3"
+    # Range connections each IPSW downloads over during `fw prepare` (vphone's
+    # own default is 4). More can help a slow link, but a CDN may cap the
+    # aggregate per IP — tune this to A/B.
+    ipsw_connections: int = 8
     proxy: ProxyConfig = field(default_factory=ProxyConfig)
     vphone_root: Path | None = None
     drive_steps: tuple[DriveStep, ...] = ()

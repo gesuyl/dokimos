@@ -22,7 +22,7 @@ if TYPE_CHECKING:
 
 #: Range connections each IPSW downloads over during `fw prepare` (vphone's own
 #: default is 4). The download is the slowest single step on a cold cache.
-DOWNLOAD_CONNECTIONS = 16
+DOWNLOAD_CONNECTIONS = 8
 
 
 class VphoneCLI:
@@ -34,6 +34,7 @@ class VphoneCLI:
         runner: CommandRunner | None = None,
         timeout: float = 60.0,
         on_line: Callable[[str], None] | None = None,
+        download_connections: int = DOWNLOAD_CONNECTIONS,
     ) -> None:
         self._bundle = bundle
         self._binary = bundle_executable(bundle, "vphone-cli")
@@ -41,6 +42,7 @@ class VphoneCLI:
         self._runner = runner or LocalCommandRunner()
         self._timeout = timeout
         self._on_line = on_line
+        self._download_connections = download_connections
 
     @property
     def binary(self) -> Path:
@@ -191,8 +193,9 @@ class VphoneCLI:
         iphone_source: str,
         cloudos_source: str,
         device: str | None = None,
-        connections: int = DOWNLOAD_CONNECTIONS,
+        connections: int | None = None,
     ) -> CommandResult:
+        connections = self._download_connections if connections is None else connections
         args = [
             "fw",
             "prepare",
