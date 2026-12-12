@@ -60,12 +60,55 @@ def test_stages_advance_never_go_backwards(monkeypatch):
     live.feed("# stage patch firmware")
     live.feed("# stage find template")  # earlier stage -> ignored
     frame = _plain(live.frame())
-    assert frame[0] == "  ✓ find template"
-    assert frame[1] == "  ✓ create machine"  # skipped, so ticked off
+    assert frame[0] == "  ✓ find template  [0:00]"  # done, with its duration
+    assert frame[1] == "  ✓ create machine"  # skipped, so ticked off (no duration)
     assert frame[2] == "  ✓ prepare firmware"
     assert "patch firmware" in frame[3] and "(0:00)" in frame[3]  # active + elapsed
     assert frame[4] == "  ○ restore"
     live.finish()
+
+
+def test_done_stages_show_their_duration(monkeypatch):
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    now = {"t": 0.0}
+    live = StageLog(_Tty(), clock=lambda: now["t"])
+    live.feed("# stage prepare firmware")
+    now["t"] = 90.0
+    live.feed("# stage patch firmware")  # closes prepare at 1:30
+    frame = _plain(live.frame())
+    assert frame[2].strip() == "✓ prepare firmware  [1:30]"
+    live.finish()
+
+
+def test_the_marker_never_reaches_the_tail(monkeypatch):
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    live = StageLog(_Tty(), clock=lambda: 0.0)
+    live.feed("# stage find template")
+    live.feed("real output")
+    tail = _plain(live.frame())[len(CREATE_STAGES) + 1 :]
+    assert any("real output" in line for line in tail)
+    assert not any("# stage" in line for line in tail)
+    live.finish()
+
+
+def test_sudo_lines_are_highlighted(monkeypatch):
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    live = StageLog(_Tty(), clock=lambda: 0.0)
+    live.feed("ordinary output")
+    live.feed("sudo: a password is required")
+    tail = live.frame()[len(CREATE_STAGES) + 1 :]
+    assert any("▶" in line and "sudo" in line for line in tail)
+    assert not any("▶" in line and "ordinary" in line for line in tail)
+    live.finish()
+
+
+def test_finish_hides_the_tail(monkeypatch):
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    live = StageLog(_Tty(), clock=lambda: 0.0)
+    live.feed("noise")
+    assert len(live.frame()) == len(CREATE_STAGES) + 1 + 6
+    live.finish()
+    assert len(live.frame()) == len(CREATE_STAGES)  # the tail is gone
 
 
 def test_log_window_is_a_fixed_size(monkeypatch):

@@ -429,9 +429,9 @@ def _cmd_vm_create(args: argparse.Namespace) -> int:
         repo=cfg.vphone_repo,
         asset_url=cfg.bundle_asset_url,
     )
-    _render_provision(report, styler=styler)
     blocker = report.first_blocker
     if blocker is not None:
+        _render_provision(report, styler=styler)  # silent when there is nothing to fix
         print(f"provisioning blocked at {blocker.tier}", file=sys.stderr)
         return 1
     if not bundle_version:
@@ -450,10 +450,8 @@ def _cmd_vm_create(args: argparse.Namespace) -> int:
             cli.vm_delete(name)
         existing = None
 
+    live: StageLog | None = None
     if existing is None:
-        print(
-            f"creating machine {name} (template find -> build -> DFU restore -> CFW -> first boot)"
-        )
         live = StageLog(
             sys.stderr, stages=CREATE_STAGES, tail=0 if args.quiet else 6, enabled=not args.verbose
         )
@@ -465,6 +463,7 @@ def _cmd_vm_create(args: argparse.Namespace) -> int:
             preset=args.preset or "standard",
         )
         if not result.ok:
+            live.finish()
             detail = f": {result.detail}" if result.detail else ""
             print(f"ABORTED: create failed at {result.failed_stage}{detail}", file=sys.stderr)
             return 1
@@ -481,14 +480,17 @@ def _cmd_vm_create(args: argparse.Namespace) -> int:
         cli.vm_launch_detached(name, log_path=library_root / name / "dokimos-launch.log")
 
     if not _wait_for_vphoned(cfg, name):
+        if live is not None:
+            live.finish()
         print(
             f"machine {name} did not answer on vphone.sock; retry `dokimos vm status {name}`",
             file=sys.stderr,
         )
         return 1
+    if live is not None:
+        live.finish()  # ticks the last stage and drops the tail
     print()
     print(styler.bold(f"machine {name} is ready"))
-    print(styler.dim(f"  next: dokimos run --vm {name} app.ipa"))
     return 0
 
 

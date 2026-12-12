@@ -24,6 +24,11 @@ _DIM = "\x1b[2m"
 _RESET = "\x1b[0m"
 _GREEN = "\x1b[32m"
 _CYAN = "\x1b[36m"
+_YELLOW = "\x1b[33m"
+
+#: A line that wants the operator's attention — a `sudo` command or its prompt —
+#: rendered bright in the tail instead of the usual dim.
+_PROMPT = re.compile(r"sudo|password", re.I)
 
 #: The ``dokimos vm create`` pipeline, in order (the "full list" the stages are
 #: ticked off against). Canonical here: ``CreateRunner`` feeds the matching
@@ -109,6 +114,8 @@ class StageLog:
         self._current = -1
         self._logs: deque[str] = deque(maxlen=self._tail)
         self._stage_started = clock()
+        self._durations: dict[int, float] = {}
+        self._finished = False
         self._spin = 0
         self._height = 0
         self._drawn = False
@@ -152,9 +159,12 @@ class StageLog:
         if self._ticker is not None:
             self._ticker.join(timeout=1)
         with self._lock:
+            if self._current >= 0:
+                self._durations.setdefault(self._current, self._clock() - self._stage_started)
             for stage in self._lines:
                 stage.state = "done"
             self._logs.clear()
+            self._finished = True  # hides the tail; the list stands alone
             if self._enabled and self._drawn:
                 self._draw()
         if summary:
@@ -176,6 +186,7 @@ class StageLog:
         if index <= self._current:
             return  # never go backwards
         if self._current >= 0:
+            self._durations.setdefault(self._current, self._clock() - self._stage_started)
             self._lines[self._current].state = "done"
         for skipped in range(self._current + 1, index):
             self._lines[skipped].state = "done"
@@ -198,22 +209,39 @@ class StageLog:
         clock = f"{elapsed // 60}:{elapsed % 60:02d}"
         return f"  {_CYAN}{spin}{_RESET} {stage.name:<{width}}  {_DIM}({clock}){_RESET}"
 
+    def _done_line(self, index: int, stage: _Stage) -> str:
+        took = self._durations.get(index)
+        clock = (
+            f"  {_DIM}[{int(took) // 60}:{int(took) % 60:02d}]{_RESET}" if took is not None else ""
+        )
+        return f"  {_GREEN}✓{_RESET} {stage.name}{clock}"
+
+    def _log_line(self, log: str) -> str:
+        text = log[: self._width - 4]
+        if _PROMPT.search(log):
+            return f"  {_YELLOW}▶ {text}{_RESET}"
+        return f"  {_DIM}{text}{_RESET}"
+
     def _block(self) -> list[str]:
         width = max((len(stage.name) for stage in self._lines), default=0)
         lines: list[str] = []
-        for stage in self._lines:
+        for index, stage in enumerate(self._lines):
             if stage.state == "done":
-                lines.append(f"  {_GREEN}✓{_RESET} {stage.name}")
+                lines.append(self._done_line(index, stage))
             elif stage.state == "active":
                 lines.append(self._active_line(stage, width))
             else:
                 lines.append(f"  {_DIM}○ {stage.name}{_RESET}")
-        if self._tail:
+        if self._tail and not self._finished:
             lines.append(f"  {_DIM}{'─' * max(0, self._width - 4)}{_RESET}")
             for log in self._logs:
-                lines.append(f"  {_DIM}{log[: self._width - 4]}{_RESET}")
+                lines.append(self._log_line(log))
             lines.extend([""] * (self._tail - len(self._logs)))
-        return lines
+        # Never let the block reach the last row: a terminal scroll would make the
+        # next cursor-up redraw land off by the scrolled amount (duplicated rows).
+        rows = shutil.get_terminal_size((100, 24)).lines
+        limit = max(1, rows - 2)
+        return lines[-limit:] if len(lines) > limit else lines
 
     def _draw(self) -> None:
         if not self._enabled:
@@ -222,7 +250,7 @@ class StageLog:
             self._stream.write(f"\r\x1b[{self._height}A")
         block = self._block()
         out = "".join(f"\r\x1b[K{line}\n" for line in block[:-1])
-        out += f"\r\x1b[K{block[-1]}"
+        out += f"\r\x1b[K{block[-1]}\x1b[J"  # clear any rows left below a shrunk block
         self._stream.write(out)
         self._stream.flush()
         self._height = len(block) - 1
