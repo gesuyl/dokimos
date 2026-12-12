@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -53,37 +54,52 @@ class CreateRunner:
     def _stage(self, label: str) -> None:
         self._feed(f"# stage {label}")
 
-    def _boot(self, launch: Callable[[], Any]) -> Any:
-        """Arm, run one guest boot, and re-arm + retry once if AMFI refuses."""
+    def _boot_detached(self, start: Callable[[], Any], *, log_path: Path) -> Any:
+        """Arm, start a detached guest boot, and re-arm + retry once if it dies
+        immediately with an AMFI refusal (AMFI refuses at exec, so a blocked
+        launch is gone within a moment)."""
         from dokimos.env.vphone2.host_policy import is_amfi_blocked
 
-        def blocked(exc: Exception) -> bool:
-            # The command output sits in diagnosis (and, for _checked, in the message too).
-            return is_amfi_blocked(str(exc)) or is_amfi_blocked(getattr(exc, "diagnosis", ""))
-
-        self._arm()
-        try:
-            return launch()
-        except Exception as exc:  # noqa: BLE001
-            if not blocked(exc):
-                raise
+        for _ in range(2):
             self._arm()
-            try:
-                return launch()
-            except Exception as again:  # noqa: BLE001
-                if not blocked(again):
-                    raise
-                raise RuntimeError(
-                    "AMFI blocked vphone-vm twice; run `dokimos vm setup` to re-arm the "
-                    f"allowlist. ({getattr(again, 'diagnosis', '') or again})"
-                ) from again
+            proc = start()
+            for _ in range(20):
+                if proc.poll() is not None:
+                    break
+                self._sleep(0.3)
+            if proc.poll() is None:
+                return proc
+            text = self._read_log(log_path)
+            if not is_amfi_blocked(text):
+                raise RuntimeError(text.strip()[-300:] or "the guest boot exited early")
+        raise RuntimeError(
+            "AMFI blocked vphone-vm twice; run `dokimos vm setup` to re-arm the allowlist."
+        )
 
-    def _ecid(self, build: str) -> str:
-        path = self._library_root / build / "udid-prediction.txt"
+    @staticmethod
+    def _read_log(path: Path) -> str:
         try:
-            return path.read_text(encoding="utf-8").split("\n", 1)[0].strip()
+            return path.read_text(encoding="utf-8", errors="replace")
         except OSError:
             return ""
+
+    def _ecid(self, build: str) -> str:
+        """The ECID the DFU boot wrote to ``udid-prediction.txt`` (``ECID=…``,
+        else the UDID's second half)."""
+        path = self._library_root / build / "udid-prediction.txt"
+        try:
+            text = path.read_text(encoding="utf-8")
+        except OSError:
+            return ""
+        udid = ""
+        for line in text.splitlines():
+            key, _, value = line.partition("=")
+            key, value = key.strip(), value.strip()
+            if key == "ECID" and value:
+                return value
+            if key == "UDID":
+                udid = value
+        return udid.split("-", 1)[1] if "-" in udid else ""
 
     def run(
         self,
@@ -137,15 +153,35 @@ class CreateRunner:
         self._cli.fw_patch(build)
         self._current = "restore"
         self._stage("restore")
-        self._boot(lambda: self._cli.vm_launch_dfu(build))
+        dfu_log = self._library_root / build / "dokimos-dfu.log"
+        dfu = self._boot_detached(
+            lambda: self._cli.vm_launch_dfu(build, log_path=dfu_log), log_path=dfu_log
+        )
+        # The DFU boot writes the device identity once it is up; that file is the
+        # gate the restore waits on (`recovery-probe` uses its ECID).
+        identity = self._library_root / build / "udid-prediction.txt"
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline:
+            if identity.exists():
+                break
+            if dfu.poll() is not None:  # the boot died rather than reaching DFU
+                raise RuntimeError(
+                    self._read_log(dfu_log).strip()[-300:] or "the DFU boot exited early"
+                )
+            self._sleep(1)
+        else:
+            raise RuntimeError("the machine did not enter DFU mode within 30 seconds")
+        ecid = self._ecid(build)
         for _ in range(90):
-            if self._cli.recovery_probe(self._ecid(build)).returncode == 0:
+            if self._cli.recovery_probe(ecid).returncode == 0:
                 break
             self._sleep(2)
         else:
             raise RuntimeError("the device did not answer in DFU mode")
         self._cli.restore(build)
         self._cli.vm_stop(build)
+        with contextlib.suppress(Exception):  # `vm stop` ends the DFU boot
+            dfu.wait(timeout=20)
         self._current = "install CFW"
         self._stage("install CFW")
         self._cli.cfw_install(build)
@@ -167,8 +203,8 @@ class CreateRunner:
         )
         self._current = "first boot"
         self._stage("first boot")
-        self._arm()
-        self._cli.vm_launch_detached(
-            name, log_path=self._library_root / name / "dokimos-launch.log"
+        launch_log = self._library_root / name / "dokimos-launch.log"
+        self._boot_detached(
+            lambda: self._cli.vm_launch_detached(name, log_path=launch_log), log_path=launch_log
         )
         return CreateResult(True, template_id, None, "", time.monotonic() - began)

@@ -156,14 +156,24 @@ class VphoneCLI:
     def fw_patch(self, name: str) -> CommandResult:
         return self._checked(["fw", "patch", name, *self._lib()], timeout=1800.0)
 
-    def vm_launch_dfu(self, name: str) -> CommandResult:
-        return self._checked(["vm", "launch", name, "--dfu", *self._lib()], timeout=120.0)
+    def vm_launch_dfu(self, name: str, *, log_path: Path) -> subprocess.Popen:
+        """Start ``vm launch --dfu`` in its own session.
+
+        The DFU boot holds the guest open until the machine is stopped, so a
+        synchronous run would block forever (and time out) — the restore flow
+        starts it detached, then stops the machine after ``restore``.
+        """
+        return self._launch_detached(["vm", "launch", name, "--dfu"], log_path)
 
     def vm_launch_detached(self, name: str, *, log_path: Path) -> subprocess.Popen:
         """Start `vm launch` in its own session so a wait-for-guest can poll it."""
+        return self._launch_detached(["vm", "launch", name], log_path)
+
+    def _launch_detached(self, args: list[str], log_path: Path) -> subprocess.Popen:
+        log_path.parent.mkdir(parents=True, exist_ok=True)
         handle = log_path.open("wb")
         return subprocess.Popen(  # noqa: S603 — a fixed bundle binary
-            [str(self._binary), "vm", "launch", name, *self._lib()],
+            [str(self._binary), *args, *self._lib()],
             stdout=handle,
             stderr=subprocess.STDOUT,
             start_new_session=True,

@@ -6,6 +6,19 @@ from dokimos.env.vphone2.create import CreateRunner
 from tests.env.vphone2._fakes import ok
 
 
+class _FakeProc:
+    """A detached launch: `poll() is None` while it runs, a code once it exits."""
+
+    def __init__(self, *, alive: bool = True, returncode: int = 0):
+        self._rc = None if alive else returncode
+
+    def poll(self):
+        return self._rc
+
+    def wait(self, timeout=None):
+        return self._rc
+
+
 class _FakeVphone:
     def __init__(self, *, template=None):
         self.calls: list[str] = []
@@ -28,8 +41,11 @@ class _FakeVphone:
     def fw_patch(self, name):
         self.calls.append("patch")
 
-    def vm_launch_dfu(self, name):
+    def vm_launch_dfu(self, name, *, log_path):
         self.calls.append("dfu")
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        (log_path.parent / "udid-prediction.txt").write_text("ECID=0xFE01\n")
+        return _FakeProc()
 
     def recovery_probe(self, ecid):
         self.calls.append("probe")
@@ -59,7 +75,7 @@ class _FakeVphone:
 
     def vm_launch_detached(self, name, *, log_path):
         self.calls.append("firstboot")
-        return None
+        return _FakeProc()
 
 
 def _runner(cli, tmp_path, arms):
@@ -115,51 +131,89 @@ def test_failure_names_the_adopt_stage(tmp_path):
     assert not result.ok and result.failed_stage == "adopt template"
 
 
-def test_boot_retries_once_after_rearming(tmp_path):
-    cli = _FakeVphone()
-    boot = {"n": 0}
+def test_dfu_boot_that_dies_early_is_a_diagnosis(tmp_path):
+    class _DfuDies(_FakeVphone):
+        def vm_launch_dfu(self, name, *, log_path):
+            self.calls.append("dfu")
+            log_path.parent.mkdir(parents=True, exist_ok=True)
+            log_path.write_text("VZErrorDomain: virtualization unavailable")
+            return _FakeProc(alive=False, returncode=1)
 
-    def launch():
-        boot["n"] += 1
-        if boot["n"] == 1:
-            raise RuntimeError("error: AMFI blocked vphone-vm, so the VM could not start.")
+    result = _runner(_DfuDies(), tmp_path, []).run(
+        "Durian", iphone_source="IOS", cloudos_source="CLOUD"
+    )
+    assert not result.ok and result.failed_stage == "restore"
+    assert "virtualization unavailable" in result.detail
+
+
+@pytest.mark.parametrize(
+    ("text", "want"),
+    [
+        ("ECID=0x9\n", "0x9"),
+        ("UDID=00FE01-6EFCCD5B\n", "6EFCCD5B"),
+        ("garbage\n", ""),
+    ],
+)
+def test_ecid_parsing(tmp_path, text, want):
+    cli = _FakeVphone()
+    runner = _runner(cli, tmp_path, [])
+    machine = tmp_path / "machines" / "template-x"
+    machine.mkdir(parents=True)
+    (machine / "udid-prediction.txt").write_text(text)
+    assert runner._ecid("template-x") == want
+
+
+def test_boot_retries_once_after_rearming(tmp_path):
+    log = tmp_path / "dfu.log"
+    seq = iter([("error: AMFI blocked vphone-vm", False), ("ok", True)])
+
+    def start():
+        text, alive = next(seq)
+        log.write_text(text)
+        return _FakeProc(alive=alive, returncode=0 if alive else 137)
 
     arms: list[str] = []
-    runner = _runner(cli, tmp_path, arms)
-    runner._boot(launch)  # first attempt blocked, re-arm, second ok
-    assert boot["n"] == 2
+    runner = _runner(_FakeVphone(), tmp_path, arms)
+    proc = runner._boot_detached(start, log_path=log)
+    assert proc.poll() is None
     assert arms == ["arm", "arm"]  # arm before each attempt
 
 
 def test_boot_reports_a_double_block(tmp_path):
-    def launch():
-        raise RuntimeError("error: AMFI blocked vphone-vm")
+    log = tmp_path / "dfu.log"
+
+    def start():
+        log.write_text("error: AMFI blocked vphone-vm")
+        return _FakeProc(alive=False, returncode=137)
 
     runner = _runner(_FakeVphone(), tmp_path, [])
     with pytest.raises(RuntimeError, match="twice"):
-        runner._boot(launch)
+        runner._boot_detached(start, log_path=log)
 
 
 def test_boot_reraises_a_non_blocked_failure(tmp_path):
-    def launch():
-        raise RuntimeError("disk full")
+    log = tmp_path / "dfu.log"
+
+    def start():
+        log.write_text("disk full")
+        return _FakeProc(alive=False, returncode=1)
 
     arms: list[str] = []
     runner = _runner(_FakeVphone(), tmp_path, arms)
     with pytest.raises(RuntimeError, match="disk full"):
-        runner._boot(launch)
+        runner._boot_detached(start, log_path=log)
     assert arms == ["arm"]  # no retry for a non-block failure
 
 
 def test_boot_reraises_a_non_blocked_second_failure(tmp_path):
+    log = tmp_path / "dfu.log"
     calls = {"n": 0}
 
-    def launch():
+    def start():
         calls["n"] += 1
-        if calls["n"] == 1:
-            raise RuntimeError("error: AMFI blocked vphone-vm")
-        raise RuntimeError("disk full")
+        log.write_text("error: AMFI blocked vphone-vm" if calls["n"] == 1 else "disk full")
+        return _FakeProc(alive=False, returncode=137)
 
     runner = _runner(_FakeVphone(), tmp_path, [])
     with pytest.raises(RuntimeError, match="disk full"):
-        runner._boot(launch)
+        runner._boot_detached(start, log_path=log)
