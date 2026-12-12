@@ -60,11 +60,27 @@ def test_stages_advance_never_go_backwards(monkeypatch):
     live.feed("# stage patch firmware")
     live.feed("# stage find template")  # earlier stage -> ignored
     frame = _plain(live.frame())
-    assert frame[0] == "  ✓ find template  [0:00]"  # done, with its duration
+    assert frame[0] == "  ✓ find template     [0:00]"  # done, padded to the widest name
     assert frame[1] == "  ✓ create machine"  # skipped, so ticked off (no duration)
     assert frame[2] == "  ✓ prepare firmware"
     assert "patch firmware" in frame[3] and "(0:00)" in frame[3]  # active + elapsed
     assert frame[4] == "  ○ restore"
+    live.finish()
+
+
+def test_the_duration_column_lines_up(monkeypatch):
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    now = {"t": 0.0}
+    live = StageLog(_Tty(), clock=lambda: now["t"])
+    live.feed("# stage find template")  # short name
+    now["t"] = 5.0
+    live.feed("# stage prepare firmware")  # the longest name, now active
+    frame = _plain(live.frame())
+    # The `[mm:ss]` of a done stage and the `(mm:ss)` of the active one must
+    # start in the same column ("prepare firmware" is the widest name).
+    assert frame[0].index("[") == frame[2].index("(")
+    assert frame[0] == "  ✓ find template     [0:05]"
+    assert frame[2].endswith("prepare firmware  (0:00)")
     live.finish()
 
 
@@ -130,6 +146,25 @@ def test_keep_alive_ticker_redraws_while_silent(monkeypatch):
     time.sleep(0.1)  # no further feed: the ticker must keep redrawing
     live.finish()
     assert len(stream.text()) > before
+
+
+def test_a_width_change_is_picked_up_on_the_next_draw(monkeypatch):
+    # A terminal resized mid-run (an iTerm2 tab switch does it) must not keep the
+    # width frozen at construction: the clip would be too wide, the tail's long
+    # lines would wrap, and every cursor-up redraw would strand a duplicate row
+    # at the top of the block (the repeated "find template").
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    size = {"w": 100, "h": 24}
+    monkeypatch.setattr(
+        "dokimos.host.live.shutil.get_terminal_size",
+        lambda *args: (size["w"], size["h"]),
+    )
+    live = StageLog(_Tty(), clock=lambda: 0.0)
+    live.feed("x" * 300)  # a line longer than the *narrowed* terminal
+    size["w"] = 40
+    frame = _plain(live.frame())
+    assert all(len(line) <= 40 for line in frame)  # nothing wraps
+    live.finish()
 
 
 def test_no_color_disables_the_window(monkeypatch):

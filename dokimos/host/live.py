@@ -109,7 +109,6 @@ class StageLog:
         self._tail = max(0, tail)
         self._enabled = enabled and _is_tty(stream) and os.environ.get("NO_COLOR") is None
         self._clock = clock
-        self._width = max(40, shutil.get_terminal_size((100, 24)).columns)
         self._lines = [_Stage(name) for name in self._names]
         self._current = -1
         self._logs: deque[str] = deque(maxlen=self._tail)
@@ -209,37 +208,48 @@ class StageLog:
         clock = f"{elapsed // 60}:{elapsed % 60:02d}"
         return f"  {_CYAN}{spin}{_RESET} {stage.name:<{width}}  {_DIM}({clock}){_RESET}"
 
-    def _done_line(self, index: int, stage: _Stage) -> str:
+    def _done_line(self, index: int, stage: _Stage, width: int) -> str:
         took = self._durations.get(index)
-        clock = (
-            f"  {_DIM}[{int(took) // 60}:{int(took) % 60:02d}]{_RESET}" if took is not None else ""
+        if took is None:
+            return f"  {_GREEN}✓{_RESET} {stage.name}"
+        return (
+            f"  {_GREEN}✓{_RESET} {stage.name:<{width}}"
+            f"  {_DIM}[{int(took) // 60}:{int(took) % 60:02d}]{_RESET}"
         )
-        return f"  {_GREEN}✓{_RESET} {stage.name}{clock}"
 
-    def _log_line(self, log: str) -> str:
-        text = log[: self._width - 4]
+    def _log_line(self, log: str, columns: int) -> str:
+        text = log[: max(0, columns - 5)]  # leave a column so a full line never wraps
         if _PROMPT.search(log):
             return f"  {_YELLOW}▶ {text}{_RESET}"
         return f"  {_DIM}{text}{_RESET}"
 
+    @staticmethod
+    def _size() -> tuple[int, int]:
+        columns, lines = shutil.get_terminal_size((100, 24))
+        return max(40, columns), max(10, lines)
+
     def _block(self) -> list[str]:
+        # Read the size every draw: a terminal can be resized mid-run (a tab
+        # switch does it), and a width frozen at construction would let the
+        # tail's long lines wrap. A wrapped line makes the block taller than the
+        # cursor-up below assumes, so each redraw strands a copy of the top row.
+        columns, rows = self._size()
         width = max((len(stage.name) for stage in self._lines), default=0)
         lines: list[str] = []
         for index, stage in enumerate(self._lines):
             if stage.state == "done":
-                lines.append(self._done_line(index, stage))
+                lines.append(self._done_line(index, stage, width))
             elif stage.state == "active":
                 lines.append(self._active_line(stage, width))
             else:
                 lines.append(f"  {_DIM}○ {stage.name}{_RESET}")
         if self._tail and not self._finished:
-            lines.append(f"  {_DIM}{'─' * max(0, self._width - 4)}{_RESET}")
+            lines.append(f"  {_DIM}{'─' * max(0, columns - 4)}{_RESET}")
             for log in self._logs:
-                lines.append(self._log_line(log))
+                lines.append(self._log_line(log, columns))
             lines.extend([""] * (self._tail - len(self._logs)))
         # Never let the block reach the last row: a terminal scroll would make the
         # next cursor-up redraw land off by the scrolled amount (duplicated rows).
-        rows = shutil.get_terminal_size((100, 24)).lines
         limit = max(1, rows - 2)
         return lines[-limit:] if len(lines) > limit else lines
 
