@@ -64,7 +64,7 @@ def ensure_bundle_tier(
     """Acquire ``VPhone.bundle`` <version> under ``root`` — download it if absent."""
     try:
         path = ensure(version, repo=repo, asset_url=asset_url, root=root)
-    except Vphone2Error as exc:
+    except (Vphone2Error, OSError) as exc:  # local FS errors are diagnoses too
         return TierOutcome(
             "bundle",
             False,
