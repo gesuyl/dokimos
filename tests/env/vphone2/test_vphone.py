@@ -122,6 +122,29 @@ def test_vm_launch_detached_starts_a_new_session(tmp_path, monkeypatch):
     assert seen["kw"]["start_new_session"] is True
 
 
+def test_guest_push_writes_over_the_guest_socket(tmp_path, monkeypatch):
+    from dokimos.env.vphone2 import rpc as rpc_mod
+
+    calls: list[tuple[str, dict]] = []
+
+    class _Rpc:
+        def __init__(self, path):
+            self.path = path
+
+        def rpc(self, method, params=None):
+            calls.append((method, params or {}))
+
+    monkeypatch.setattr(rpc_mod, "VphonedRPC", _Rpc)
+    cli, _ = _cli(tmp_path, [])
+    src = tmp_path / "frida-server"
+    src.write_bytes(b"\x7fELF")
+    cli.guest_push("Durian", src, "/private/var/dokimos/frida-server", mode="755")
+    assert calls[0][0] == "files.write"
+    assert calls[0][1]["path"] == "/private/var/dokimos/frida-server"
+    assert calls[0][1]["encoding"] == "base64"
+    assert calls[1] == ("files.chmod", {"path": "/private/var/dokimos/frida-server", "mode": "755"})
+
+
 def test_wait_for_guest_polls_until_device_info(monkeypatch):
     from dokimos.env.vphone2.session import wait_for_guest
     from tests.env.vphone2._fakes import FakeRpc

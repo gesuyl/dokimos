@@ -246,3 +246,23 @@ class VphoneCLI:
 
     def vm_delete(self, name: str) -> CommandResult:
         return self._checked(["vm", "delete", name, "--force", *self._lib()])
+
+    # -- guest files -----------------------------------------------------
+
+    def guest_push(self, name: str, local: Path, remote: str, *, mode: str | None = None) -> None:
+        """Copy a host file to a running machine over its ``vphone.sock``.
+
+        The direct driver has no ``guest push`` subcommand, so the bytes go
+        through the guest's ``files.write`` RPC (base64) — the same API the
+        network setup uses. ``mode`` (e.g. ``"755"``) chmods the target after.
+        """
+        import base64
+
+        from dokimos.env.vphone2.machine import socket_path
+        from dokimos.env.vphone2.rpc import VphonedRPC
+
+        content = base64.b64encode(Path(local).read_bytes()).decode()
+        rpc = VphonedRPC(socket_path(Path(self._library_root), name))
+        rpc.rpc("files.write", {"path": remote, "content": content, "encoding": "base64"})
+        if mode is not None:
+            rpc.rpc("files.chmod", {"path": remote, "mode": mode})

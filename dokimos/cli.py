@@ -95,7 +95,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_vm_create.add_argument("name", nargs="?", help="machine name (default: golden_name)")
     p_vm_create.add_argument("--device", help="device model (default: config device)")
     p_vm_create.add_argument("--bundle", help="Core Bundle version (default: bundle_version)")
-    p_vm_create.add_argument("--preset", help="a Launchpad preset name or preset plist path")
+    p_vm_create.add_argument("--preset", help="a vphone-cli preset name or preset plist path")
     p_vm_create.add_argument(
         "--recreate", action="store_true", help="stop and delete an existing machine first"
     )
@@ -136,13 +136,42 @@ def _cmd_intake(ipa: Path) -> int:
     return 0 if prov.supported else 1
 
 
-def _clean_vm(vm_name: str) -> bool:
-    """`--clean`: stop and delete the 2.x machine named in the outcome."""
-    from dokimos.env.vphone2 import LaunchpadCLI
+def _vphone_cli(cfg: Any) -> Any:
+    """The direct `vphone-cli` driver for the configured Core Bundle, or None.
 
+    None means the bundle is not configured or not on disk; every caller turns
+    that into a diagnosis pointing at `dokimos vm setup`.
+    """
+    from dokimos.env.vphone2.bundle import LIBRARY_ROOT, bundle_path
+    from dokimos.env.vphone2.vphone import VphoneCLI
+
+    if not cfg.bundle_version:
+        return None
+    bundle = bundle_path(cfg.bundle_version)
+    if not bundle.exists():
+        return None
+    return VphoneCLI(bundle, library_root=cfg.library_root or LIBRARY_ROOT)
+
+
+def _wait_for_vphoned(cfg: Any, machine: str, *, timeout: float = 300.0) -> bool:
+    """Poll the machine's `vphone.sock` until vphoned answers."""
+    from dokimos.env.vphone2.machine import machines_root, socket_path
+    from dokimos.env.vphone2.rpc import VphonedRPC
+    from dokimos.env.vphone2.session import wait_for_guest
+
+    root = cfg.vphone_root / "machines" if cfg.vphone_root is not None else machines_root()
+    return wait_for_guest(VphonedRPC(socket_path(root, machine)), timeout=timeout)
+
+
+def _clean_vm(cfg: Any, vm_name: str) -> bool:
+    """`--clean`: stop and delete the 2.x machine named in the outcome."""
+    cli = _vphone_cli(cfg)
+    if cli is None:
+        print("the vphone Core Bundle is not installed", file=sys.stderr)
+        return False
     try:
-        cli = LaunchpadCLI()
-        cli.vm_stop(vm_name)
+        with contextlib.suppress(Exception):
+            cli.vm_stop(vm_name)  # already stopped is not a teardown failure
         cli.vm_delete(vm_name)
     except Exception as exc:  # noqa: BLE001 — a teardown failure is never a traceback
         print(f"ABORTED: {exc}", file=sys.stderr)
@@ -175,7 +204,7 @@ def _cmd_run(args: argparse.Namespace) -> int:
         print("  vm:        none (static-only)")
         return 2 if incomplete else 0
     if args.clean:
-        if not _clean_vm(outcome.vm_name):
+        if not _clean_vm(cfg, outcome.vm_name):
             return 1
         print(f"  vm:        {outcome.vm_name} (stopped and deleted via --clean)")
     else:
@@ -184,26 +213,30 @@ def _cmd_run(args: argparse.Namespace) -> int:
 
 
 def _cmd_decrypt(args: argparse.Namespace) -> int:
-    from dokimos.env.vphone2 import LaunchpadCLI, find_launchpad_cli
     from dokimos.env.vphone2 import frida as v2frida
+    from dokimos.env.vphone2.bundle import LIBRARY_ROOT
     from dokimos.env.vphone2.fairplay import FairPlayError, decrypt_installed_app
     from dokimos.pipeline.drive2 import session_for
 
-    if find_launchpad_cli() is None:
+    cfg = load_config()
+    cli = _vphone_cli(cfg)
+    if cli is None:
         print(
-            "vphone-launchpad is not installed; run `dokimos vm setup`",
+            "the vphone Core Bundle is not installed; run `dokimos vm setup`",
             file=sys.stderr,
         )
         return 1
-    cfg = load_config()
     machine = args.vm or cfg.golden_name
-    cli = LaunchpadCLI()
     info = cli.machine(machine)
     if info is None:
         print(f"machine {machine!r} not found", file=sys.stderr)
         return 1
     if not info.running:
-        cli.vm_start(machine, wait=True, timeout=300)
+        library_root = cfg.library_root or LIBRARY_ROOT
+        cli.vm_launch_detached(machine, log_path=library_root / machine / "dokimos-launch.log")
+        if not _wait_for_vphoned(cfg, machine):
+            print(f"machine {machine!r} did not come up", file=sys.stderr)
+            return 1
     session = session_for(machine, cfg)
     try:
         if cfg.frida_server is not None:
@@ -235,7 +268,7 @@ def _cmd_mcp() -> int:
     return 0
 
 
-_TIER_LABELS = {"launchpad-app": "launchpad app", "host-setup": "host setup", "bundle": "bundle"}
+_TIER_LABELS = {"bundle": "bundle", "host-policy": "host policy"}
 
 
 def _tier_rows(outcomes: Any) -> list[tuple[Status, str, str, str | None]]:
@@ -258,28 +291,9 @@ def _render_provision(report: Any, *, styler: Styler) -> None:
     _print_rows(_tier_rows(report.outcomes), styler=styler)
 
 
-def _create_summary(raw: str) -> str | None:
-    """A one-line summary from the create JSON: the template and total time."""
-    try:
-        data = json.loads(raw)
-    except (json.JSONDecodeError, TypeError):
-        return None
-    if not isinstance(data, dict):
-        return None
-    parts: list[str] = []
-    if data.get("template"):
-        parts.append(f"template {data['template']}")
-    steps = data.get("steps")
-    if isinstance(steps, list):
-        total = sum(int(s.get("seconds", 0)) for s in steps if isinstance(s, dict))
-        if total:
-            parts.append(f"{total // 60}m{total % 60:02d}s")
-    return " · ".join(parts) or None
-
-
 def _cmd_vm_status(name: str | None, *, verify: bool = True) -> int:
-    from dokimos.env.vphone2 import LaunchpadCLI
-    from dokimos.env.vphone2.errors import Vphone2Error
+    from dokimos.env.vphone2.bundle import bundle_path
+    from dokimos.env.vphone2.host_policy import arm_amfi
     from dokimos.env.vphone2.provision import host_status
 
     cfg = load_config()
@@ -290,29 +304,22 @@ def _cmd_vm_status(name: str | None, *, verify: bool = True) -> int:
         frida_deep=cfg.frida_deep,
     )
     report = host_status(bundle_version=cfg.bundle_version)
-    cli = LaunchpadCLI()
+    cli = _vphone_cli(cfg)
     machine = None
-    with contextlib.suppress(Exception):
-        machine = cli.machine(machine_name)
+    if cli is not None:
+        with contextlib.suppress(Exception):
+            machine = cli.machine(machine_name)
 
-    # `bundle verify` is the only thing that can see (and re-arm) the AMFI
-    # allowlist — it patches amfid in memory, so a reboot or an app reinstall
-    # silently drops it while every other check still reads ready.
+    # Arming AMFI is the only thing that makes `vphone-vm` launchable right now
+    # — it patches amfid in memory, so a reboot drops it while every other check
+    # still reads ready. `--no-verify` skips the arm for a read-only report.
     verify_row: tuple[Status, str, str, str | None] | None = None
-    if verify and report.ok and cfg.bundle_version:
+    if verify and report.ok and cli is not None and cfg.bundle_version:
         try:
-            verified = cli.bundle_verify(cfg.bundle_version)
-            state = (
-                verified.get("preflight", "unknown") if isinstance(verified, dict) else "unknown"
-            )
-            verify_row = (
-                "pass" if state == "passed" else "fail",
-                "host verify",
-                f"bundle {cfg.bundle_version} verified (preflight {state})",
-                None,
-            )
-        except Vphone2Error as exc:
-            verify_row = ("fail", "host verify", f"bundle verify failed: {exc}", None)
+            verdict = arm_amfi(bundle_path(cfg.bundle_version), cli)
+            verify_row = ("pass", "host verify", f"AMFI armed ({verdict.strip()[:60]})", None)
+        except Exception as exc:  # noqa: BLE001 — a failed arm is a row, not a traceback
+            verify_row = ("fail", "host verify", f"AMFI arm failed: {exc}", None)
 
     styler = Styler(use_colour())
     rows: list[tuple[Status, str, str, str | None]] = [
@@ -351,7 +358,7 @@ def _cmd_vm_status(name: str | None, *, verify: bool = True) -> int:
 
 
 def _cmd_vm_setup(args: argparse.Namespace) -> int:
-    """Tiers 1 + 2 only: install the app, open it for Host Setup, pin the bundle.
+    """Acquire the Core Bundle, then grant the host policy. No machine.
 
     The same code path `vm create` runs first, stopped before a machine exists.
     """
@@ -377,18 +384,20 @@ def _cmd_vm_setup(args: argparse.Namespace) -> int:
 
 
 def _cmd_vm_create(args: argparse.Namespace) -> int:
-    from dokimos.env.vphone2 import LaunchpadCLI
-    from dokimos.env.vphone2.errors import Vphone2Error
+    from dokimos.env.vphone2.bundle import LIBRARY_ROOT, bundle_path
+    from dokimos.env.vphone2.create import CreateRunner
     from dokimos.env.vphone2.provision import provision_host
+    from dokimos.env.vphone2.vphone import VphoneCLI
 
     cfg = load_config()
     name = args.name or cfg.golden_name
-    bundle = args.bundle or cfg.bundle_version
+    bundle_version = args.bundle or cfg.bundle_version
+    library_root = cfg.library_root or LIBRARY_ROOT
     styler = Styler(use_colour())
     print(styler.heading(f"dokimos vm create   {name}"))
     print()
     report = provision_host(
-        bundle_version=bundle,
+        bundle_version=bundle_version,
         repo=cfg.vphone_repo,
         asset_url=cfg.bundle_asset_url,
     )
@@ -397,52 +406,52 @@ def _cmd_vm_create(args: argparse.Namespace) -> int:
     if blocker is not None:
         print(f"provisioning blocked at {blocker.tier}", file=sys.stderr)
         return 1
-
-    cli = LaunchpadCLI()
-    try:
-        existing = cli.machine(name)
-    except Vphone2Error as exc:
-        print(f"ABORTED: {exc}", file=sys.stderr)
+    if not bundle_version:
+        print("no Core Bundle version configured", file=sys.stderr)
         return 1
+
+    bundle = bundle_path(bundle_version)
+    cli = VphoneCLI(bundle, library_root=library_root)
+    existing = None
+    with contextlib.suppress(Exception):
+        existing = cli.machine(name)
     if existing is not None and args.recreate:
         print(f"recreating machine {name}")
-        cli.vm_stop(name)
-        cli.vm_delete(name)
+        with contextlib.suppress(Exception):
+            cli.vm_stop(name)  # already stopped is not a failure
+            cli.vm_delete(name)
         existing = None
+
     if existing is None:
-        print(f"creating machine {name} (download -> patch -> DFU restore -> CFW -> first boot)")
+        print(
+            f"creating machine {name} (template find -> build -> DFU restore -> CFW -> first boot)"
+        )
         live = StageLog(
             sys.stderr, stages=CREATE_STAGES, tail=0 if args.quiet else 6, enabled=not args.verbose
         )
-        try:
-            raw = cli.vm_create(
-                name,
-                iphone_source=cfg.iphone_source,
-                cloudos_source=cfg.cloudos_source,
-                device=args.device or cfg.device,
-                preset=args.preset,
-                live=live,
-            )
-        except Vphone2Error as exc:
-            print(f"ABORTED: {exc}", file=sys.stderr)
+        result = CreateRunner(cli, bundle=bundle, library_root=library_root, live=live).run(
+            name,
+            iphone_source=cfg.iphone_source,
+            cloudos_source=cfg.cloudos_source,
+            device=args.device or cfg.device,
+            preset=args.preset or "standard",
+        )
+        if not result.ok:
+            detail = f": {result.detail}" if result.detail else ""
+            print(f"ABORTED: create failed at {result.failed_stage}{detail}", file=sys.stderr)
             return 1
-        if args.verbose:
-            if raw:
-                print(raw, end="" if raw.endswith("\n") else "\n")
-        else:
-            summary = _create_summary(raw)
-            if summary:
-                print(styler.dim(f"  {summary}"))
-        existing = cli.machine(name)
-    if existing is None:
+    elif not existing.running:
+        # An existing but stopped machine: boot it (the same detached launch the
+        # create pipeline uses) so the wait below has vphoned to answer.
+        print(f"booting machine {name} (waiting for vphoned)")
+        cli.vm_launch_detached(name, log_path=library_root / name / "dokimos-launch.log")
+
+    if not _wait_for_vphoned(cfg, name):
         print(
-            f"machine {name} was not created; read `vphone-launchpad-cli vm log {name}`",
+            f"machine {name} did not answer on vphone.sock; retry `dokimos vm status {name}`",
             file=sys.stderr,
         )
         return 1
-    if not existing.running:
-        print(f"booting machine {name} (waiting for vphoned)")
-        cli.vm_start(name, wait=True, timeout=300)
     print()
     print(styler.bold(f"machine {name} is ready"))
     print(styler.dim(f"  next: dokimos run --vm {name} app.ipa"))

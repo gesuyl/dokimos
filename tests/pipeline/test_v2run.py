@@ -23,10 +23,12 @@ class _Deps:
     checks = None
 
 
-def test_vm_run_aborts_clearly_when_launchpad_is_missing(tmp_path: Path, monkeypatch) -> None:
+def test_vm_run_aborts_clearly_when_the_bundle_is_missing(tmp_path: Path, monkeypatch) -> None:
     import dokimos.pipeline.v2run as v2run
 
-    monkeypatch.setattr(v2run, "find_launchpad_cli", lambda: None)
+    monkeypatch.setattr(
+        v2run, "bundle_path", lambda version, *, root=None: tmp_path / "missing" / "VPhone.bundle"
+    )
     with pytest.raises(RunAborted) as excinfo:
         v2run.run_assessment_2x(
             make_fixture_like_ipa(tmp_path),
@@ -36,5 +38,5 @@ def test_vm_run_aborts_clearly_when_launchpad_is_missing(tmp_path: Path, monkeyp
             source=None,
             deps=_Deps(),
         )
-    assert "vphone-launchpad is not installed" in str(excinfo.value)
+    assert "Core Bundle is not installed" in str(excinfo.value)
     assert "vm setup" in (excinfo.value.diagnosis or "")

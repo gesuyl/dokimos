@@ -25,8 +25,8 @@ _RESET = "\x1b[0m"
 _GREEN = "\x1b[32m"
 _CYAN = "\x1b[36m"
 
-#: The launchpad ``vm create`` pipeline, in order (the "full list" the stages are
-#: ticked off against).
+#: The ``dokimos vm create`` pipeline, in order (the "full list" the stages are
+#: ticked off against). Kept in step with ``env.vphone2.create.CREATE_STAGES``.
 CREATE_STAGES: tuple[str, ...] = (
     "find template",
     "create machine",
@@ -41,29 +41,26 @@ CREATE_STAGES: tuple[str, ...] = (
     "first boot",
 )
 
-#: Output marker -> the stage it means. Keyed on the ``$ vphone-cli …`` command
-#: echoes and the tool's own ``[cfw]`` / ``dfu`` prefixes.
+#: ``CreateRunner`` announces each stage with ``# stage <label>`` so the live
+#: window advances without parsing the tool's own output.
+_STAGE_LINE = re.compile(r"^#\s+stage\s+(.+)$", re.I)
+
+#: Raw-output markers the tool itself emits, kept for the lines ``vm create``
+#: passes through: `[CFW]` (caps) is the boot-chain patch talking, `[cfw]`
+#: (lower) is the CFW install. They are one step apart, so the case matters.
 _MARKERS: tuple[tuple[re.Pattern[str], str], ...] = (
-    (re.compile(r"\bvm template find\b", re.I), "find template"),
-    (re.compile(r"\bvm new\b", re.I), "create machine"),
-    (re.compile(r"\bfw (?:prepare|kernelcache)\b", re.I), "prepare firmware"),
-    (re.compile(r"\bfw patch\b", re.I), "patch firmware"),
-    (re.compile(r"^\s*dfu\b", re.I), "restore"),
-    # `[CFW]` (caps) is the boot-chain patch talking; `[cfw]` (lower) is the CFW
-    # install. They are one step apart in the pipeline, so the case matters.
     (re.compile(r"^\[CFW\]"), "patch firmware"),
     (re.compile(r"^\[cfw\]|CFW system install"), "install CFW"),
-    (re.compile(r"\bvm template trim\b", re.I), "trim template"),
-    (re.compile(r"\bvm template setup\b", re.I), "setup template"),
-    (re.compile(r"\bvm template adopt\b", re.I), "adopt template"),
-    (re.compile(r"\bvm create\b.*--template", re.I), "clone machine"),
-    (re.compile(r"\bvm (?:launch|start)\b", re.I), "first boot"),
 )
 
 
 def stage_for(line: str) -> str | None:
     """The stage a line announces, or None if it is ordinary progress."""
     text = line.strip()
+    announced = _STAGE_LINE.match(text)
+    if announced:
+        label = announced.group(1).strip()
+        return label if label in CREATE_STAGES else None
     for pattern, name in _MARKERS:
         if pattern.search(text):
             return name

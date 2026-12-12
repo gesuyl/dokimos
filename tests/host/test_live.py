@@ -28,20 +28,17 @@ def _plain(lines: list[str]) -> list[str]:
     return [_ANSI.sub("", line) for line in lines]
 
 
-def test_stage_for_maps_the_whole_pipeline():
-    assert stage_for("$ vphone-cli vm template find --json --device iPhone17,3") == "find template"
-    assert stage_for("$ vphone-cli vm new template-89d6e582 --cpu 8") == "create machine"
-    assert stage_for("$ vphone-cli fw prepare t x") == "prepare firmware"
-    assert stage_for("$ vphone-cli fw kernelcache t") == "prepare firmware"
-    assert stage_for("$ vphone-cli fw patch t") == "patch firmware"
-    assert stage_for("  dfu  CDHash: 8920babd") == "restore"
+def test_stage_for_maps_the_new_stage_markers():
+    assert stage_for("# stage find template") == "find template"
+    assert stage_for("# stage patch firmware") == "patch firmware"
+    assert stage_for("# stage install CFW") == "install CFW"
+    assert stage_for("# stage first boot") == "first boot"
+    assert stage_for("# stage not a real stage") is None
+
+
+def test_stage_for_keeps_the_cfw_output_markers():
     assert stage_for("[CFW]AMFIIsCDHashInTrustCache: always allow") == "patch firmware"
     assert stage_for("[cfw] recorded variant jb, device iPhone99,11") == "install CFW"
-    assert stage_for("$ vphone-cli vm template trim t --tier standard") == "trim template"
-    assert stage_for("$ vphone-cli vm template setup t") == "setup template"
-    assert stage_for("$ vphone-cli vm template adopt t") == "adopt template"
-    assert stage_for("$ vphone-cli vm create Durian --template b3f8") == "clone machine"
-    assert stage_for("$ vphone-cli vm launch Durian") == "first boot"
     assert stage_for("[+] 28 kernelcache patches applied") is None
 
 
@@ -59,9 +56,9 @@ def test_non_tty_passes_lines_through(monkeypatch):
 def test_stages_advance_never_go_backwards(monkeypatch):
     monkeypatch.delenv("NO_COLOR", raising=False)
     live = StageLog(_Tty(), clock=lambda: 0.0)
-    live.feed("$ vphone-cli vm template find --json")
-    live.feed("$ vphone-cli fw patch t")
-    live.feed("$ vphone-cli vm template find again")  # earlier stage -> ignored
+    live.feed("# stage find template")
+    live.feed("# stage patch firmware")
+    live.feed("# stage find template")  # earlier stage -> ignored
     frame = _plain(live.frame())
     assert frame[0] == "  ✓ find template"
     assert frame[1] == "  ✓ create machine"  # skipped, so ticked off
@@ -85,7 +82,7 @@ def test_keep_alive_ticker_redraws_while_silent(monkeypatch):
     monkeypatch.delenv("NO_COLOR", raising=False)
     stream = _Tty()
     live = StageLog(stream, tick=0.01)
-    live.feed("$ vphone-cli vm template find")
+    live.feed("# stage find template")
     before = len(stream.text())
     time.sleep(0.1)  # no further feed: the ticker must keep redrawing
     live.finish()

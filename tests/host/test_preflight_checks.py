@@ -1,43 +1,56 @@
-from dokimos.env.vphone2.cli import LaunchpadStatus
-from dokimos.host.preflight import _probe_boot_args, _probe_launchpad
+from pathlib import Path
+
+from dokimos.env.vphone2.bundle import bundle_path
+from dokimos.host.preflight import _probe_boot_args, _probe_bundle, _probe_escalator
 from dokimos.host.runner import CommandResult
-
-
-def _status(**overrides) -> LaunchpadStatus:
-    base = dict(
-        host_ready=True,
-        helper="ready (22)",
-        default_bundle="2.19.0",
-        active_bundle="2.19.0",
-        bundle_ready=True,
-        can_install_bundles=True,
-        machines=1,
-        running=0,
-        libraries=(),
-        developer_tools=True,
-    )
-    base.update(overrides)
-    return LaunchpadStatus(**base)
 
 
 class _Runner:
     def __init__(self, stdout: str) -> None:
         self.stdout = stdout
+        self.calls: list[list[str]] = []
 
     def run(self, args, timeout=None):
+        self.calls.append(list(args))
         return CommandResult(list(args), 0, self.stdout, "")
 
 
-def test_launchpad_pass_detail_leaves_the_bundle_to_the_pin_check():
-    out = _probe_launchpad(_status(), None)
-    assert out.status == "pass"
-    assert out.detail == "host ready; helper ready (22)"  # no duplicate bundle version
+def _installed_bundle(root: Path, version: str) -> Path:
+    macos = bundle_path(version, root=root) / "Contents" / "MacOS"
+    macos.mkdir(parents=True)
+    for name in ("vphone-cli", "vphone-escalator"):
+        (macos / name).write_text("x")
+    return bundle_path(version, root=root)
 
 
-def test_launchpad_unavailable_remediation_points_at_vm_setup():
-    out = _probe_launchpad(None, FileNotFoundError("vphone-launchpad-cli"))
+def test_bundle_probe_passes_when_installed(tmp_path: Path) -> None:
+    _installed_bundle(tmp_path, "2.19.0")
+    out = _probe_bundle("2.19.0", root=tmp_path)
+    assert out.status == "pass" and "2.19.0" in out.detail
+
+
+def test_bundle_probe_fails_when_missing(tmp_path: Path) -> None:
+    out = _probe_bundle("2.19.0", root=tmp_path)
     assert out.status == "fail"
     assert "vm setup" in (out.remediation or "")
+
+
+def test_bundle_probe_unknown_without_a_pin(tmp_path: Path) -> None:
+    out = _probe_bundle(None, root=tmp_path)
+    assert out.status == "unknown"
+
+
+def test_escalator_probe_reports_status(tmp_path: Path) -> None:
+    _installed_bundle(tmp_path, "2.19.0")
+    runner = _Runner("host\n  vm.cs_system_enforcement 1  (code patching is fatal here)\n")
+    out = _probe_escalator(runner, "2.19.0", root=tmp_path)
+    assert out.status == "pass"
+    assert runner.calls[0][0].endswith("vphone-escalator") and runner.calls[0][1] == "status"
+
+
+def test_escalator_probe_fails_when_missing(tmp_path: Path) -> None:
+    out = _probe_escalator(_Runner(""), "2.19.0", root=tmp_path)
+    assert out.status == "fail"
 
 
 def test_boot_args_empty_reads_as_none():

@@ -1,9 +1,10 @@
 """Preflight result model plus the host probes that fill it, via a CommandRunner.
 
-vphone 2.x posture: the **Launchpad** app owns the privileged helper and the Core
-Bundle. There is no bare `vphone-cli`, no AMFI/amfidont dance and no SSH relay,
-so the probes check the 2.x surface (`vphone-launchpad-cli status` + a bundle
-pin) plus the host settings vphone still needs (SIP, research guests, boot-args).
+vphone 2.x posture: dokimos drives the Core Bundle's `vphone-cli` directly and
+grants the host policy with the bundle's own `vphone-escalator`. There is no
+launchpad app and no SSH relay, so the probes check the 2.x surface (the Core
+Bundle is installed + `vphone-escalator status`) plus the host settings vphone
+still needs (SIP, research guests, boot-args).
 """
 
 from __future__ import annotations
@@ -12,12 +13,11 @@ import os
 import shutil
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Literal
+from pathlib import Path
+from typing import Literal
 
+from dokimos.env.vphone2.bundle import BUNDLES_ROOT, bundle_executable, bundle_path
 from dokimos.host.runner import CommandRunner
-
-if TYPE_CHECKING:
-    from dokimos.env.vphone2.cli import LaunchpadStatus
 
 Status = Literal["pass", "fail", "warn", "unknown"]
 Verdict = Literal["ok", "degraded", "blocked"]
@@ -111,61 +111,65 @@ def _probe_macos(runner: CommandRunner) -> CheckResult:
     return CheckResult("macos", "fail", f"macOS {version}", "macOS 15+ required by vphone")
 
 
-def _probe_launchpad(status: LaunchpadStatus | None, error: Exception | None) -> CheckResult:
-    """The 2.x posture: the Launchpad host is ready and its helper is running."""
-    if status is None:
-        detail = f"{type(error).__name__}: {error}" if error else "no status"
+def _probe_bundle(expected: str | None, *, root: Path = BUNDLES_ROOT) -> CheckResult:
+    """The Core Bundle is installed, so its ``vphone-cli`` is on disk.
+
+    Only presence is checked here — running the CLI is the deployment surface
+    (``vm status`` arms AMFI, ``vm create`` builds), not a host-posture probe.
+    """
+    if not expected:
         return CheckResult(
-            "vphone-launchpad",
+            "bundle",
+            "unknown",
+            "no bundle version configured",
+            "set bundle_version in dokimos.toml",
+        )
+    bundle = bundle_path(expected, root=root)
+    if not bundle_executable(bundle, "vphone-cli").is_file():
+        return CheckResult(
+            "bundle",
             "fail",
-            f"launchpad status unavailable ({detail})",
-            "`dokimos vm setup` installs vphone-launchpad and finishes Host Setup",
+            f"bundle {expected} is not installed",
+            "`dokimos vm setup` downloads the Core Bundle",
         )
-    if not status.host_ready:
-        return CheckResult(
-            "vphone-launchpad",
-            "fail",
-            "host not ready",
-            "Finish Host Setup in Launchpad (Developer Tools access + helper)",
-        )
-    if not status.helper_ready:
-        return CheckResult(
-            "vphone-launchpad",
-            "fail",
-            f"helper {status.helper!r}",
-            "Finish Host Setup in Launchpad; the privileged helper is required",
-        )
-    if not status.bundle_ready or not status.default_bundle:
-        return CheckResult(
-            "vphone-launchpad",
-            "warn",
-            f"bundle {status.default_bundle!r} not ready",
-            "Download/install a VPhone.bundle in Launchpad",
-        )
-    return CheckResult(
-        "vphone-launchpad",
-        "pass",
-        f"host ready; helper {status.helper}",
-    )
+    return CheckResult("bundle", "pass", f"bundle {expected} at {bundle}")
 
 
-def _probe_bundle_pin(status: LaunchpadStatus | None, expected: str | None) -> CheckResult:
-    """Pin the Core Bundle version so a silent upgrade cannot move the floor."""
-    installed = status.default_bundle if status is not None else None
-    if installed is None:
+def _probe_escalator(
+    runner: CommandRunner, expected: str | None, *, root: Path = BUNDLES_ROOT
+) -> CheckResult:
+    """The bundle ships ``vphone-escalator`` and it answers ``status``.
+
+    ``status`` needs root + relaxed SIP debugging to inspect amfid; when it
+    cannot, it still exits 0 with a diagnosis, so a non-zero/absent binary is
+    the only failure here. The AMFI *arm* verdict is ``vm status``' job.
+    """
+    if not expected:
         return CheckResult(
-            "bundle-pin", "unknown", "bundle version unknown (launchpad unavailable)"
+            "vphone-escalator",
+            "unknown",
+            "no bundle version configured",
+            "set bundle_version in dokimos.toml",
         )
-    if expected is None:
-        return CheckResult("bundle-pin", "pass", f"bundle {installed} (unpinned)")
-    if installed != expected:
+    exe = bundle_executable(bundle_path(expected, root=root), "vphone-escalator")
+    if not exe.is_file():
         return CheckResult(
-            "bundle-pin",
+            "vphone-escalator",
+            "fail",
+            f"vphone-escalator is missing from bundle {expected}",
+            "`dokimos vm setup` downloads the Core Bundle",
+        )
+    res = runner.run([str(exe), "status"])
+    text = (res.stdout + res.stderr).strip()
+    first = text.splitlines()[0] if text else "no output"
+    if res.returncode != 0:
+        return CheckResult(
+            "vphone-escalator",
             "warn",
-            f"bundle {installed}, pin expects {expected}",
-            f"vphone-launchpad-cli bundle set-default {expected}",
+            f"status exited {res.returncode}: {first[:80]}",
+            "re-run the bundle's `vphone-escalator status` manually",
         )
-    return CheckResult("bundle-pin", "pass", f"bundle {installed} (matches the pin)")
+    return CheckResult("vphone-escalator", "pass", f"available ({first[:80]})")
 
 
 def _sip_field(out: str, label: str) -> str | None:
@@ -254,7 +258,7 @@ def _probe_boot_args(runner: CommandRunner) -> CheckResult:
             "boot-args",
             "warn",
             detail,
-            "AMFI fully disabled via boot-arg; prefer the Launchpad helper's allowlist",
+            "AMFI fully disabled via boot-arg; prefer `vphone-escalator allow`",
         )
     return CheckResult("boot-args", "pass", detail)
 
@@ -326,19 +330,11 @@ def run_preflight(
     frida_deep: bool = False,
     terminal_exempt: bool | None = None,
 ) -> PreflightReport:
-    from dokimos.env.vphone2 import LaunchpadCLI
-
-    try:
-        status: LaunchpadStatus | None = LaunchpadCLI(runner=runner).status()
-        status_error: Exception | None = None
-    except Exception as exc:  # noqa: BLE001 — an unavailable Launchpad is a diagnosis, not a raise
-        status, status_error = None, exc
-
     probes: list[Callable[[], CheckResult]] = [
         lambda: _probe_arch(runner),
         lambda: _probe_macos(runner),
-        lambda: _probe_launchpad(status, status_error),
-        lambda: _probe_bundle_pin(status, expected_bundle_version),
+        lambda: _probe_bundle(expected_bundle_version),
+        lambda: _probe_escalator(runner, expected_bundle_version),
         lambda: _probe_sip(runner),
         lambda: _probe_research_guests(runner),
         lambda: _probe_boot_args(runner),

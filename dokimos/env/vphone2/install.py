@@ -22,8 +22,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from dokimos.env.vphone2.cli import LaunchpadCLI
 from dokimos.env.vphone2.session import VphoneSession
+from dokimos.env.vphone2.vphone import VphoneCLI
 
 _ENTITLEMENTS = """<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -97,7 +97,7 @@ def sign_ipa(ipa_path: Path, bundle_id: str, *, workdir: Path | None = None) -> 
 
 
 def install_app(
-    cli: LaunchpadCLI, machine: str, session: VphoneSession, ipa_path: Path
+    cli: VphoneCLI, machine: str, session: VphoneSession, ipa_path: Path
 ) -> InstalledApp:
     """Push the signed IPA and install it through ``apps.install``."""
     remote = f"/private/var/tmp/{ipa_path.name}"
@@ -119,7 +119,7 @@ def install_app(
 
 
 def install_ipa(
-    cli: LaunchpadCLI, machine: str, session: VphoneSession, ipa_path: Path, bundle_id: str
+    cli: VphoneCLI, machine: str, session: VphoneSession, ipa_path: Path, bundle_id: str
 ) -> InstalledApp:
     """Sign then install; the one call the pipeline uses."""
     signed = sign_ipa(ipa_path, bundle_id)
