@@ -143,6 +143,21 @@ def _probe_flows(controller: MitmController, timeout: float) -> list | None:
     return outcome
 
 
+def _wait_control_ready(controller: MitmController, timeout: float = 15.0) -> None:
+    """Block until a just-spawned mitmdump's control API answers ``/health``.
+
+    ``start_mitm`` returns as soon as the process is launched, but the addon's
+    control server binds a moment later. Without this wait the first control
+    call (the drive's capture) races it and fails with a bare connection refused.
+    """
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if _probe_health(controller, 0.5) is not None:
+            return
+        time.sleep(0.2)
+    raise RuntimeError(f"the mitmproxy control API did not come up within {timeout:g}s")
+
+
 def _stale_pattern() -> str:
     return f"mitmdump.*{Path(ADDON).name}"
 
@@ -271,11 +286,15 @@ def ensure_mitm(
         _kill_stale()
         _wait_port_free(control_port)
         ensure_confdir(confdir)
-        return start_mitm(log_path, listen_port, control_port, confdir), "respawned-stale"
+        proc = start_mitm(log_path, listen_port, control_port, confdir)
+        _wait_control_ready(controller)
+        return proc, "respawned-stale"
     if upstream is not None and health is not None:
         # Replace any running instance (which may or may not be chained).
         _kill_stale()
         _wait_port_free(control_port)
     ensure_confdir(confdir)
     mode: Literal["spawned"] = "spawned"
-    return start_mitm(log_path, listen_port, control_port, confdir, upstream), mode
+    proc = start_mitm(log_path, listen_port, control_port, confdir, upstream)
+    _wait_control_ready(controller)
+    return proc, mode
