@@ -6,10 +6,12 @@ import pytest
 
 from dokimos.env.vphone2.bundle import (
     BUNDLES_ROOT,
+    VPHONE_ROOT,
     Release,
     bundle_executable,
     bundle_path,
     ensure_bundle,
+    library_root,
 )
 from dokimos.env.vphone2.errors import Vphone2Error
 
@@ -66,6 +68,12 @@ def test_ensure_bundle_extracts_and_places(tmp_path):
 
 def test_bundle_executable_default_root_is_under_vphone():
     assert Path.home() / ".vphone" / "bundles" == BUNDLES_ROOT
+
+
+def test_library_root_follows_the_vphone_root_and_defaults():
+    # One source of truth: <vphone_root>/machines, else the ~/.vphone default.
+    assert library_root() == VPHONE_ROOT / "machines"
+    assert library_root(Path("/opt/vphone")) == Path("/opt/vphone/machines")
 
 
 def test_fetch_release_wraps_network_errors(monkeypatch):

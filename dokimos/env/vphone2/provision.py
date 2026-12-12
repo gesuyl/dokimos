@@ -20,7 +20,7 @@ from pathlib import Path
 
 from dokimos.env.vphone2 import bundle as bundle_mod
 from dokimos.env.vphone2 import host_policy
-from dokimos.env.vphone2.bundle import BUNDLES_ROOT, LIBRARY_ROOT
+from dokimos.env.vphone2.bundle import BUNDLES_ROOT, library_root
 from dokimos.env.vphone2.errors import Vphone2Error
 from dokimos.env.vphone2.vphone import VphoneCLI
 
@@ -160,6 +160,6 @@ def provision_host(
     if not tier.ok:
         return ProvisionReport(tuple(outcomes))
     bundle = bundle_mod.bundle_path(bundle_version, root=root)
-    cli = VphoneCLI(bundle, library_root=LIBRARY_ROOT)
+    cli = VphoneCLI(bundle, library_root=library_root())
     outcomes.append(ensure_host_policy_tier(bundle, cli))
     return ProvisionReport(tuple(outcomes))

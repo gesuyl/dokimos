@@ -40,3 +40,12 @@ def test_vm_run_aborts_clearly_when_the_bundle_is_missing(tmp_path: Path, monkey
         )
     assert "Core Bundle is not installed" in str(excinfo.value)
     assert "vm setup" in (excinfo.value.diagnosis or "")
+
+
+def test_session_root_honours_the_config_and_the_vphone_root(tmp_path: Path) -> None:
+    import dokimos.pipeline.v2run as v2run
+
+    custom = DokimosConfig(library_root=tmp_path / "custom", vphone_root=tmp_path / "vphone")
+    assert v2run._session_root(custom) == tmp_path / "custom"
+    followed = DokimosConfig(library_root=None, vphone_root=tmp_path / "vphone")
+    assert v2run._session_root(followed) == tmp_path / "vphone" / "machines"

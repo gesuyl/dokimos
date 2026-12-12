@@ -136,13 +136,25 @@ def _cmd_intake(ipa: Path) -> int:
     return 0 if prov.supported else 1
 
 
+def _library_root(cfg: Any) -> Path:
+    """The one machine library root the CLI creates in and waits on.
+
+    ``cfg.library_root`` wins; otherwise it follows ``cfg.vphone_root`` (which
+    already folds in ``$VPHONE_ROOT``). Keeping every caller on this one value
+    stops `vm create` from building a machine somewhere the wait never polls.
+    """
+    from dokimos.env.vphone2.bundle import library_root
+
+    return cfg.library_root or library_root(cfg.vphone_root)
+
+
 def _vphone_cli(cfg: Any) -> Any:
     """The direct `vphone-cli` driver for the configured Core Bundle, or None.
 
     None means the bundle is not configured or not on disk; every caller turns
     that into a diagnosis pointing at `dokimos vm setup`.
     """
-    from dokimos.env.vphone2.bundle import LIBRARY_ROOT, bundle_path
+    from dokimos.env.vphone2.bundle import bundle_path
     from dokimos.env.vphone2.vphone import VphoneCLI
 
     if not cfg.bundle_version:
@@ -150,17 +162,16 @@ def _vphone_cli(cfg: Any) -> Any:
     bundle = bundle_path(cfg.bundle_version)
     if not bundle.exists():
         return None
-    return VphoneCLI(bundle, library_root=cfg.library_root or LIBRARY_ROOT)
+    return VphoneCLI(bundle, library_root=_library_root(cfg))
 
 
 def _wait_for_vphoned(cfg: Any, machine: str, *, timeout: float = 300.0) -> bool:
     """Poll the machine's `vphone.sock` until vphoned answers."""
-    from dokimos.env.vphone2.machine import machines_root, socket_path
+    from dokimos.env.vphone2.machine import socket_path
     from dokimos.env.vphone2.rpc import VphonedRPC
     from dokimos.env.vphone2.session import wait_for_guest
 
-    root = cfg.vphone_root / "machines" if cfg.vphone_root is not None else machines_root()
-    return wait_for_guest(VphonedRPC(socket_path(root, machine)), timeout=timeout)
+    return wait_for_guest(VphonedRPC(socket_path(_library_root(cfg), machine)), timeout=timeout)
 
 
 def _clean_vm(cfg: Any, vm_name: str) -> bool:
@@ -214,7 +225,6 @@ def _cmd_run(args: argparse.Namespace) -> int:
 
 def _cmd_decrypt(args: argparse.Namespace) -> int:
     from dokimos.env.vphone2 import frida as v2frida
-    from dokimos.env.vphone2.bundle import LIBRARY_ROOT
     from dokimos.env.vphone2.fairplay import FairPlayError, decrypt_installed_app
     from dokimos.pipeline.drive2 import session_for
 
@@ -232,7 +242,7 @@ def _cmd_decrypt(args: argparse.Namespace) -> int:
         print(f"machine {machine!r} not found", file=sys.stderr)
         return 1
     if not info.running:
-        library_root = cfg.library_root or LIBRARY_ROOT
+        library_root = _library_root(cfg)
         cli.vm_launch_detached(machine, log_path=library_root / machine / "dokimos-launch.log")
         if not _wait_for_vphoned(cfg, machine):
             print(f"machine {machine!r} did not come up", file=sys.stderr)
@@ -384,15 +394,16 @@ def _cmd_vm_setup(args: argparse.Namespace) -> int:
 
 
 def _cmd_vm_create(args: argparse.Namespace) -> int:
-    from dokimos.env.vphone2.bundle import LIBRARY_ROOT, bundle_path
+    from dokimos.env.vphone2.bundle import bundle_path
     from dokimos.env.vphone2.create import CreateRunner
+    from dokimos.env.vphone2.errors import Vphone2Error
     from dokimos.env.vphone2.provision import provision_host
     from dokimos.env.vphone2.vphone import VphoneCLI
 
     cfg = load_config()
     name = args.name or cfg.golden_name
     bundle_version = args.bundle or cfg.bundle_version
-    library_root = cfg.library_root or LIBRARY_ROOT
+    library_root = _library_root(cfg)
     styler = Styler(use_colour())
     print(styler.heading(f"dokimos vm create   {name}"))
     print()
@@ -413,7 +424,7 @@ def _cmd_vm_create(args: argparse.Namespace) -> int:
     bundle = bundle_path(bundle_version)
     cli = VphoneCLI(bundle, library_root=library_root)
     existing = None
-    with contextlib.suppress(Exception):
+    with contextlib.suppress(Vphone2Error):
         existing = cli.machine(name)
     if existing is not None and args.recreate:
         print(f"recreating machine {name}")

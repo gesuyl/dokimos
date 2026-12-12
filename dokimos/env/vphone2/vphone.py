@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from dokimos.env.vphone2.bundle import bundle_executable
-from dokimos.env.vphone2.errors import Vphone2Error
+from dokimos.env.vphone2.errors import TransportError, Vphone2Error
 from dokimos.host.runner import CommandResult, CommandRunner, LocalCommandRunner
 
 if TYPE_CHECKING:
@@ -249,20 +249,45 @@ class VphoneCLI:
 
     # -- guest files -----------------------------------------------------
 
-    def guest_push(self, name: str, local: Path, remote: str, *, mode: str | None = None) -> None:
+    def guest_push(
+        self,
+        name: str,
+        local: Path,
+        remote: str,
+        *,
+        mode: str | None = None,
+        timeout: float = 600.0,
+    ) -> None:
         """Copy a host file to a running machine over its ``vphone.sock``.
 
         The direct driver has no ``guest push`` subcommand, so the bytes go
         through the guest's ``files.write`` RPC (base64) — the same API the
         network setup uses. ``mode`` (e.g. ``"755"``) chmods the target after.
+
+        The RPC timeout defaults to 600s (the old launchpad push's bound): a
+        full IPA is ~100 MB, so base64 is ~133 MB over one request and the
+        stock 30s would truncate the upload. On failure the diagnosis names the
+        size/timeout rather than the generic "socket only exists while the
+        machine runs", which is wrong for a file that is simply too large.
         """
         import base64
 
         from dokimos.env.vphone2.machine import socket_path
         from dokimos.env.vphone2.rpc import VphonedRPC
 
-        content = base64.b64encode(Path(local).read_bytes()).decode()
-        rpc = VphonedRPC(socket_path(Path(self._library_root), name))
-        rpc.rpc("files.write", {"path": remote, "content": content, "encoding": "base64"})
+        data = Path(local).read_bytes()
+        content = base64.b64encode(data).decode()
+        rpc = VphonedRPC(socket_path(Path(self._library_root), name), timeout=timeout)
+        try:
+            rpc.rpc("files.write", {"path": remote, "content": content, "encoding": "base64"})
+        except TransportError as exc:
+            raise TransportError(
+                f"could not push {local} to {remote}",
+                diagnosis=(
+                    f"{len(data) / (1 << 20):.1f} MB ({len(content)} base64 bytes) over "
+                    f"{rpc.socket_path} did not finish within {timeout:g}s — the file is too "
+                    "large for one base64 `files.write` RPC, the machine stopped, or vphoned died."
+                ),
+            ) from exc
         if mode is not None:
             rpc.rpc("files.chmod", {"path": remote, "mode": mode})

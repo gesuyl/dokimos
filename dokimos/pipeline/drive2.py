@@ -27,9 +27,9 @@ from dokimos.env.vphone2 import (
     VphoneDrive,
     VphonedRPC,
     VphoneSession,
-    machines_root,
     socket_path,
 )
+from dokimos.env.vphone2.bundle import library_root
 from dokimos.evidence.store import RunDir
 from dokimos.pipeline.drive_contract import DriveAborted, DriveResult, InputChannelDead
 
@@ -66,7 +66,7 @@ class _Capture:
 
 def session_for(vm_name: str, config: DokimosConfig) -> VphoneSession:
     """A live session for ``vm_name`` over its machine socket."""
-    root = config.vphone_root / "machines" if config.vphone_root is not None else machines_root()
+    root = config.library_root or library_root(config.vphone_root)
     return VphoneSession(VphonedRPC(socket_path(root, vm_name)), name=vm_name)
 
 

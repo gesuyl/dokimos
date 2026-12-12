@@ -242,6 +242,68 @@ def test_vm_create_stops_when_provisioning_is_blocked(monkeypatch, capsys):
     assert "blocked at host-policy" in capsys.readouterr().err
 
 
+def test_library_root_prefers_config_then_follows_the_vphone_root():
+    from dokimos.cli import _library_root
+    from dokimos.config import DokimosConfig
+
+    custom = DokimosConfig(library_root=Path("/lib/custom"), vphone_root=Path("/opt/vphone"))
+    assert _library_root(custom) == Path("/lib/custom")
+    followed = DokimosConfig(library_root=None, vphone_root=Path("/opt/vphone"))
+    assert _library_root(followed) == Path("/opt/vphone/machines")
+
+
+def test_vm_cli_and_wait_resolve_the_same_machine_root(monkeypatch, tmp_path):
+    # The bug: `vm create` built via library_root while the wait polled
+    # vphone_root/machines, so with an override the machine was never found.
+    from dokimos.cli import _library_root, _vphone_cli, _wait_for_vphoned
+    from dokimos.config import DokimosConfig
+    from dokimos.env.vphone2 import rpc as rpc_mod
+    from dokimos.env.vphone2 import session as session_mod
+
+    _patch_bundle(monkeypatch, tmp_path)
+    created: dict = {}
+
+    class _Cli:
+        def __init__(self, bundle, *, library_root):
+            created["library_root"] = library_root
+
+    monkeypatch.setattr("dokimos.env.vphone2.vphone.VphoneCLI", _Cli)
+    polled: dict = {}
+
+    class _Rpc:
+        def __init__(self, path, timeout=None):
+            polled["path"] = path
+
+    monkeypatch.setattr(rpc_mod, "VphonedRPC", _Rpc)
+    monkeypatch.setattr(session_mod, "wait_for_guest", lambda rpc, timeout=None: True)
+
+    cfg = DokimosConfig(library_root=tmp_path / "custom", vphone_root=tmp_path / "vphone")
+    _vphone_cli(cfg)
+    assert _wait_for_vphoned(cfg, "Durian") is True
+    expect = tmp_path / "custom"
+    assert created["library_root"] == expect == _library_root(cfg)
+    assert polled["path"] == expect / "Durian" / "vphone.sock"
+
+    followed = DokimosConfig(library_root=None, vphone_root=tmp_path / "vphone")
+    assert _library_root(followed) == tmp_path / "vphone" / "machines"
+
+
+def test_session_for_uses_the_resolved_library_root(monkeypatch, tmp_path):
+    from dokimos.config import DokimosConfig
+    from dokimos.pipeline import drive2
+
+    seen: dict = {}
+
+    class _Rpc:
+        def __init__(self, path, timeout=None):
+            seen["path"] = path
+
+    monkeypatch.setattr(drive2, "VphonedRPC", _Rpc)
+    cfg = DokimosConfig(library_root=None, vphone_root=tmp_path / "vphone")
+    drive2.session_for("Durian", cfg)
+    assert seen["path"] == tmp_path / "vphone" / "machines" / "Durian" / "vphone.sock"
+
+
 def test_unknown_command_exits_nonzero(capsys):
     assert main(["nope"]) == 2
 

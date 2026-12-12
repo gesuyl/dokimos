@@ -16,7 +16,6 @@ from dokimos.env.vphone2.errors import Vphone2Error
 
 VPHONE_ROOT = Path.home() / ".vphone"
 BUNDLES_ROOT = VPHONE_ROOT / "bundles"
-LIBRARY_ROOT = VPHONE_ROOT / "machines"
 
 _API = "https://api.github.com/repos/{repo}/releases?per_page=30"
 
@@ -27,6 +26,18 @@ class Release:
     asset_name: str
     download_url: str
     sha256: str
+
+
+def library_root(vphone_root: Path | None = None) -> Path:
+    """The machine library root for a vphone install: ``<vphone_root>/machines``.
+
+    One source of truth so the CLI that creates a machine and the waiter that
+    polls its ``vphone.sock`` resolve the *same* directory. Callers pass
+    ``cfg.library_root or library_root(cfg.vphone_root)`` — the explicit
+    ``library_root`` config wins; otherwise it follows ``VPHONE_ROOT``
+    (``cfg.vphone_root`` already folds the env var in).
+    """
+    return (vphone_root or VPHONE_ROOT) / "machines"
 
 
 def bundle_path(version: str, *, root: Path = BUNDLES_ROOT) -> Path:

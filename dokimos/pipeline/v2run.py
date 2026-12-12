@@ -35,12 +35,11 @@ from dokimos.env.vphone2 import (
     flush_preferences,
     install_ipa,
     locate_data_container,
-    machines_root,
     prepare_guest_network,
     snapshot_container,
     socket_path,
 )
-from dokimos.env.vphone2.bundle import LIBRARY_ROOT, bundle_path
+from dokimos.env.vphone2.bundle import bundle_path, library_root
 from dokimos.env.vphone2.create import CreateRunner
 from dokimos.env.vphone2.session import wait_for_guest
 from dokimos.env.vphone2.vphone import VphoneCLI
@@ -100,12 +99,12 @@ def run_assessment_2x(
 
             manifest.source_commit = record_source_commit(source)
 
-        library_root = config.library_root or LIBRARY_ROOT
-        cli = VphoneCLI(core_bundle, library_root=library_root)
+        lib_root = config.library_root or library_root(config.vphone_root)
+        cli = VphoneCLI(core_bundle, library_root=lib_root)
         machine_info = cli.machine(machine)
         if machine_info is None and config.iphone_source and config.cloudos_source:
             progress(f"creating 2.x machine {machine} from its template")
-            CreateRunner(cli, bundle=core_bundle, library_root=library_root).run(
+            CreateRunner(cli, bundle=core_bundle, library_root=lib_root).run(
                 machine,
                 iphone_source=config.iphone_source,
                 cloudos_source=config.cloudos_source,
@@ -124,7 +123,7 @@ def run_assessment_2x(
         session = _session(config, machine)
         if not machine_info.running:
             progress(f"booting 2.x machine {machine}")
-            cli.vm_launch_detached(machine, log_path=library_root / machine / "dokimos-launch.log")
+            cli.vm_launch_detached(machine, log_path=lib_root / machine / "dokimos-launch.log")
             if not wait_for_guest(_rpc(config, machine), timeout=300.0):
                 raise _abort(
                     f"vphone 2.x machine {machine!r} did not come up",
@@ -449,7 +448,7 @@ def _frida_outcome(deep: Any) -> Any:
 
 
 def _session_root(config: DokimosConfig) -> Path:
-    return config.vphone_root / "machines" if config.vphone_root is not None else machines_root()
+    return config.library_root or library_root(config.vphone_root)
 
 
 def _rpc(config: DokimosConfig, machine: str) -> VphonedRPC:

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import json
 from pathlib import Path
 
@@ -126,10 +127,11 @@ def test_guest_push_writes_over_the_guest_socket(tmp_path, monkeypatch):
     from dokimos.env.vphone2 import rpc as rpc_mod
 
     calls: list[tuple[str, dict]] = []
+    seen: dict = {}
 
     class _Rpc:
-        def __init__(self, path):
-            self.path = path
+        def __init__(self, path, timeout=None):
+            seen["path"], seen["timeout"] = path, timeout
 
         def rpc(self, method, params=None):
             calls.append((method, params or {}))
@@ -137,12 +139,60 @@ def test_guest_push_writes_over_the_guest_socket(tmp_path, monkeypatch):
     monkeypatch.setattr(rpc_mod, "VphonedRPC", _Rpc)
     cli, _ = _cli(tmp_path, [])
     src = tmp_path / "frida-server"
-    src.write_bytes(b"\x7fELF")
+    payload = b"\x7fELF\x00\x01\x02\x03 not ascii \xff\xfe"
+    src.write_bytes(payload)
     cli.guest_push("Durian", src, "/private/var/dokimos/frida-server", mode="755")
+
     assert calls[0][0] == "files.write"
     assert calls[0][1]["path"] == "/private/var/dokimos/frida-server"
     assert calls[0][1]["encoding"] == "base64"
+    assert base64.b64decode(calls[0][1]["content"]) == payload  # bytes survive the push
+    assert seen["path"] == tmp_path / "machines" / "Durian" / "vphone.sock"
+    assert seen["timeout"] == 600.0  # a ~100 MB IPA needs more than the 30s RPC default
     assert calls[1] == ("files.chmod", {"path": "/private/var/dokimos/frida-server", "mode": "755"})
+
+
+def test_guest_push_without_mode_skips_chmod(tmp_path, monkeypatch):
+    # install.py / frida.py's agent push call guest_push with no mode.
+    from dokimos.env.vphone2 import rpc as rpc_mod
+
+    calls: list[tuple[str, dict]] = []
+
+    class _Rpc:
+        def __init__(self, path, timeout=None):
+            pass
+
+        def rpc(self, method, params=None):
+            calls.append((method, params or {}))
+
+    monkeypatch.setattr(rpc_mod, "VphonedRPC", _Rpc)
+    cli, _ = _cli(tmp_path, [])
+    src = tmp_path / "app.ipa"
+    src.write_bytes(b"ipa")
+    cli.guest_push("Durian", src, "/private/var/tmp/app.ipa")
+    assert [method for method, _ in calls] == ["files.write"]
+
+
+def test_guest_push_failure_names_the_size_and_timeout(tmp_path, monkeypatch):
+    from dokimos.env.vphone2 import rpc as rpc_mod
+    from dokimos.env.vphone2.errors import TransportError
+
+    class _Rpc:
+        def __init__(self, path, timeout=None):
+            self.socket_path = path
+
+        def rpc(self, method, params=None):
+            raise TransportError("vphone.sock rpc failed", diagnosis="timed out")
+
+    monkeypatch.setattr(rpc_mod, "VphonedRPC", _Rpc)
+    cli, _ = _cli(tmp_path, [])
+    src = tmp_path / "big.ipa"
+    src.write_bytes(b"x" * (2 << 20))
+    with pytest.raises(TransportError) as excinfo:
+        cli.guest_push("Durian", src, "/private/var/tmp/big.ipa")
+    diagnosis = excinfo.value.diagnosis
+    assert "2.0 MB" in diagnosis and "600s" in diagnosis
+    assert "too large" in diagnosis  # not the misleading "socket only exists while running"
 
 
 def test_wait_for_guest_polls_until_device_info(monkeypatch):
