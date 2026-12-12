@@ -30,9 +30,8 @@ from dokimos.env.vphone2.net import configure_guest_proxy, install_ca, prepare_g
 from dokimos.env.vphone2.provision import (
     ProvisionReport,
     TierOutcome,
-    ensure_bundle,
-    ensure_host_setup,
-    ensure_launchpad_app,
+    ensure_bundle_tier,
+    ensure_host_policy_tier,
     provision_host,
 )
 from dokimos.env.vphone2.rpc import Rpc, VphonedRPC
@@ -77,9 +76,8 @@ __all__ = [
     "VphonedRPC",
     "classify_code",
     "configure_guest_proxy",
-    "ensure_bundle",
-    "ensure_host_setup",
-    "ensure_launchpad_app",
+    "ensure_bundle_tier",
+    "ensure_host_policy_tier",
     "find_launchpad_cli",
     "flush_preferences",
     "install_app",

@@ -80,7 +80,7 @@ def run_assessment_2x(
             )
         provenance = inspect(ipa_path)
         manifest.vphone_cli_version = "vphone 2.x"
-        manifest.vphone_cli_pin = config.bundle_version_pin
+        manifest.vphone_cli_pin = config.bundle_version
         manifest.provenance_kind = provenance.kind
         if not provenance.supported and not (allow_unsigned and provenance.kind == "unsigned"):
             raise _abort(

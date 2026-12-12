@@ -94,7 +94,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_vm_create.add_argument("name", nargs="?", help="machine name (default: golden_name)")
     p_vm_create.add_argument("--device", help="device model (default: config device)")
-    p_vm_create.add_argument("--bundle", help="Core Bundle version (default: bundle_version_pin)")
+    p_vm_create.add_argument("--bundle", help="Core Bundle version (default: bundle_version)")
     p_vm_create.add_argument("--preset", help="a Launchpad preset name or preset plist path")
     p_vm_create.add_argument(
         "--recreate", action="store_true", help="stop and delete an existing machine first"
@@ -109,7 +109,7 @@ def build_parser() -> argparse.ArgumentParser:
         "setup",
         help="Provision the host only (app + Host Setup + Core Bundle); no machine.",
     )
-    p_vm_setup.add_argument("--bundle", help="Core Bundle version (default: bundle_version_pin)")
+    p_vm_setup.add_argument("--bundle", help="Core Bundle version (default: bundle_version)")
     sub.add_parser(
         "coverage",
         help="Print the MASTG coverage matrix (registry refs + overlay) to stdout",
@@ -122,7 +122,7 @@ def _cmd_preflight(json_out: bool = False, runner: CommandRunner | None = None) 
     cfg = load_config()
     report = run_preflight(
         runner=runner or LocalCommandRunner(),
-        expected_bundle_version=cfg.bundle_version_pin,
+        expected_bundle_version=cfg.bundle_version,
         frida_deep=cfg.frida_deep,
     )
     print(render_json(report) if json_out else render_text(report))
@@ -286,10 +286,10 @@ def _cmd_vm_status(name: str | None, *, verify: bool = True) -> int:
     machine_name = name or cfg.golden_name
     preflight = run_preflight(
         runner=LocalCommandRunner(),
-        expected_bundle_version=cfg.bundle_version_pin,
+        expected_bundle_version=cfg.bundle_version,
         frida_deep=cfg.frida_deep,
     )
-    report = host_status(bundle_version=cfg.bundle_version_pin)
+    report = host_status(bundle_version=cfg.bundle_version)
     cli = LaunchpadCLI()
     machine = None
     with contextlib.suppress(Exception):
@@ -299,16 +299,16 @@ def _cmd_vm_status(name: str | None, *, verify: bool = True) -> int:
     # allowlist — it patches amfid in memory, so a reboot or an app reinstall
     # silently drops it while every other check still reads ready.
     verify_row: tuple[Status, str, str, str | None] | None = None
-    if verify and report.ok and cfg.bundle_version_pin:
+    if verify and report.ok and cfg.bundle_version:
         try:
-            verified = cli.bundle_verify(cfg.bundle_version_pin)
+            verified = cli.bundle_verify(cfg.bundle_version)
             state = (
                 verified.get("preflight", "unknown") if isinstance(verified, dict) else "unknown"
             )
             verify_row = (
                 "pass" if state == "passed" else "fail",
                 "host verify",
-                f"bundle {cfg.bundle_version_pin} verified (preflight {state})",
+                f"bundle {cfg.bundle_version} verified (preflight {state})",
                 None,
             )
         except Vphone2Error as exc:
@@ -358,13 +358,12 @@ def _cmd_vm_setup(args: argparse.Namespace) -> int:
     from dokimos.env.vphone2.provision import provision_host
 
     cfg = load_config()
-    bundle = args.bundle or cfg.bundle_version_pin
+    bundle = args.bundle or cfg.bundle_version
     styler = Styler(use_colour())
     report = provision_host(
         bundle_version=bundle,
-        repo=cfg.launchpad_repo,
-        version=cfg.launchpad_version,
-        asset=cfg.launchpad_asset_url,
+        repo=cfg.vphone_repo,
+        asset_url=cfg.bundle_asset_url,
     )
     _render_provision(report, styler=styler)
     blocker = report.first_blocker
@@ -384,15 +383,14 @@ def _cmd_vm_create(args: argparse.Namespace) -> int:
 
     cfg = load_config()
     name = args.name or cfg.golden_name
-    bundle = args.bundle or cfg.bundle_version_pin
+    bundle = args.bundle or cfg.bundle_version
     styler = Styler(use_colour())
     print(styler.heading(f"dokimos vm create   {name}"))
     print()
     report = provision_host(
         bundle_version=bundle,
-        repo=cfg.launchpad_repo,
-        version=cfg.launchpad_version,
-        asset=cfg.launchpad_asset_url,
+        repo=cfg.vphone_repo,
+        asset_url=cfg.bundle_asset_url,
     )
     _render_provision(report, styler=styler)
     blocker = report.first_blocker
