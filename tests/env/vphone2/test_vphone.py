@@ -222,3 +222,30 @@ def test_restore_raises_on_non_zero(tmp_path):
     cli, _ = _cli(tmp_path, [ok("", stderr="restore failed", returncode=1)])
     with pytest.raises(Vphone2Error):
         cli.restore("Durian")
+
+
+def test_sink_routes_stage_commands_through_the_stream(tmp_path, monkeypatch):
+    cli, _ = _cli(tmp_path, [ok("captured")])
+    streamed: list[list[str]] = []
+
+    def fake_stream(argv, timeout):
+        streamed.append(argv)
+        return ok("streamed")
+
+    monkeypatch.setattr(cli, "_stream", fake_stream)
+    cli.set_line_sink(lambda _line: None)
+    assert cli.fw_patch("Durian").stdout == "streamed"
+    assert streamed[0][1:4] == ["fw", "patch", "Durian"]
+    cli.set_line_sink(None)
+    assert cli.fw_patch("Durian").stdout == "captured"  # no sink -> captured
+
+
+def test_stream_feeds_each_line_and_captures(tmp_path):
+    cli, _ = _cli(tmp_path, [])
+    seen: list[str] = []
+    cli.set_line_sink(seen.append)
+    res = cli._execute(["/bin/sh", "-c", "printf 'a\\nb\\n'"], 5.0)
+    assert res.returncode == 0
+    assert seen[0].startswith("$ ")  # the command echo
+    assert "a" in seen and "b" in seen  # fed live
+    assert "a" in res.stdout and "b" in res.stdout  # and captured

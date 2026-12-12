@@ -46,6 +46,10 @@ class CreateRunner:
         self._sleep = sleep
         self._current: str = "find template"
         self._arm = arm or (lambda *a, **k: host_policy.arm_amfi(bundle, cli))
+        # Stream the tool's real output into the live tail (the `# stage …`
+        # markers only advance the list and are hidden there).
+        if self._live is not None and hasattr(self._cli, "set_line_sink"):
+            self._cli.set_line_sink(self._feed)
 
     def _feed(self, line: str) -> None:
         if self._live is not None:

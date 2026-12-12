@@ -129,16 +129,21 @@ class StageLog:
 
     def feed(self, line: str) -> None:
         line = line.rstrip("\r\n").split("\r")[-1]  # collapse progress-bar repaints
+        stage = stage_for(line)
+        # `# stage <label>` is an internal marker: it advances the list but is
+        # not output, so it never joins the tail — the tail shows the tool's real
+        # log lines (streamed from `vphone-cli`).
+        is_marker = bool(_STAGE_LINE.match(line.strip()))
         if not self._enabled:
-            self._stream.write(line + "\n")
-            self._stream.flush()
+            if not is_marker:
+                self._stream.write(line + "\n")
+                self._stream.flush()
             return
         self.start()
-        stage = stage_for(line)
         with self._lock:
             if stage:
                 self._advance(stage)
-            if line and self._tail:
+            if line and self._tail and not is_marker:
                 self._logs.append(line)
             self._draw()
 

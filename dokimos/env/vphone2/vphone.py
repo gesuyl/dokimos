@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import json
 import subprocess
+import threading
+from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -27,16 +29,27 @@ class VphoneCLI:
         library_root: Path,
         runner: CommandRunner | None = None,
         timeout: float = 60.0,
+        on_line: Callable[[str], None] | None = None,
     ) -> None:
         self._bundle = bundle
         self._binary = bundle_executable(bundle, "vphone-cli")
         self._library_root = str(library_root)
         self._runner = runner or LocalCommandRunner()
         self._timeout = timeout
+        self._on_line = on_line
 
     @property
     def binary(self) -> Path:
         return self._binary
+
+    def set_line_sink(self, on_line: Callable[[str], None] | None) -> None:
+        """Route each command's output line here as it runs (for the live tail).
+
+        With a sink set, commands run through a streaming `Popen` and their
+        merged stdout/stderr is fed line by line; without one they are captured
+        as before, which is what most tests exercise.
+        """
+        self._on_line = on_line
 
     # -- plumbing --------------------------------------------------------
 
@@ -44,14 +57,47 @@ class VphoneCLI:
         return ["--library-root", self._library_root]
 
     def run(self, args: list[str], *, timeout: float | None = None) -> CommandResult:
-        return self._runner.run(
-            [str(self._binary), *args], timeout if timeout is not None else self._timeout
-        )
+        return self._execute([str(self._binary), *args], timeout)
 
     def _sudo(self, args: list[str], *, timeout: float | None = None) -> CommandResult:
-        return self._runner.run(
-            ["sudo", str(self._binary), *args], timeout if timeout is not None else self._timeout
+        return self._execute(["sudo", str(self._binary), *args], timeout)
+
+    def _execute(self, argv: list[str], timeout: float | None) -> CommandResult:
+        limit = timeout if timeout is not None else self._timeout
+        if self._on_line is None:
+            return self._runner.run(argv, limit)
+        return self._stream(argv, limit)
+
+    def _stream(self, argv: list[str], timeout: float) -> CommandResult:
+        """Run `argv` piping output through the sink, returning a CommandResult.
+
+        stdout and stderr are merged (as the console sees them); the captured
+        text is the merged lines, so `_checked`'s diagnosis and `json`'s stdout
+        read still work. A `sudo` child keeps the controlling terminal, so its
+        password prompt still reaches the user via /dev/tty.
+        """
+        sink = self._on_line
+        assert sink is not None
+        sink("$ " + " ".join(argv))
+        proc = subprocess.Popen(  # noqa: S603 — a fixed bundle binary / sudo
+            argv,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            bufsize=1,
         )
+        lines: list[str] = []
+        try:
+            assert proc.stdout is not None
+            for raw in proc.stdout:
+                line = raw.rstrip("\n")
+                lines.append(line)
+                sink(line)
+            proc.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            raise TimeoutError(f"timed out after {timeout}s: {argv}") from None
+        return CommandResult(argv, proc.returncode, "\n".join(lines), "")
 
     def _checked(
         self, args: list[str], *, sudo: bool = False, timeout: float | None = None
@@ -64,7 +110,12 @@ class VphoneCLI:
         return res
 
     def json(self, args: list[str]) -> Any:
-        res = self._checked(args)
+        # JSON parsing needs a clean stdout: run captured, not through the sink.
+        sink, self._on_line = self._on_line, None
+        try:
+            res = self._checked(args)
+        finally:
+            self._on_line = sink
         try:
             return json.loads(res.stdout)
         except json.JSONDecodeError as exc:
@@ -171,13 +222,34 @@ class VphoneCLI:
 
     def _launch_detached(self, args: list[str], log_path: Path) -> subprocess.Popen:
         log_path.parent.mkdir(parents=True, exist_ok=True)
-        handle = log_path.open("wb")
-        return subprocess.Popen(  # noqa: S603 — a fixed bundle binary
-            [str(self._binary), *args, *self._lib()],
-            stdout=handle,
+        argv = [str(self._binary), *args, *self._lib()]
+        if self._on_line is None:
+            handle = log_path.open("wb")
+            return subprocess.Popen(  # noqa: S603 — a fixed bundle binary
+                argv, stdout=handle, stderr=subprocess.STDOUT, start_new_session=True
+            )
+        sink = self._on_line
+        sink("$ " + " ".join(argv))
+        proc = subprocess.Popen(  # noqa: S603 — a fixed bundle binary
+            argv,
+            stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
+            text=True,
+            bufsize=1,
             start_new_session=True,
         )
+        log = log_path.open("w", encoding="utf-8")
+
+        def pump() -> None:
+            assert proc.stdout is not None
+            for raw in proc.stdout:
+                log.write(raw)
+                log.flush()
+                sink(raw.rstrip("\n"))
+            log.close()
+
+        threading.Thread(target=pump, daemon=True).start()
+        return proc
 
     def recovery_probe(self, ecid: str) -> CommandResult:
         return self.run(["recovery-probe", "--ecid", ecid, "--timeout", "2"])
