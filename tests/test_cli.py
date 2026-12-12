@@ -44,11 +44,11 @@ def test_vm_create_parses_its_options():
     assert args.name == "Durian" and args.bundle == "2.19.0" and args.recreate
 
 
-def test_vm_exposes_status_setup_and_create():
+def test_vm_exposes_status_setup_prefetch_and_create():
     top = next(a for a in build_parser()._actions if getattr(a, "dest", None) == "command")
     vm = top.choices["vm"]
     sub = next(a for a in vm._actions if getattr(a, "dest", None) == "vm_command")
-    assert set(sub.choices) == {"status", "setup", "create"}
+    assert set(sub.choices) == {"status", "setup", "prefetch", "create"}
 
 
 def _patch_bundle(monkeypatch, tmp_path: Path) -> Path:

@@ -113,6 +113,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="Provision the host only (Core Bundle + AMFI); no machine.",
     )
     p_vm_setup.add_argument("--bundle", help="Core Bundle version (default: bundle_version)")
+    p_vm_prefetch = vm_sub.add_parser(
+        "prefetch", help="Download the pinned IPSWs into the shared cache (no build)."
+    )
+    p_vm_prefetch.add_argument(
+        "--connections", type=int, default=16, help="range connections per IPSW (default: 16)"
+    )
     sub.add_parser(
         "coverage",
         help="Print the MASTG coverage matrix (registry refs + overlay) to stdout",
@@ -409,6 +415,35 @@ def _cmd_vm_setup(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_vm_prefetch(args: argparse.Namespace) -> int:
+    """Warm the shared IPSW cache so a later `vm create` skips the download."""
+    from dokimos.env.vphone2.errors import Vphone2Error
+    from dokimos.env.vphone2.prefetch import IPSW_CACHE, prefetch
+
+    cfg = load_config()
+    styler = Styler(use_colour())
+    sources = [s for s in (cfg.iphone_source, cfg.cloudos_source) if s]
+    if not sources:
+        print("no IPSW sources configured (iphone_source/cloudos_source)", file=sys.stderr)
+        return 1
+    print(styler.heading("dokimos vm prefetch"))
+    print()
+    try:
+        paths = prefetch(
+            sources,
+            cache_dir=IPSW_CACHE,
+            connections=args.connections,
+            on_line=lambda line: print(styler.dim(f"  {line}")),
+        )
+    except Vphone2Error as exc:
+        print(f"ABORTED: {exc}\n  diagnosis: {exc.diagnosis}", file=sys.stderr)
+        return 1
+    print()
+    total = sum(path.stat().st_size for path in paths if path.is_file())
+    print(styler.bold(f"IPSW cache warm: {total / 1e9:.1f} GB in {IPSW_CACHE}"))
+    return 0
+
+
 def _cmd_vm_create(args: argparse.Namespace) -> int:
     from dokimos.env.vphone2.bundle import bundle_path
     from dokimos.env.vphone2.create import CreateRunner
@@ -528,6 +563,8 @@ def main(argv: list[str] | None = None) -> int:
                 return _cmd_vm_status(args.name, verify=args.verify)
             if args.vm_command == "setup":
                 return _cmd_vm_setup(args)
+            if args.vm_command == "prefetch":
+                return _cmd_vm_prefetch(args)
             return _cmd_vm_create(args)
         if args.command == "coverage":
             return _cmd_coverage()

@@ -20,6 +20,10 @@ from dokimos.host.runner import CommandResult, CommandRunner, LocalCommandRunner
 if TYPE_CHECKING:
     from dokimos.env.vphone2.machine import Machine
 
+#: Range connections each IPSW downloads over during `fw prepare` (vphone's own
+#: default is 4). The download is the slowest single step on a cold cache.
+DOWNLOAD_CONNECTIONS = 16
+
 
 class VphoneCLI:
     def __init__(
@@ -181,7 +185,13 @@ class VphoneCLI:
         )
 
     def fw_prepare(
-        self, name: str, *, iphone_source: str, cloudos_source: str, device: str | None = None
+        self,
+        name: str,
+        *,
+        iphone_source: str,
+        cloudos_source: str,
+        device: str | None = None,
+        connections: int = DOWNLOAD_CONNECTIONS,
     ) -> CommandResult:
         args = [
             "fw",
@@ -191,6 +201,10 @@ class VphoneCLI:
             iphone_source,
             "--cloudos-source",
             cloudos_source,
+            # The IPSW download is the slowest single step on a cold cache;
+            # vphone's default is 4.
+            "--download-connections",
+            str(connections),
         ]
         if device:
             args += ["--device", device]

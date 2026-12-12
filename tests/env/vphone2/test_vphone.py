@@ -240,6 +240,13 @@ def test_sink_routes_stage_commands_through_the_stream(tmp_path, monkeypatch):
     assert cli.fw_patch("Durian").stdout == "captured"  # no sink -> captured
 
 
+def test_fw_prepare_passes_download_connections(tmp_path):
+    cli, runner = _cli(tmp_path, [ok("")])
+    cli.fw_prepare("template-x", iphone_source="IOS", cloudos_source="CLOUD")
+    argv = runner.calls[0]
+    assert argv[argv.index("--download-connections") + 1] == "16"
+
+
 def test_stream_feeds_each_line_and_captures(tmp_path):
     cli, _ = _cli(tmp_path, [])
     seen: list[str] = []
