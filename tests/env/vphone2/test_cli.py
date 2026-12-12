@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from dokimos.env.vphone2.cli import CliRpc, LaunchpadCLI, find_launchpad_cli
+from dokimos.env.vphone2.cli import LaunchpadCLI, find_launchpad_cli
 from dokimos.env.vphone2.errors import GuestError, Vphone2Error
 from tests.env.vphone2._fakes import FakeRunner, ok
 
@@ -228,12 +228,6 @@ def test_non_json_is_our_bug() -> None:
     with pytest.raises(Vphone2Error) as excinfo:
         cli.status()
     assert excinfo.value.plane == "dokimos"
-
-
-def test_cli_rpc_delegates() -> None:
-    runner = FakeRunner([ok(json.dumps({"ok": True, "result": {"a": 1}}))])
-    cli = LaunchpadCLI(runner, binary="vp")
-    assert CliRpc(cli, "P").rpc("device.info") == {"a": 1}
 
 
 def test_find_launchpad_cli_env_override(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:

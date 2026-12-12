@@ -9,7 +9,7 @@ product.
 from __future__ import annotations
 
 from dokimos.env.vphone2 import net, snapshot
-from dokimos.env.vphone2.cli import CliRpc, LaunchpadCLI, LaunchpadStatus, find_launchpad_cli
+from dokimos.env.vphone2.cli import LaunchpadCLI, LaunchpadStatus, find_launchpad_cli
 from dokimos.env.vphone2.drive import DriveResult, StepResult, VphoneDrive
 from dokimos.env.vphone2.errors import (
     GuestError,
@@ -54,7 +54,6 @@ from dokimos.env.vphone2.snapshot import (
 )
 
 __all__ = [
-    "CliRpc",
     "DriveResult",
     "Element",
     "Foreground",

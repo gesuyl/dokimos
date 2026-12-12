@@ -19,8 +19,7 @@ from dokimos.env.vphone2.errors import GuestError, TransportError
 
 @runtime_checkable
 class Rpc(Protocol):
-    """Anything that can call a vphoned method. See :class:`VphonedRPC` and
-    :class:`~dokimos.env.vphone2.cli.CliRpc`."""
+    """Anything that can call a vphoned method. See :class:`VphonedRPC`."""
 
     def rpc(self, method: str, params: dict | None = None, *, screen: bool = False) -> Any: ...
 

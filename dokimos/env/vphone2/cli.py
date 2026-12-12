@@ -389,21 +389,6 @@ class LaunchpadCLI:
             ) from exc
 
 
-class CliRpc:
-    """A :class:`~dokimos.env.vphone2.rpc.Rpc` over ``guest rpc`` for one machine.
-
-    The fallback when a direct ``vphone.sock`` connection is unavailable; it
-    spawns the CLI per call, so the socket client is preferred when possible.
-    """
-
-    def __init__(self, cli: LaunchpadCLI, name: str) -> None:
-        self._cli = cli
-        self._name = name
-
-    def rpc(self, method: str, params: dict | None = None, *, screen: bool = False) -> Any:
-        return self._cli.guest_rpc(self._name, method, params, screen=screen)
-
-
 def _error_from(data: dict[str, Any]) -> GuestError:
     err = data.get("guest_error") or data.get("error")
     if isinstance(err, dict):
@@ -449,7 +434,6 @@ def _opt(value: object) -> str | None:
 
 
 __all__ = [
-    "CliRpc",
     "LaunchpadCLI",
     "LaunchpadStatus",
     "TransportError",

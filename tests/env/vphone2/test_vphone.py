@@ -104,3 +104,27 @@ def test_unreadable_json_is_a_diagnosis(tmp_path):
         cli.vm_list()
     assert "unreadable JSON" in str(excinfo.value)
     assert excinfo.value.plane == "environment"
+
+
+def test_vm_launch_detached_starts_a_new_session(tmp_path, monkeypatch):
+    from dokimos.env.vphone2 import vphone as mod
+
+    seen = {}
+
+    class _Popen:
+        def __init__(self, argv, **kw):
+            seen["argv"], seen["kw"] = argv, kw
+
+    monkeypatch.setattr(mod.subprocess, "Popen", _Popen)
+    cli, _ = _cli(tmp_path, [])
+    cli.vm_launch_detached("Durian", log_path=tmp_path / "launch.log")
+    assert seen["argv"][0:2] == [str(cli.binary), "vm"] and "launch" in seen["argv"]
+    assert seen["kw"]["start_new_session"] is True
+
+
+def test_wait_for_guest_polls_until_device_info(monkeypatch):
+    from dokimos.env.vphone2.session import wait_for_guest
+    from tests.env.vphone2._fakes import FakeRpc
+
+    rpc = FakeRpc({"device.info": [RuntimeError("not up"), {"ios_version": "27.2"}]})
+    assert wait_for_guest(rpc, timeout=5, sleep=lambda _s: None) is True

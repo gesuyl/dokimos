@@ -7,6 +7,7 @@ the exact argument vectors. ``--library-root`` is appended to every machine comm
 from __future__ import annotations
 
 import json
+import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -145,6 +146,16 @@ class VphoneCLI:
 
     def vm_launch_dfu(self, name: str) -> CommandResult:
         return self.run(["vm", "launch", name, "--dfu", *self._lib()], timeout=120.0)
+
+    def vm_launch_detached(self, name: str, *, log_path: Path) -> subprocess.Popen:
+        """Start `vm launch` in its own session so a wait-for-guest can poll it."""
+        handle = log_path.open("wb")
+        return subprocess.Popen(  # noqa: S603 — a fixed bundle binary
+            [str(self._binary), "vm", "launch", name, *self._lib()],
+            stdout=handle,
+            stderr=subprocess.STDOUT,
+            start_new_session=True,
+        )
 
     def recovery_probe(self, ecid: str) -> CommandResult:
         return self.run(["recovery-probe", "--ecid", ecid, "--timeout", "2"])
