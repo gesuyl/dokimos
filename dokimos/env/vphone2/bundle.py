@@ -1,0 +1,124 @@
+"""Locate and acquire the Core Bundle (``VPhone.bundle``) without vphone-launchpad."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import shutil
+import subprocess
+import tempfile
+import urllib.request
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+
+from dokimos.env.vphone2.errors import Vphone2Error
+
+VPHONE_ROOT = Path.home() / ".vphone"
+BUNDLES_ROOT = VPHONE_ROOT / "bundles"
+LIBRARY_ROOT = VPHONE_ROOT / "machines"
+
+_API = "https://api.github.com/repos/{repo}/releases?per_page=30"
+
+
+@dataclass(frozen=True)
+class Release:
+    version: str
+    asset_name: str
+    download_url: str
+    sha256: str
+
+
+def bundle_path(version: str, *, root: Path = BUNDLES_ROOT) -> Path:
+    return root / version / "VPhone.bundle"
+
+
+def bundle_executable(bundle: Path, name: str) -> Path:
+    return bundle / "Contents" / "MacOS" / name
+
+
+def _sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def fetch_release(repo: str, version: str) -> Release:
+    request = urllib.request.Request(
+        _API.format(repo=repo),
+        headers={"Accept": "application/vnd.github+json", "User-Agent": "dokimos"},
+    )
+    with urllib.request.urlopen(request, timeout=30) as response:  # noqa: S310 — fixed https host
+        payload = json.load(response)
+    for release in payload:
+        if release.get("tag_name") != version or release.get("draft"):
+            continue
+        for asset in release.get("assets", []):
+            name = asset.get("name", "")
+            digest = asset.get("digest") or ""
+            if (
+                name.startswith("VPhone-")
+                and name.endswith(".zip")
+                and digest.startswith("sha256:")
+            ):
+                return Release(
+                    version, name, asset["browser_download_url"], digest.removeprefix("sha256:")
+                )
+    raise Vphone2Error(
+        f"release {version} has no VPhone-<version>.zip asset",
+        diagnosis=f"checked {repo} releases for a sha256-digested VPhone zip",
+    )
+
+
+def download(url: str, dest: Path) -> None:
+    urllib.request.urlretrieve(url, dest)  # noqa: S310 — fixed https release URL
+
+
+def unpack(archive: Path, into: Path) -> Path:
+    into.mkdir(parents=True, exist_ok=True)
+    res = subprocess.run(
+        ["ditto", "-x", "-k", str(archive), str(into)], capture_output=True, text=True
+    )
+    if res.returncode != 0:
+        raise Vphone2Error("could not unpack the Core Bundle", diagnosis=res.stderr.strip()[:300])
+    found = sorted(into.glob("**/VPhone.bundle"))
+    if not found:
+        raise Vphone2Error(
+            "the release asset did not contain VPhone.bundle", diagnosis=f"looked under {into}"
+        )
+    return found[0]
+
+
+def ensure_bundle(
+    version: str,
+    *,
+    repo: str = "Lakr233/vphone-cli",
+    asset_url: str | None = None,
+    root: Path = BUNDLES_ROOT,
+    fetch: Callable[[str, str], Release] = fetch_release,
+    download: Callable[[str, Path], None] = download,
+    unpack: Callable[[Path, Path], Path] = unpack,
+) -> Path:
+    """Return ``root/<version>/VPhone.bundle``, downloading and verifying it if absent."""
+    dest = bundle_path(version, root=root)
+    if bundle_executable(dest, "vphone-cli").is_file():
+        return dest
+    release = (
+        Release(version, Path(asset_url).name, asset_url, "") if asset_url else fetch(repo, version)
+    )
+    with tempfile.TemporaryDirectory(prefix="dokimos-bundle-") as tmp:
+        archive = Path(tmp) / release.asset_name
+        download(release.download_url, archive)
+        if release.sha256 and _sha256(archive) != release.sha256:
+            raise Vphone2Error(
+                f"{release.asset_name} failed its sha256 check",
+                diagnosis="re-download the release; if it persists the pin is wrong",
+            )
+        bundle = unpack(archive, Path(tmp) / "unpacked")
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        if dest.exists():
+            shutil.rmtree(dest)
+        shutil.copytree(bundle, dest, symlinks=True)
+    return dest

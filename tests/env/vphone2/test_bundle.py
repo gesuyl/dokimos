@@ -1,0 +1,68 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from dokimos.env.vphone2.bundle import (
+    BUNDLES_ROOT,
+    Release,
+    bundle_executable,
+    bundle_path,
+    ensure_bundle,
+)
+from dokimos.env.vphone2.errors import Vphone2Error
+
+
+def _bundle_at(root: Path, version: str) -> Path:
+    bundle = bundle_path(version, root=root)
+    (bundle / "Contents" / "MacOS").mkdir(parents=True)
+    bundle_executable(bundle, "vphone-cli").write_text("#!/bin/sh\n")
+    return bundle
+
+
+def test_ensure_bundle_short_circuits_when_present(tmp_path):
+    _bundle_at(tmp_path, "2.19.0")
+    called = []
+    out = ensure_bundle(
+        "2.19.0",
+        root=tmp_path,
+        fetch=lambda *a, **k: called.append("fetch"),
+        download=lambda *a: called.append("download"),
+        unpack=lambda *a: called.append("unpack"),
+    )
+    assert out == bundle_path("2.19.0", root=tmp_path)
+    assert called == []  # no network when the bundle is already there
+
+
+def test_ensure_bundle_verifies_sha256(tmp_path):
+    payload = tmp_path / "VPhone-2.19.0.zip"
+    payload.write_bytes(b"not the real bytes")
+    rel = Release("2.19.0", "VPhone-2.19.0.zip", "https://example.invalid/x", "0" * 64)
+    with pytest.raises(Vphone2Error) as exc:
+        ensure_bundle(
+            "2.19.0",
+            root=tmp_path,
+            fetch=lambda *a, **k: rel,
+            download=lambda url, dest: dest.write_bytes(payload.read_bytes()),
+            unpack=lambda archive, into: _bundle_at(into, "2.19.0"),
+        )
+    assert "sha256" in str(exc.value).lower()
+
+
+def test_ensure_bundle_extracts_and_places(tmp_path):
+    src = tmp_path / "unpacked"
+    _bundle_at(src, "2.19.0")
+    rel = Release("2.19.0", "VPhone-2.19.0.zip", "https://example.invalid/x", "")
+    out = ensure_bundle(
+        "2.19.0",
+        root=tmp_path / "bundles",
+        fetch=lambda *a, **k: rel,
+        download=lambda url, dest: dest.write_bytes(b"zip"),
+        unpack=lambda archive, into: bundle_path("2.19.0", root=src),
+    )
+    assert bundle_executable(out, "vphone-cli").is_file()
+
+
+def test_bundle_executable_default_root_is_under_vphone():
+    assert Path.home() / ".vphone" / "bundles" == BUNDLES_ROOT
