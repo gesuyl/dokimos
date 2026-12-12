@@ -451,6 +451,7 @@ def _cmd_vm_create(args: argparse.Namespace) -> int:
         existing = None
 
     live: StageLog | None = None
+    template_id: str | None = None
     if existing is None:
         live = StageLog(
             sys.stderr, stages=CREATE_STAGES, tail=0 if args.quiet else 6, enabled=not args.verbose
@@ -467,6 +468,7 @@ def _cmd_vm_create(args: argparse.Namespace) -> int:
             detail = f": {result.detail}" if result.detail else ""
             print(f"ABORTED: create failed at {result.failed_stage}{detail}", file=sys.stderr)
             return 1
+        template_id = result.template_id
     elif not existing.running:
         # An existing but stopped machine: boot it (the same detached launch the
         # create pipeline uses) so the wait below has vphoned to answer. A reboot
@@ -491,6 +493,10 @@ def _cmd_vm_create(args: argparse.Namespace) -> int:
         live.finish()  # ticks the last stage and drops the tail
     print()
     print(styler.bold(f"machine {name} is ready"))
+    print(styler.dim(f"  {library_root / name}"))
+    if template_id:
+        template = library_root / ".templates" / template_id
+        print(styler.dim(f"  template {template_id}  ({template})"))
     return 0
 
 
