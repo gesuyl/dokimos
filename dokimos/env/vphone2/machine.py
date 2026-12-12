@@ -36,7 +36,7 @@ def socket_path(root: Path | None, name: str) -> Path:
 
 @dataclass(frozen=True)
 class Machine:
-    """One machine as ``vphone-launchpad-cli vm list`` reports it."""
+    """One machine as ``vphone-cli vm list --json`` reports it."""
 
     name: str
     state: str

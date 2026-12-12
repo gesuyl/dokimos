@@ -5,26 +5,30 @@ the road to 1.0; the parenthesised hash is that version's commit (its tag).
 
 ## Unreleased
 
-- `dokimos vm create` / `dokimos vm status`: provision the vphone 2.x host in
-  the tiers the Launchpad CLI allows — **tier 1** installs `vphone-launchpad.app`
-  from the pinned release (`Lakr233/vphone-cli` 2.19.0) and drives the one-time
-  Host Setup (Developer Tools access + the SMJobBless helper) by opening the app
-  and polling `status`; **tier 2** installs, verifies and pins the Core Bundle.
-  Each tier is verified or returns the exact fix; `vm create` is idempotent.
-  Only SIP/Research Guests (Recovery) and Host Setup's admin prompt stay manual.
-- `dokimos vm setup`: run the host tiers only (app + Host Setup + Core Bundle,
-  no machine) — the way to trigger Host Setup's admin prompt on its own, or to
-  hand a provisioned host over, before `dokimos vm create`.
-- Missing-Launchpad guidance: `vm status`/`preflight` point at `dokimos vm
-  setup`, and `run --vm` / `decrypt` abort with "vphone-launchpad is not
+- **Dropped the `vphone-launchpad-cli` dependency.** `dokimos vm create` /
+  `dokimos vm status` drive the Core Bundle's `vphone-cli` directly: **tier 1**
+  downloads and sha256-verifies `VPhone.bundle` (`Lakr233/vphone-cli` 2.19.0)
+  when it is missing, and **tier 2** grants the `vphone-vm` AMFI admission with
+  the bundle's own `vphone-escalator allow`. No launchpad app, no Host Setup, and
+  no Developer-Tools grant (the bundle is unquarantined, so Gatekeeper does not
+  gate it — AMFI does). Each tier is verified or returns the exact fix;
+  `vm create` is idempotent, and only SIP/Research Guests (Recovery) stay manual.
+- `dokimos vm setup`: run the host tiers only (Core Bundle + AMFI, no machine) —
+  hand a provisioned host over before `dokimos vm create`.
+- Missing-Core-Bundle guidance: `vm status`/`preflight` point at `dokimos vm
+  setup`, and `run --vm` / `decrypt` abort with "the vphone Core Bundle is not
   installed; run `dokimos vm setup`" instead of a bare `FileNotFoundError`.
-- `vm setup`/`vm create` now run `bundle verify` **every** time, not only after
-  an install. That step re-arms the `vphone-vm` AMFI allowlist — an in-memory
-  amfid patch lost on reboot or an app reinstall — so a bundle that is installed
-  and default can no longer leave a create blocked with "AMFI blocked
-  vphone-vm". `vm status` verifies too and reports a `host verify` row;
-  `--no-verify` keeps it read-only. The verify/set-default output is captured, so
-  its JSON no longer leaks into `vm setup`/`vm create`'s output.
+- `vm create` re-arms the `vphone-vm` AMFI allowlist **immediately before every
+  boot** (its admission is an in-memory `amfid` patch lost on reboot) and retries
+  a launch once if AMFI still refuses; a second block is a diagnosis, not a retry.
+  `vm setup` and `vm status` arm it too (`vm status` shows a `host verify` row;
+  `--no-verify` keeps it read-only), so an installed bundle can no longer leave a
+  create blocked with "AMFI blocked vphone-vm".
+- Pinned the guest floor to **iOS 27.2 (24B119) + cloudOS 27.2 (24B115)** as the
+  built-in `iphone_source`/`cloudos_source` defaults (previously unset, which
+  fell back to a mismatched cloudOS). The pairing moves together: cloudOS 27.2's
+  matching guest kernel reads iOS 27.2's LZ4 (decmpfs type-16) files; an older
+  cloudOS cannot.
 - `dokimos vm create` renders the long create pipeline as a BuildKit-style live
   view — the whole stage list (`find template` → … → `first boot`) ticked off as
   it runs, over a fixed 6-line log tail in a muted grey, redrawn in place —
@@ -47,9 +51,9 @@ the road to 1.0; the parenthesised hash is that version's commit (its tag).
   did not meet the floor. The Option A state (`csrutil enable --without debug`)
   now reads "debugging restrictions disabled (the vphone floor)" instead of
   echoing macOS's "unknown (Custom Configuration)".
-- The launchpad preflight row no longer repeats the Core Bundle version (the
-  `bundle pin` row already reports it), and an unset `kern.bootargs` reads
-  `(none)` rather than `''`.
+- The preflight rows check the 2.x surface directly — the Core Bundle and the
+  `vphone-escalator` AMFI grant — with no launchpad row, and an unset
+  `kern.bootargs` reads `(none)` rather than `''`.
 
 ## v1.0.0 — 2026-12-10
 

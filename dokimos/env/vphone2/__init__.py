@@ -1,15 +1,16 @@
 """The vphone 2.x substrate layer.
 
-vphone 2.x (`VPhone.bundle` + `vphoned` + `vphone-launchpad-cli`) owns machine
-lifecycle, provisioning (bootstrap + templates/slimming) and the full guest
-control plane. Dokimos keeps only a thin client over it plus the assessment
-product.
+vphone 2.x (the Core Bundle's `vphone-cli` + `vphoned`) owns machine lifecycle,
+provisioning (bootstrap + templates/slimming) and the full guest control plane.
+Dokimos drives `vphone-cli` directly for the host and machine work, keeps guest
+control on `vphone.sock`, and adds only the assessment product on top.
 """
 
 from __future__ import annotations
 
 from dokimos.env.vphone2 import net, snapshot
-from dokimos.env.vphone2.cli import LaunchpadCLI, LaunchpadStatus, find_launchpad_cli
+from dokimos.env.vphone2.bundle import bundle_executable, bundle_path, ensure_bundle, library_root
+from dokimos.env.vphone2.create import CreateResult, CreateRunner
 from dokimos.env.vphone2.drive import DriveResult, StepResult, VphoneDrive
 from dokimos.env.vphone2.errors import (
     GuestError,
@@ -32,6 +33,7 @@ from dokimos.env.vphone2.provision import (
     TierOutcome,
     ensure_bundle_tier,
     ensure_host_policy_tier,
+    host_status,
     provision_host,
 )
 from dokimos.env.vphone2.rpc import Rpc, VphonedRPC
@@ -51,8 +53,11 @@ from dokimos.env.vphone2.snapshot import (
     read_bytes,
     snapshot_container,
 )
+from dokimos.env.vphone2.vphone import VphoneCLI
 
 __all__ = [
+    "CreateResult",
+    "CreateRunner",
     "DriveResult",
     "Element",
     "Foreground",
@@ -61,8 +66,6 @@ __all__ = [
     "InstallError",
     "InstalledApp",
     "LaunchResult",
-    "LaunchpadCLI",
-    "LaunchpadStatus",
     "Machine",
     "Plane",
     "ProvisionReport",
@@ -71,19 +74,24 @@ __all__ = [
     "TierOutcome",
     "TransportError",
     "Vphone2Error",
+    "VphoneCLI",
     "VphoneDrive",
     "VphoneSession",
     "VphonedRPC",
+    "bundle_executable",
+    "bundle_path",
     "classify_code",
     "configure_guest_proxy",
+    "ensure_bundle",
     "ensure_bundle_tier",
     "ensure_host_policy_tier",
-    "find_launchpad_cli",
     "flush_preferences",
+    "host_status",
     "install_app",
     "install_ca",
     "install_ipa",
     "keychain_items",
+    "library_root",
     "list_files",
     "locate_data_container",
     "machine_dir",

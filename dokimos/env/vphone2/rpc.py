@@ -70,12 +70,7 @@ class VphonedRPC:
                 diagnosis=f"partial or non-JSON line from {self._path} ({chunks[:80]!r})",
             ) from exc
         if not response.get("ok"):
-            err = response.get("guest_error") or response.get("error")
-            if isinstance(err, dict):
-                raise GuestError.from_rpc(
-                    err.get("code"), str(err.get("message", err)), err.get("hint")
-                )
-            raise GuestError.from_rpc(None, str(err))
+            raise _error_from(response)
         return response
 
     def rpc(self, method: str, params: dict | None = None, *, screen: bool = False) -> Any:
@@ -120,3 +115,20 @@ class VphonedRPC:
 
     def resume(self) -> dict[str, Any]:
         return self.send({"t": "resume"})
+
+
+def _error_from(data: dict[str, Any]) -> GuestError:
+    """vphoned's error object from a failed reply (``guest_error`` or ``error``)."""
+    err = data.get("guest_error") or data.get("error")
+    if isinstance(err, dict):
+        return GuestError.from_rpc(
+            _opt_str(err.get("code")), str(err.get("message", err)), _opt_str(err.get("hint"))
+        )
+    return GuestError.from_rpc(None, str(err))
+
+
+def _opt_str(value: object) -> str | None:
+    if value is None:
+        return None
+    text = str(value)
+    return text or None

@@ -66,10 +66,10 @@ class _Capture:
 def _header() -> None:
     sys.stderr.write(
         "dokimos vm create   dokimos-golden\n\n"
-        f"  {GREEN}✓{RESET} launchpad app vphone-launchpad at /Users/…/vphone-launchpad-cli\n"
-        f"  {GREEN}✓{RESET} host setup    host ready; helper ready (22)\n"
-        f"  {GREEN}✓{RESET} bundle        bundle 2.19.0 installed, verified and default\n"
-        "creating machine dokimos-golden (download -> patch -> DFU restore -> CFW -> first boot)\n"
+        f"  {GREEN}✓{RESET} bundle       bundle 2.19.0 at /Users/…/VPhone.bundle\n"
+        f"  {GREEN}✓{RESET} host policy  host admitted; preflight passed\n"
+        "creating machine dokimos-golden "
+        "(template find -> build -> DFU restore -> CFW -> first boot)\n"
     )
     sys.stderr.flush()
 
