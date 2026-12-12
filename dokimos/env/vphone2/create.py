@@ -11,19 +11,9 @@ from uuid import uuid4
 
 from dokimos.env.vphone2 import host_policy
 
-CREATE_STAGES = [
-    "find template",
-    "create machine",
-    "prepare firmware",
-    "patch firmware",
-    "restore",
-    "install CFW",
-    "trim template",
-    "setup template",
-    "adopt template",
-    "clone machine",
-    "first boot",
-]
+# The stage list is canonical in `dokimos.host.live.CREATE_STAGES` (the live view
+# ticks it off from the `# stage …` markers `_stage` feeds); this pipeline does
+# not keep a second copy.
 
 _CPU, _MEMORY, _DISK, _NETWORK = 8, 8192, 64, "nat"
 
@@ -161,6 +151,9 @@ class CreateRunner:
         self._cli.cfw_install(build)
         self._current = "trim template"
         self._stage("trim template")
+        # The trim tier is always `standard`: `--preset` selects the template
+        # build via `vm template find`; vphone-cli's trim `--tier` is a separate
+        # axis and only `standard` is wired here.
         self._cli.template_trim(build)
         self._current = "setup template"
         self._stage("setup template")

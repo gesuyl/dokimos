@@ -140,4 +140,10 @@ def ensure_bundle(
         if dest.exists():
             shutil.rmtree(dest)
         shutil.copytree(bundle, dest, symlinks=True)
+        # The README promises an unquarantined bundle: drop the xattr here so
+        # Gatekeeper cannot gate the ad-hoc executables (AMFI still does). The
+        # lazy import avoids a module-load cycle with host_policy.
+        from dokimos.env.vphone2.host_policy import strip_quarantine
+
+        strip_quarantine(dest)
     return dest

@@ -3,6 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from dokimos.config import DokimosConfig
+from dokimos.env.vphone2.errors import Vphone2Error
 from dokimos.env.vphone2.provision import ensure_bundle_tier, ensure_host_policy_tier
 
 
@@ -21,6 +22,18 @@ def test_host_policy_tier_reports_preflight(tmp_path: Path, monkeypatch) -> None
         arm=lambda *a, **k: "clean preflight",
     )
     assert outcome.ok and "clean" in outcome.detail.lower()
+
+
+def test_host_policy_tier_fails_when_amfi_stays_blocked(tmp_path: Path) -> None:
+    # M2: a still-blocked arm is a diagnosis (ok is False), never a passing row.
+    def blocked(*a, **k):
+        raise Vphone2Error(
+            "AMFI still blocks vphone-vm after arming", diagnosis="AMFI blocked vphone-vm"
+        )
+
+    outcome = ensure_host_policy_tier(tmp_path / "VPhone.bundle", object(), arm=blocked)
+    assert not outcome.ok and outcome.tier == "host-policy"
+    assert "still blocks" in outcome.detail
 
 
 def test_bundle_tier_reports_a_local_oserror(tmp_path: Path) -> None:

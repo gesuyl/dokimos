@@ -47,7 +47,7 @@ Bundle's `vphone-cli` — no launchpad app:
 ```sh
 uv run dokimos vm status          # what's ready, and what's next
 uv run dokimos vm setup           # host only: download the Core Bundle + arm AMFI
-uv run dokimos vm create          # host setup → create → boot
+uv run dokimos vm create          # provision host → create → boot
 ```
 
 `dokimos vm setup` provisions the host without creating a machine: it downloads
@@ -63,21 +63,27 @@ committing to a machine.
 through `vphone-cli` (`vm template find → build → DFU restore → CFW → clone →
 first boot`), re-arming the AMFI allowlist immediately before every boot. The
 create pipeline is long, so its output is a BuildKit-style live view — the whole
-stage list ticked off as it runs, over a fixed 6-line log tail — not the raw
-firehose; `--verbose` streams the raw log and `--quiet` keeps only the stage
-list. Both degrade to plain output when piped, so CI sees the full log.
+stage list ticked off as it runs from the pipeline's `# stage …` markers, over a
+fixed 6-line log tail — instead of the raw firehose. `--verbose` prints each
+stage marker plainly (no live window) and `--quiet` keeps only the stage list;
+both degrade to plain output when piped. The live view shows the stage markers,
+not `vphone-cli`'s raw output.
 
 The guest floor is pinned to **iOS 27.2 (24B119) + cloudOS 27.2 (24B115)**. The
 two move together: cloudOS 27.2 carries the matching 27.2 guest kernel, which can
 read iOS 27.2's LZ4 (decmpfs type-16) files; an older cloudOS (guest kernel 26.4)
 cannot.
 
-Only **SIP + Research Guests** (a Recovery-OS setting) is yours to do.
-`dokimos vm status` names whichever is unmet and the exact fix. AMFI admission is
-an in-memory `amfid` patch lost on reboot, so `vm create` re-arms it before every
-boot and `vm status` re-arms it too (shown as a `host verify` row); `--no-verify`
-keeps `vm status` read-only. `dokimos vm create` is idempotent — on a provisioned
-host it reports each tier ready and touches nothing.
+Only **SIP + Research Guests** (a Recovery-OS setting) is yours to *configure*;
+arming AMFI also asks for your `sudo` password interactively. `dokimos vm status`
+names whichever is unmet and the exact fix. AMFI admission is an in-memory
+`amfid` patch lost on reboot, so every boot re-arms it first: the DFU restore
+retries a launch once if AMFI still refuses, while the first boot and the
+lifecycle boots (`vm create`/`dokimos run --vm`/`decrypt`) are armed once — a
+still-blocked arm is a diagnosis, never a silent pass. `vm status` re-arms it too
+(shown as a `host verify` row); `--no-verify` keeps `vm status` read-only.
+`dokimos vm create` is idempotent — on a provisioned host it reports each tier
+ready and touches nothing.
 
 ## Run with a VM
 

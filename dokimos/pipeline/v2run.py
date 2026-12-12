@@ -41,6 +41,7 @@ from dokimos.env.vphone2 import (
 )
 from dokimos.env.vphone2.bundle import bundle_path, library_root
 from dokimos.env.vphone2.create import CreateRunner
+from dokimos.env.vphone2.host_policy import arm_amfi
 from dokimos.env.vphone2.session import wait_for_guest
 from dokimos.env.vphone2.vphone import VphoneCLI
 from dokimos.evidence.store import RunStore, fresh_manifest
@@ -123,6 +124,9 @@ def run_assessment_2x(
         session = _session(config, machine)
         if not machine_info.running:
             progress(f"booting 2.x machine {machine}")
+            # A reboot dropped the in-memory AMFI admission; re-arm before this
+            # lifecycle boot too, or `vphone-vm` hits "AMFI blocked vphone-vm".
+            arm_amfi(core_bundle, cli)
             cli.vm_launch_detached(machine, log_path=lib_root / machine / "dokimos-launch.log")
             if not wait_for_guest(_rpc(config, machine), timeout=300.0):
                 raise _abort(

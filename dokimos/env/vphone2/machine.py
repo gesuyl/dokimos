@@ -8,7 +8,6 @@ This module is the only place that knows those paths.
 
 from __future__ import annotations
 
-import os
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -16,14 +15,15 @@ DEFAULT_LIBRARY = Path.home() / ".vphone" / "machines"
 
 
 def machines_root(root: Path | None = None) -> Path:
-    """The machine library root: an explicit path, ``$VPHONE_LIBRARY_ROOT``, else
-    ``~/.vphone/machines``."""
-    if root is not None:
-        return root
-    env = os.environ.get("VPHONE_LIBRARY_ROOT")
-    if env:
-        return Path(env)
-    return DEFAULT_LIBRARY
+    """The machine library root: an explicit path, else ``~/.vphone/machines``.
+
+    Dokimos resolves the root once, in the CLI, as
+    ``cfg.library_root or bundle.library_root(cfg.vphone_root)`` — with
+    ``cfg.vphone_root`` folding in ``$VPHONE_ROOT``. ``$VPHONE_LIBRARY_ROOT`` is
+    no longer honored; this helper only fills in the default for a caller that
+    passes no root.
+    """
+    return root if root is not None else DEFAULT_LIBRARY
 
 
 def machine_dir(root: Path | None, name: str) -> Path:

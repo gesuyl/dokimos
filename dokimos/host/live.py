@@ -26,7 +26,8 @@ _GREEN = "\x1b[32m"
 _CYAN = "\x1b[36m"
 
 #: The ``dokimos vm create`` pipeline, in order (the "full list" the stages are
-#: ticked off against). Kept in step with ``env.vphone2.create.CREATE_STAGES``.
+#: ticked off against). Canonical here: ``CreateRunner`` feeds the matching
+#: ``# stage <label>`` markers, so this is the one copy of the list.
 CREATE_STAGES: tuple[str, ...] = (
     "find template",
     "create machine",

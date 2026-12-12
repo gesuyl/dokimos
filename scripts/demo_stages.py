@@ -20,31 +20,32 @@ DIM = "\x1b[2m"
 RESET = "\x1b[0m"
 GREEN = "\x1b[32m"
 
-# (delay, line) — the `$ vphone-cli …` / marker lines a real build prints.
+# (delay, line) — the `# stage …` markers StageLog advances on (plus tool output
+# that only joins the tail; `[CFW]`/`[cfw]` still advance, as in the real feed).
 EVENTS: list[tuple[float, str]] = [
-    (0.4, "$ vphone-cli vm template find --json --device iPhone17,3 --preset standard"),
+    (0.4, "# stage find template"),
     (0.4, "● no template yet (b3f8db4030e3); building one in template-89d6e582"),
-    (0.4, "$ vphone-cli vm new template-89d6e582 --cpu 8 --memory 8192"),
+    (0.4, "# stage create machine"),
     (0.4, "created /Users/nikita/.vphone/machines/template-89d6e582"),
-    (0.4, "$ vphone-cli fw prepare template-89d6e582 --iphone-source …"),
+    (0.4, "# stage prepare firmware"),
     (0.4, "[*] Extracting iPhone17,3 IPSW…"),
-    (0.5, "$ vphone-cli fw patch template-89d6e582"),
+    (0.5, "# stage patch firmware"),
     (0.4, "[+] 28 kernelcache patches applied"),
     (0.5, "[+] 13 LLB patches applied"),
-    (0.6, "  dfu  CDHash: 8920babd06608fb1bc3f1295a07c0be3ae3396a5"),
-    (0.5, "  dfu  Allow this build's signed VM binary with the bundled helper:"),
-    (2.5, "  dfu  vm restored; waiting for the guest"),
     (0.6, "[CFW]AMFIIsCDHashInTrustCache: always allow + store flag"),
+    (0.6, "# stage restore"),
+    (2.5, "  dfu  vm restored; waiting for the guest"),
+    (0.6, "# stage install CFW"),
     (0.6, "[cfw] recorded variant jb, device iPhone99,11"),
-    (0.6, "$ vphone-cli vm template trim template-4d24140e --tier standard"),
+    (0.6, "# stage trim template"),
     (0.5, "[trim] removed 1.17 GB from the System volume"),
-    (0.6, "$ vphone-cli vm template setup template-4d24140e --strict"),
+    (0.6, "# stage setup template"),
     (0.5, "[setup] settled after 88 s"),
-    (0.6, "$ vphone-cli vm template adopt template-4d24140e"),
+    (0.6, "# stage adopt template"),
     (0.4, "● template b3f8db4030e3 saved"),
-    (0.5, "$ vphone-cli vm create Durian --template b3f8db4030e3 --skip-first-boot"),
+    (0.6, "# stage clone machine"),
     (0.4, "=== Clone from template b3f8db4030e3 ==="),
-    (0.6, "$ vphone-cli vm launch Durian"),
+    (0.6, "# stage first boot"),
     (0.5, "vphoned answered"),
 ]
 

@@ -80,17 +80,17 @@ def build_parser() -> argparse.ArgumentParser:
     p_vm = sub.add_parser("vm", help="Provision and manage the vphone 2.x machine.")
     vm_sub = p_vm.add_subparsers(dest="vm_command", required=True)
     p_vm_status = vm_sub.add_parser(
-        "status", help="Report provisioning readiness (app, Host Setup, bundle, machine)."
+        "status", help="Report provisioning readiness (bundle, host policy, machine)."
     )
     p_vm_status.add_argument("name", nargs="?", help="a machine to report on")
     p_vm_status.add_argument(
         "--no-verify",
         dest="verify",
         action="store_false",
-        help="read-only: skip `bundle verify` (which re-arms the VM AMFI allowlist)",
+        help="read-only: skip the `host verify` AMFI re-arm",
     )
     p_vm_create = vm_sub.add_parser(
-        "create", help="Provision the host (app + bundle) and create + boot a machine."
+        "create", help="Provision the host (bundle + AMFI) and create + boot a machine."
     )
     p_vm_create.add_argument("name", nargs="?", help="machine name (default: golden_name)")
     p_vm_create.add_argument("--device", help="device model (default: config device)")
@@ -100,14 +100,17 @@ def build_parser() -> argparse.ArgumentParser:
         "--recreate", action="store_true", help="stop and delete an existing machine first"
     )
     p_vm_create.add_argument(
-        "-v", "--verbose", action="store_true", help="stream the raw create log (no live window)"
+        "-v",
+        "--verbose",
+        action="store_true",
+        help="print each stage marker plainly as it happens (no live window)",
     )
     p_vm_create.add_argument(
         "-q", "--quiet", action="store_true", help="live status only; no rolling log tail"
     )
     p_vm_setup = vm_sub.add_parser(
         "setup",
-        help="Provision the host only (app + Host Setup + Core Bundle); no machine.",
+        help="Provision the host only (Core Bundle + AMFI); no machine.",
     )
     p_vm_setup.add_argument("--bundle", help="Core Bundle version (default: bundle_version)")
     sub.add_parser(
@@ -154,13 +157,15 @@ def _vphone_cli(cfg: Any) -> Any:
     None means the bundle is not configured or not on disk; every caller turns
     that into a diagnosis pointing at `dokimos vm setup`.
     """
-    from dokimos.env.vphone2.bundle import bundle_path
+    from dokimos.env.vphone2.bundle import bundle_executable, bundle_path
     from dokimos.env.vphone2.vphone import VphoneCLI
 
     if not cfg.bundle_version:
         return None
     bundle = bundle_path(cfg.bundle_version)
-    if not bundle.exists():
+    # Test the executable, not just the bundle directory: a half-extracted
+    # bundle must not reach subprocess.run and traceback out of a command.
+    if not bundle_executable(bundle, "vphone-cli").is_file():
         return None
     return VphoneCLI(bundle, library_root=_library_root(cfg))
 
@@ -225,12 +230,16 @@ def _cmd_run(args: argparse.Namespace) -> int:
 
 def _cmd_decrypt(args: argparse.Namespace) -> int:
     from dokimos.env.vphone2 import frida as v2frida
+    from dokimos.env.vphone2.bundle import bundle_path
+    from dokimos.env.vphone2.errors import Vphone2Error
     from dokimos.env.vphone2.fairplay import FairPlayError, decrypt_installed_app
+    from dokimos.env.vphone2.host_policy import arm_amfi
     from dokimos.pipeline.drive2 import session_for
 
     cfg = load_config()
+    version = cfg.bundle_version
     cli = _vphone_cli(cfg)
-    if cli is None:
+    if cli is None or not version:
         print(
             "the vphone Core Bundle is not installed; run `dokimos vm setup`",
             file=sys.stderr,
@@ -243,6 +252,13 @@ def _cmd_decrypt(args: argparse.Namespace) -> int:
         return 1
     if not info.running:
         library_root = _library_root(cfg)
+        try:
+            # Admission is an in-memory amfid patch lost on reboot, so arm before
+            # this detached boot too — not just in the create pipeline.
+            arm_amfi(bundle_path(version), cli)
+        except Vphone2Error as exc:
+            print(f"ABORTED: {exc}\n  diagnosis: {exc.diagnosis}", file=sys.stderr)
+            return 1
         cli.vm_launch_detached(machine, log_path=library_root / machine / "dokimos-launch.log")
         if not _wait_for_vphoned(cfg, machine):
             print(f"machine {machine!r} did not come up", file=sys.stderr)
@@ -397,6 +413,7 @@ def _cmd_vm_create(args: argparse.Namespace) -> int:
     from dokimos.env.vphone2.bundle import bundle_path
     from dokimos.env.vphone2.create import CreateRunner
     from dokimos.env.vphone2.errors import Vphone2Error
+    from dokimos.env.vphone2.host_policy import arm_amfi
     from dokimos.env.vphone2.provision import provision_host
     from dokimos.env.vphone2.vphone import VphoneCLI
 
@@ -453,8 +470,14 @@ def _cmd_vm_create(args: argparse.Namespace) -> int:
             return 1
     elif not existing.running:
         # An existing but stopped machine: boot it (the same detached launch the
-        # create pipeline uses) so the wait below has vphoned to answer.
+        # create pipeline uses) so the wait below has vphoned to answer. A reboot
+        # dropped the in-memory AMFI admission, so arm it immediately before boot.
         print(f"booting machine {name} (waiting for vphoned)")
+        try:
+            arm_amfi(bundle, cli)
+        except Vphone2Error as exc:
+            print(f"ABORTED: {exc}\n  diagnosis: {exc.diagnosis}", file=sys.stderr)
+            return 1
         cli.vm_launch_detached(name, log_path=library_root / name / "dokimos-launch.log")
 
     if not _wait_for_vphoned(cfg, name):
