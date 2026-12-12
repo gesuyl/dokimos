@@ -135,8 +135,18 @@ class DokimosConfig:
     control: str = "2x"
     # vphone 2.x floor: when control=2x and the machine is absent, create it from
     # a template with these IPSW sources (a cached template clones in seconds).
-    iphone_source: str | None = None
-    cloudos_source: str | None = None
+    # The defaults pin the *matching* pairing: iOS 27.2 (24B119) + cloudOS 27.2
+    # (24B115), whose guest kernel is 27.2. A cloudOS whose guest is 26.4 (the
+    # launchpad "recommended" fallback) cannot read iOS 27's LZ4 (decmpfs
+    # type-16) files, so the two sources must move together.
+    iphone_source: str = (
+        "https://updates.cdn-apple.com/2026FallFCS/c6c0afa0-c002-45b9-ad4c-d2db3bfa30ac/"
+        "iPhone17,3_27.2_24B119_Restore.ipsw"
+    )
+    cloudos_source: str = (
+        "https://updates.cdn-apple.com/private-cloud-compute/"
+        "b89f64746b914cd641d7d6906c21fbd3a1e932953d7e09ac583c643503bb4056"
+    )
     device: str = "iPhone17,3"
     proxy: ProxyConfig = field(default_factory=ProxyConfig)
     vphone_root: Path | None = None
