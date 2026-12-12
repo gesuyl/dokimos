@@ -68,7 +68,7 @@ class CreateRunner:
         from dokimos.env.vphone2.host_policy import is_amfi_blocked
 
         def blocked(exc: Exception) -> bool:
-            # `_checked` puts the command output in `diagnosis`, not `str(exc)`.
+            # The command output sits in diagnosis (and, for _checked, in the message too).
             return is_amfi_blocked(str(exc)) or is_amfi_blocked(getattr(exc, "diagnosis", ""))
 
         self._arm()
@@ -81,6 +81,8 @@ class CreateRunner:
             try:
                 return launch()
             except Exception as again:  # noqa: BLE001
+                if not blocked(again):
+                    raise
                 raise RuntimeError(
                     "AMFI blocked vphone-vm twice; run `dokimos vm setup` to re-arm the "
                     f"allowlist. ({getattr(again, 'diagnosis', '') or again})"

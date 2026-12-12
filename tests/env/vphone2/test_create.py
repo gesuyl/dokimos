@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import pytest
+
 from dokimos.env.vphone2.create import CreateRunner
 from tests.env.vphone2._fakes import ok
 
@@ -127,3 +129,37 @@ def test_boot_retries_once_after_rearming(tmp_path):
     runner._boot(launch)  # first attempt blocked, re-arm, second ok
     assert boot["n"] == 2
     assert arms == ["arm", "arm"]  # arm before each attempt
+
+
+def test_boot_reports_a_double_block(tmp_path):
+    def launch():
+        raise RuntimeError("error: AMFI blocked vphone-vm")
+
+    runner = _runner(_FakeVphone(), tmp_path, [])
+    with pytest.raises(RuntimeError, match="twice"):
+        runner._boot(launch)
+
+
+def test_boot_reraises_a_non_blocked_failure(tmp_path):
+    def launch():
+        raise RuntimeError("disk full")
+
+    arms: list[str] = []
+    runner = _runner(_FakeVphone(), tmp_path, arms)
+    with pytest.raises(RuntimeError, match="disk full"):
+        runner._boot(launch)
+    assert arms == ["arm"]  # no retry for a non-block failure
+
+
+def test_boot_reraises_a_non_blocked_second_failure(tmp_path):
+    calls = {"n": 0}
+
+    def launch():
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise RuntimeError("error: AMFI blocked vphone-vm")
+        raise RuntimeError("disk full")
+
+    runner = _runner(_FakeVphone(), tmp_path, [])
+    with pytest.raises(RuntimeError, match="disk full"):
+        runner._boot(launch)

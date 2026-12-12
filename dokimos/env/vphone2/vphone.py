@@ -173,7 +173,7 @@ class VphoneCLI:
         return self.run(["recovery-probe", "--ecid", ecid, "--timeout", "2"])
 
     def restore(self, name: str) -> CommandResult:
-        return self.run(["restore", name, *self._lib()], timeout=1800.0)
+        return self._checked(["restore", name, *self._lib()], timeout=1800.0)
 
     def vm_stop(self, name: str) -> CommandResult:
         return self._checked(["vm", "stop", name, "--timeout", "20", *self._lib()])

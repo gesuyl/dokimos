@@ -139,3 +139,13 @@ def test_checked_raises_on_non_zero_exit(tmp_path):
     with pytest.raises(Vphone2Error) as exc:
         cli.fw_patch("Durian")
     assert "AMFI blocked vphone-vm" in str(exc.value)
+
+
+def test_restore_raises_on_non_zero(tmp_path):
+    import pytest
+
+    from dokimos.env.vphone2.errors import Vphone2Error
+
+    cli, _ = _cli(tmp_path, [ok("", stderr="restore failed", returncode=1)])
+    with pytest.raises(Vphone2Error):
+        cli.restore("Durian")
