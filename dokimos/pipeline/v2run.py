@@ -107,12 +107,22 @@ def run_assessment_2x(
         machine_info = cli.machine(machine)
         if machine_info is None and config.iphone_source and config.cloudos_source:
             progress(f"creating 2.x machine {machine} from its template")
-            CreateRunner(cli, bundle=core_bundle, library_root=lib_root).run(
+            created = CreateRunner(cli, bundle=core_bundle, library_root=lib_root).run(
                 machine,
                 iphone_source=config.iphone_source,
                 cloudos_source=config.cloudos_source,
                 device=config.device,
             )
+            if not created.ok:
+                # The create caught its own stage failure and returned it; a
+                # bare "not found" here would hide why (and it reads as if the
+                # machine were never made rather than that the build failed).
+                stage = created.failed_stage or "an early stage"
+                reason = f": {created.detail}" if created.detail else ""
+                raise _abort(
+                    f"creating 2.x machine {machine!r} failed at {stage}{reason}",
+                    diagnosis=f"run `dokimos vm create {machine}` to see the live stage output",
+                )
             machine_info = cli.machine(machine)
         if machine_info is None:
             raise _abort(
