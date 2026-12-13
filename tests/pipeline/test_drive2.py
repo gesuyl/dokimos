@@ -120,27 +120,33 @@ def test_run_drive_2x_rejects_an_unmappable_step(tmp_path: Path) -> None:
         )
 
 
-def test_dismiss_trust_dialog_taps_trust():
-    from dokimos.pipeline.drive2 import dismiss_trust_dialog
-
-    rpc = FakeRpc(
-        {
-            "ui.tree": {
-                "elements": [
-                    {"label": "Trust This Computer?"},
-                    {"label": "Don't Trust", "frame": {"x": 0, "y": 0, "width": 10, "height": 10}},
-                    {"label": "Trust", "frame": {"x": 20, "y": 0, "width": 10, "height": 10}},
-                ]
-            },
-            "input.tap": {"ok": True},
-        }
-    )
-    assert dismiss_trust_dialog(VphoneSession(rpc)) is True
-    assert ("input.tap", {"x": 25.0, "y": 5.0, "observe": False}) in rpc.calls
-
-
-def test_dismiss_trust_dialog_ignores_other_screens():
+def test_dismiss_trust_dialog_leaves_a_readable_screen_alone():
+    # A readable tree means an app is foreground. The alert is undetectable (the
+    # tree reports the app's own elements either way), so we never tap over a
+    # readable screen.
     from dokimos.pipeline.drive2 import dismiss_trust_dialog
 
     rpc = FakeRpc({"ui.tree": {"elements": [{"label": "Login"}]}})
-    assert dismiss_trust_dialog(VphoneSession(rpc)) is False
+    assert dismiss_trust_dialog(VphoneSession(rpc), attempts=1, sleep=lambda _: None) is False
+    assert not any(method == "input.tap" for method, _ in rpc.calls)
+
+
+def test_dismiss_trust_dialog_taps_trust_by_position_when_the_tree_is_refused():
+    # Over the home screen (where a fresh clone's alert sits) the tree refuses;
+    # the alert can be neither read nor tapped as an element, so tap its Trust
+    # button by position.
+    from dokimos.env.vphone2.errors import GuestError
+    from dokimos.pipeline.drive2 import _TRUST_BUTTON, dismiss_trust_dialog
+
+    rpc = FakeRpc(
+        {
+            "ui.tree": GuestError("vphoned refused: Cannot verify the foreground application"),
+            "device.screen": {"width": 400, "height": 800, "scale": 3},
+            "input.tap": {"ok": True},
+        }
+    )
+    assert dismiss_trust_dialog(VphoneSession(rpc), attempts=1, sleep=lambda _: None) is True
+    assert (
+        "input.tap",
+        {"x": 400.0 * _TRUST_BUTTON[0], "y": 800.0 * _TRUST_BUTTON[1], "observe": False},
+    ) in rpc.calls

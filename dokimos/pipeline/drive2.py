@@ -37,30 +37,67 @@ _LAUNCH_RETRIES = 3
 _LAUNCH_SETTLE = 1.5
 
 
-def dismiss_trust_dialog(session: VphoneSession) -> bool:
+#: The **Trust** button's centre on iOS's "Trust This Computer?" alert, as a
+#: fraction of the screen (this iOS floor's fixed layout). The alert can be
+#: neither read nor tapped as an element (see the helper), and the guest's OCR is
+#: unavailable, so a positional tap is the only handle. TEMPORARY — see the
+#: helper for the durable fix.
+_TRUST_BUTTON = (0.687, 0.586)
+
+
+def dismiss_trust_dialog(
+    session: VphoneSession,
+    *,
+    attempts: int = 3,
+    interval: float = 0.5,
+    sleep: Callable[[float], None] = time.sleep,
+) -> bool:
     """Tap **Trust** on a pending "Trust This Computer?" pairing dialog.
 
     TEMPORARY dokimos-side workaround. The guest shows iOS's lockdown pairing
-    trust dialog the first time a host pairs with it, and it sits over
-    everything — the drive's taps land on the dialog instead of the app. The
-    proper fix is to bake the pairing record into the template (during
-    ``vm template setup``) so every clone is born trusted; until vphone does
-    that, tap Trust once here. The guest persists the record, so this fires at
-    most once per machine, not once per run. Remove when the template carries
-    the trust.
+    trust dialog the first time a host pairs with it — a fresh clone's boot — and
+    it sits over everything, so the drive's taps land on the dialog instead of
+    the app.
+
+    It cannot be baked into the template: a clone gets a new ECID/UDID, and the
+    trust is keyed by UDID against a *host-side* record under
+    ``/var/db/lockdown`` that only the pairing handshake writes (vphone's own
+    docs say the setup boot never pairs a host). The durable fix is therefore a
+    host-side step after the clone (``idevicepair pair``, or re-keying the
+    lockdown record); until then, tap Trust once here. The guest persists its
+    half, so this fires at most once per machine, not once per run.
+
+    The alert cannot be detected: over SpringBoard the tree refuses whether or
+    not it is up (a plain home screen looks the same), and once an app is in the
+    foreground the tree reports the app's *own* elements with or without it. So
+    tap Trust by position, and do it *before* the app launch — that is where a
+    fresh clone's alert sits, over the home screen; a tap that misses just hits
+    the home screen, and the launch follows.
     """
+    # An app already foreground reads cleanly, so nothing blocks the drive
+    # (attach mode) — leave it. A refusal is the home screen, where the alert
+    # would be; the drive is about to launch anyway, so a positional tap is safe.
     try:
-        elements = session.tree(visible_only=True)
+        session.tree(visible_only=True)
+        return False
+    except Vphone2Error:
+        pass
+    tapped = False
+    for _ in range(max(1, attempts)):
+        tapped = _tap_trust_by_position(session) or tapped
+        sleep(interval)
+    return tapped
+
+
+def _tap_trust_by_position(session: VphoneSession) -> bool:
+    """Tap the Trust button at its fixed position (the alert can't be read)."""
+    try:
+        width, height = session.screen_size()
     except Vphone2Error:
         return False
-    if not any("trust this computer" in (element.label or "").lower() for element in elements):
-        return False
-    for element in elements:
-        if (element.label or "").strip() == "Trust" and element.frame is not None:
-            x, y = element.frame.center
-            with suppress(Vphone2Error):
-                session.tap(x, y)
-                return True
+    with suppress(Vphone2Error):
+        session.tap(width * _TRUST_BUTTON[0], height * _TRUST_BUTTON[1])
+        return True
     return False
 
 
@@ -128,6 +165,8 @@ def run_drive_2x(
     try:
         with suppress(Vphone2Error):
             session.unlock()  # an already-unlocked guest refuses the call; not fatal
+
+        # Before the launch: a fresh clone's alert sits over the home screen here.
         dismiss_trust_dialog(session)  # TEMPORARY: see the helper
 
         if launch:
