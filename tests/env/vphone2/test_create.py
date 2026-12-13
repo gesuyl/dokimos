@@ -131,6 +131,21 @@ def test_failure_names_the_adopt_stage(tmp_path):
     assert not result.ok and result.failed_stage == "adopt template"
 
 
+def test_a_failed_restore_still_stops_the_detached_boot(tmp_path):
+    # The DFU boot is session-detached, so a failure between the launch and the
+    # explicit stop must still stop it, or it lingers on the (later deleted)
+    # machine.
+    class _RestoreBoom(_FakeVphone):
+        def restore(self, name):
+            self.calls.append("restore")
+            raise RuntimeError("restore failed")
+
+    cli = _RestoreBoom()
+    result = _runner(cli, tmp_path, []).run("Durian", iphone_source="IOS", cloudos_source="CLOUD")
+    assert not result.ok and result.failed_stage == "restore"
+    assert cli.calls[-1] == "stop"  # the detached DFU boot was stopped
+
+
 def test_dfu_boot_that_dies_early_is_a_diagnosis(tmp_path):
     class _DfuDies(_FakeVphone):
         def vm_launch_dfu(self, name, *, log_path):
