@@ -93,10 +93,11 @@ def test_vphone_root_env_override(tmp_path, monkeypatch):
     assert cfg.vphone_root == Path("/opt/vphone")
 
 
-def test_bundle_version_pin_defaults_to_validated():
+def test_bundle_version_defaults_to_validated():
     cfg = load_config()
-    assert cfg.bundle_version_pin is not None
-    assert cfg.bundle_version_pin == "2.19.0"
+    assert cfg.bundle_version is not None
+    assert cfg.bundle_version == "2.19.0"
+    assert cfg.library_root is None
 
 
 def test_sast_exclude_config(tmp_path):

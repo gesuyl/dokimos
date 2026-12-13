@@ -5,11 +5,8 @@ from pathlib import Path
 from dokimos.env.vphone2.machine import machine_dir, machines_root, parse_machine, socket_path
 
 
-def test_machines_root_precedence(monkeypatch, tmp_path: Path) -> None:
-    monkeypatch.setenv("VPHONE_LIBRARY_ROOT", str(tmp_path))
-    assert machines_root() == tmp_path
+def test_machines_root_prefers_an_explicit_path_then_defaults(tmp_path: Path) -> None:
     assert machines_root(tmp_path / "explicit") == tmp_path / "explicit"
-    monkeypatch.delenv("VPHONE_LIBRARY_ROOT")
     assert machines_root() == Path.home() / ".vphone" / "machines"
 
 

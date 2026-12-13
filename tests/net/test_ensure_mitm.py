@@ -6,6 +6,18 @@ import pytest
 from dokimos.net import process as proc_mod
 from dokimos.net.process import AdoptedMitm, ensure_mitm, local_identity
 
+# The real post-spawn wait, captured before the autouse stub below replaces the
+# module attribute; the direct tests exercise this one.
+_REAL_WAIT_CONTROL_READY = proc_mod._wait_control_ready
+
+
+@pytest.fixture(autouse=True)
+def _skip_post_spawn_control_wait(monkeypatch):
+    """These tests choose adopt-vs-respawn. The post-spawn /health wait (a real
+    mitmdump's control server binding after launch) is covered by its own tests
+    and by the end-to-end fixture run."""
+    monkeypatch.setattr(proc_mod, "_wait_control_ready", lambda *a, **k: None)
+
 
 class FakeCtl:
     """Fake control API. `flows_mode` shapes the adopt-liveness probe:
@@ -234,3 +246,16 @@ def test_kill_stale_no_targets_is_clean_zero(monkeypatch):
     monkeypatch.setattr(proc_mod, "_signal", lambda pid, sig: signalled.append((pid, sig)))
     assert proc_mod._kill_stale() == 0
     assert signalled == []
+
+
+def test_wait_control_ready_returns_when_healthy(monkeypatch):
+    monkeypatch.setattr(proc_mod, "_probe_health", lambda *a, **k: {"status": "ok"})
+    _REAL_WAIT_CONTROL_READY(proc_mod._controller_for(8797), timeout=5.0)
+
+
+def test_wait_control_ready_raises_when_never_healthy(monkeypatch):
+    """A spawned mitmdump whose control API never answers must fail loudly, not
+    hand the drive a bare connection refused."""
+    monkeypatch.setattr(proc_mod, "_probe_health", lambda *a, **k: None)
+    with pytest.raises(RuntimeError, match="did not come up"):
+        _REAL_WAIT_CONTROL_READY(proc_mod._controller_for(8797), timeout=0.3)

@@ -20,9 +20,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from dokimos.env.vphone2.cli import LaunchpadCLI
 from dokimos.env.vphone2.errors import Vphone2Error
 from dokimos.env.vphone2.session import VphoneSession
+from dokimos.env.vphone2.vphone import VphoneCLI
 
 FRIDA_REMOTE_PORT = 27042
 _GUEST_SERVER = "/private/var/dokimos/frida-server"
@@ -204,9 +204,7 @@ def _guest_ipv4(session: VphoneSession) -> str:
     return ""
 
 
-def ensure_frida_server(
-    cli: LaunchpadCLI, machine: str, session: VphoneSession, binary: Path
-) -> None:
+def ensure_frida_server(cli: VphoneCLI, machine: str, session: VphoneSession, binary: Path) -> None:
     """Push ``binary`` and run it as a launchd daemon (idempotent)."""
     if not binary.is_file():
         raise FridaError(

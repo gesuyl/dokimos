@@ -30,17 +30,20 @@ from dokimos.checks.context import (
 from dokimos.checks.runner import run_checks
 from dokimos.config import DokimosConfig, mitm_confdir
 from dokimos.env.vphone2 import (
-    LaunchpadCLI,
     VphonedRPC,
     VphoneSession,
     flush_preferences,
     install_ipa,
     locate_data_container,
-    machines_root,
     prepare_guest_network,
     snapshot_container,
     socket_path,
 )
+from dokimos.env.vphone2.bundle import bundle_path, library_root
+from dokimos.env.vphone2.create import CreateRunner
+from dokimos.env.vphone2.host_policy import arm_amfi
+from dokimos.env.vphone2.session import wait_for_guest
+from dokimos.env.vphone2.vphone import VphoneCLI
 from dokimos.evidence.store import RunStore, fresh_manifest
 from dokimos.net.control import MitmController
 from dokimos.net.process import ensure_mitm
@@ -72,9 +75,15 @@ def run_assessment_2x(
 
     machine = vm_name or config.golden_name
     try:
+        core_bundle = bundle_path(config.bundle_version) if config.bundle_version else None
+        if core_bundle is None or not core_bundle.exists():
+            raise _abort(
+                "the vphone Core Bundle is not installed",
+                diagnosis="run `dokimos vm setup` to download it",
+            )
         provenance = inspect(ipa_path)
         manifest.vphone_cli_version = "vphone 2.x"
-        manifest.vphone_cli_pin = config.bundle_version_pin
+        manifest.vphone_cli_pin = config.bundle_version
         manifest.provenance_kind = provenance.kind
         if not provenance.supported and not (allow_unsigned and provenance.kind == "unsigned"):
             raise _abort(
@@ -91,11 +100,14 @@ def run_assessment_2x(
 
             manifest.source_commit = record_source_commit(source)
 
-        cli = LaunchpadCLI()
+        lib_root = config.library_root or library_root(config.vphone_root)
+        cli = VphoneCLI(
+            core_bundle, library_root=lib_root, download_connections=config.ipsw_connections
+        )
         machine_info = cli.machine(machine)
         if machine_info is None and config.iphone_source and config.cloudos_source:
             progress(f"creating 2.x machine {machine} from its template")
-            cli.vm_create(
+            CreateRunner(cli, bundle=core_bundle, library_root=lib_root).run(
                 machine,
                 iphone_source=config.iphone_source,
                 cloudos_source=config.cloudos_source,
@@ -106,15 +118,23 @@ def run_assessment_2x(
             raise _abort(
                 f"vphone 2.x machine {machine!r} not found",
                 diagnosis=(
-                    "create the machine in Launchpad (or `vm create`), or set "
-                    "iphone_source/cloudos_source in dokimos.toml to create it from a template"
+                    "create the machine with `dokimos vm create`, or set "
+                    "iphone_source/cloudos_source in dokimos.toml to build it from a template"
                 ),
             )
-        if not machine_info.running:
-            progress(f"booting 2.x machine {machine}")
-            cli.vm_start(machine, wait=True, timeout=300)
         manifest.vm_name = machine
         session = _session(config, machine)
+        if not machine_info.running:
+            progress(f"booting 2.x machine {machine}")
+            # A reboot dropped the in-memory AMFI admission; re-arm before this
+            # lifecycle boot too, or `vphone-vm` hits "AMFI blocked vphone-vm".
+            arm_amfi(core_bundle, cli)
+            cli.vm_launch_detached(machine, log_path=lib_root / machine / "dokimos-launch.log")
+            if not wait_for_guest(_rpc(config, machine), timeout=300.0):
+                raise _abort(
+                    f"vphone 2.x machine {machine!r} did not come up",
+                    diagnosis="vphoned did not answer on vphone.sock within 300s",
+                )
         with contextlib.suppress(Exception):
             session.unlock()  # an already-unlocked guest refuses the call; not fatal
         _record_device(manifest, session, config)
@@ -320,7 +340,7 @@ def _app_pid(session: VphoneSession, bundle_id: str, binary_name: str) -> int | 
 
 
 def _frida_deep(
-    cli: LaunchpadCLI,
+    cli: VphoneCLI,
     machine: str,
     session: VphoneSession,
     bundle_id: str,
@@ -433,9 +453,16 @@ def _frida_outcome(deep: Any) -> Any:
     )
 
 
+def _session_root(config: DokimosConfig) -> Path:
+    return config.library_root or library_root(config.vphone_root)
+
+
+def _rpc(config: DokimosConfig, machine: str) -> VphonedRPC:
+    return VphonedRPC(socket_path(_session_root(config), machine))
+
+
 def _session(config: DokimosConfig, machine: str) -> VphoneSession:
-    root = config.vphone_root / "machines" if config.vphone_root is not None else machines_root()
-    return VphoneSession(VphonedRPC(socket_path(root, machine)), name=machine)
+    return VphoneSession(_rpc(config, machine), name=machine)
 
 
 def _guest_ipv4(session: VphoneSession) -> str:

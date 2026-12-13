@@ -34,12 +34,403 @@ def test_version_flag_reports_package_version(capsys):
 
 def test_parser_exposes_the_2x_surface_only():
     names = _subcommands()
-    assert {"preflight", "intake", "run", "decrypt", "coverage", "mcp"} <= names
+    assert {"preflight", "intake", "run", "decrypt", "coverage", "mcp", "vm"} <= names
     assert {"env", "install", "attach"}.isdisjoint(names), "1.x commands retired"
+
+
+def test_vm_create_parses_its_options():
+    args = build_parser().parse_args(["vm", "create", "Durian", "--bundle", "2.19.0", "--recreate"])
+    assert args.command == "vm" and args.vm_command == "create"
+    assert args.name == "Durian" and args.bundle == "2.19.0" and args.recreate
+
+
+def test_vm_exposes_status_setup_prefetch_and_create():
+    top = next(a for a in build_parser()._actions if getattr(a, "dest", None) == "command")
+    vm = top.choices["vm"]
+    sub = next(a for a in vm._actions if getattr(a, "dest", None) == "vm_command")
+    assert set(sub.choices) == {"status", "setup", "prefetch", "create"}
+
+
+def _patch_bundle(monkeypatch, tmp_path: Path) -> Path:
+    """Point the vm commands at a bundle that exists on disk (no VphoneCLI probing)."""
+    bundle = tmp_path / "VPhone.bundle"
+    macos = bundle / "Contents" / "MacOS"
+    macos.mkdir(parents=True, exist_ok=True)
+    # `_vphone_cli` tests the executable, not just the bundle dir: seed it.
+    (macos / "vphone-cli").write_text("#!/bin/sh\n")
+    monkeypatch.setattr(
+        "dokimos.env.vphone2.bundle.bundle_path", lambda version, *, root=None: bundle
+    )
+    return bundle
+
+
+def test_vm_setup_provisions_without_a_machine(monkeypatch, capsys):
+    from dokimos.env.vphone2.provision import ProvisionReport, TierOutcome
+
+    seen: dict = {}
+    monkeypatch.setattr(
+        "dokimos.env.vphone2.provision.provision_host",
+        lambda **kw: (
+            seen.update(kw)
+            or ProvisionReport(
+                (
+                    TierOutcome("bundle", True, "bundle 2.19.0 at /x"),
+                    TierOutcome("host-policy", True, "host admitted; preflight passed"),
+                )
+            )
+        ),
+    )
+    assert main(["vm", "setup", "--bundle", "2.19.0"]) == 0
+    assert seen["bundle_version"] == "2.19.0"
+    out = capsys.readouterr().out
+    assert "host policy" in out and "host is ready" in out
+
+
+def test_vm_setup_stops_when_host_policy_is_blocked(monkeypatch, capsys):
+    from dokimos.env.vphone2.provision import ProvisionReport, TierOutcome
+
+    monkeypatch.setattr(
+        "dokimos.env.vphone2.provision.provision_host",
+        lambda **kw: ProvisionReport(
+            (TierOutcome("host-policy", False, "host policy failed", "sudo escalator allow"),)
+        ),
+    )
+    assert main(["vm", "setup"]) == 1
+    assert "blocked at host-policy" in capsys.readouterr().err
+
+
+def test_vm_status_reports_and_exits_nonzero_when_blocked(monkeypatch, capsys):
+    from dokimos.env.vphone2.provision import ProvisionReport, TierOutcome
+
+    monkeypatch.setattr(
+        "dokimos.cli.run_preflight",
+        lambda **kw: PreflightReport((CheckResult("arch", "pass", "arm64"),)),
+    )
+    monkeypatch.setattr(
+        "dokimos.env.vphone2.provision.host_status",
+        lambda **kw: ProvisionReport(
+            (TierOutcome("bundle", False, "bundle 2.19.0 is not installed", "run `vm setup`"),)
+        ),
+    )
+    monkeypatch.setattr(
+        "dokimos.env.vphone2.bundle.bundle_path",
+        lambda version, *, root=None: Path("/nonexistent/VPhone.bundle"),
+    )
+    assert main(["vm", "status", "Durian"]) == 1
+    out = capsys.readouterr().out
+    assert "bundle" in out and "not installed" in out
+
+
+def test_vm_status_verifies_the_bundle_by_default(monkeypatch, capsys, tmp_path):
+    from dokimos.env.vphone2.provision import ProvisionReport, TierOutcome
+
+    monkeypatch.setattr(
+        "dokimos.cli.run_preflight",
+        lambda **kw: PreflightReport((CheckResult("arch", "pass", "arm64"),)),
+    )
+    monkeypatch.setattr(
+        "dokimos.env.vphone2.provision.host_status",
+        lambda **kw: ProvisionReport((TierOutcome("bundle", True, "bundle 2.19.0 at /x"),)),
+    )
+    bundle = _patch_bundle(monkeypatch, tmp_path)
+    armed: list[str] = []
+    monkeypatch.setattr(
+        "dokimos.env.vphone2.host_policy.arm_amfi",
+        lambda b, cli: armed.append(str(b)) or "preflight passed",
+    )
+
+    class _Cli:
+        def __init__(self, bundle, *, library_root, **_kwargs):
+            self.bundle = bundle
+
+        def machine(self, name):
+            return None
+
+    monkeypatch.setattr("dokimos.env.vphone2.vphone.VphoneCLI", _Cli)
+    assert main(["vm", "status", "Durian"]) == 1  # machine missing
+    assert armed == [str(bundle)]  # the AMFI arm re-armed the allowlist
+    assert "host verify" in capsys.readouterr().out
+
+
+def test_vm_status_no_verify_is_read_only(monkeypatch, capsys, tmp_path):
+    from dokimos.env.vphone2.provision import ProvisionReport, TierOutcome
+
+    monkeypatch.setattr(
+        "dokimos.cli.run_preflight",
+        lambda **kw: PreflightReport((CheckResult("arch", "pass", "arm64"),)),
+    )
+    monkeypatch.setattr(
+        "dokimos.env.vphone2.provision.host_status",
+        lambda **kw: ProvisionReport((TierOutcome("bundle", True, "bundle 2.19.0 at /x"),)),
+    )
+    _patch_bundle(monkeypatch, tmp_path)
+    calls: list[str] = []
+    monkeypatch.setattr(
+        "dokimos.env.vphone2.host_policy.arm_amfi",
+        lambda b, cli: calls.append(str(b)),  # pragma: no cover - must not run
+    )
+
+    class _Cli:
+        def __init__(self, bundle, *, library_root, **_kwargs):
+            pass
+
+        def machine(self, name):
+            return None
+
+    monkeypatch.setattr("dokimos.env.vphone2.vphone.VphoneCLI", _Cli)
+    main(["vm", "status", "Durian", "--no-verify"])
+    assert calls == []
+
+
+def test_vm_status_host_verify_row_fails_when_amfi_stays_blocked(monkeypatch, capsys, tmp_path):
+    from dokimos.env.vphone2.errors import Vphone2Error
+    from dokimos.env.vphone2.provision import ProvisionReport, TierOutcome
+
+    monkeypatch.setattr(
+        "dokimos.cli.run_preflight",
+        lambda **kw: PreflightReport((CheckResult("arch", "pass", "arm64"),)),
+    )
+    monkeypatch.setattr(
+        "dokimos.env.vphone2.provision.host_status",
+        lambda **kw: ProvisionReport((TierOutcome("bundle", True, "bundle 2.19.0 at /x"),)),
+    )
+    _patch_bundle(monkeypatch, tmp_path)
+
+    def blocked(b, cli):
+        raise Vphone2Error(
+            "AMFI still blocks vphone-vm after arming", diagnosis="AMFI blocked vphone-vm"
+        )
+
+    monkeypatch.setattr("dokimos.env.vphone2.host_policy.arm_amfi", blocked)
+
+    class _Cli:
+        def __init__(self, bundle, *, library_root, **_kwargs):
+            pass
+
+        def machine(self, name):
+            return None
+
+    monkeypatch.setattr("dokimos.env.vphone2.vphone.VphoneCLI", _Cli)
+    assert main(["vm", "status", "Durian"]) == 1  # machine missing AND the arm failed
+    out = capsys.readouterr().out
+    assert "host verify" in out and "AMFI arm failed" in out
+
+
+def test_vm_create_arms_before_booting_a_stopped_machine(monkeypatch, capsys, tmp_path):
+    from dokimos.env.vphone2.machine import Machine
+    from dokimos.env.vphone2.provision import ProvisionReport, TierOutcome
+
+    monkeypatch.setattr(
+        "dokimos.env.vphone2.provision.provision_host",
+        lambda **kw: ProvisionReport(
+            (
+                TierOutcome("bundle", True, "bundle 2.19.0 at /x"),
+                TierOutcome("host-policy", True, "host admitted"),
+            )
+        ),
+    )
+    _patch_bundle(monkeypatch, tmp_path)
+    order: list[str] = []
+
+    class _Cli:
+        def __init__(self, bundle, *, library_root, **_kwargs):
+            pass
+
+        def machine(self, name):
+            return Machine(name=name, state="stopped")
+
+        def vm_launch_detached(self, name, *, log_path):
+            order.append("launch")
+
+    monkeypatch.setattr("dokimos.env.vphone2.vphone.VphoneCLI", _Cli)
+    monkeypatch.setattr(
+        "dokimos.env.vphone2.host_policy.arm_amfi",
+        lambda b, cli: order.append("arm") or "clean preflight",
+    )
+    monkeypatch.setattr("dokimos.cli._wait_for_vphoned", lambda cfg, name, **kw: True)
+
+    assert main(["vm", "create", "Durian"]) == 0
+    assert order == ["arm", "launch"]  # arm immediately before the lifecycle boot
+    assert "is ready" in capsys.readouterr().out
+
+
+def test_decrypt_arms_before_booting_a_stopped_machine(monkeypatch, capsys, tmp_path):
+    from dokimos.env.vphone2.machine import Machine
+
+    _patch_bundle(monkeypatch, tmp_path)
+    order: list[str] = []
+
+    class _Cli:
+        def __init__(self, bundle, *, library_root, **_kwargs):
+            pass
+
+        def machine(self, name):
+            return Machine(name=name, state="stopped")
+
+        def vm_launch_detached(self, name, *, log_path):
+            order.append("launch")
+
+    monkeypatch.setattr("dokimos.env.vphone2.vphone.VphoneCLI", _Cli)
+    monkeypatch.setattr(
+        "dokimos.env.vphone2.host_policy.arm_amfi",
+        lambda b, cli: order.append("arm") or "clean preflight",
+    )
+    monkeypatch.setattr("dokimos.cli._wait_for_vphoned", lambda cfg, name, **kw: False)
+
+    out = tmp_path / "decrypted"
+    assert main(["decrypt", "--vm", "Durian", "--bundle", "com.x", "-o", str(out)]) == 1
+    assert order == ["arm", "launch"]  # armed before the detached boot
+    assert "did not come up" in capsys.readouterr().err
+
+
+def test_vphone_cli_requires_the_executable_not_just_the_bundle_dir(monkeypatch, tmp_path):
+    from dokimos.cli import _vphone_cli
+    from dokimos.config import DokimosConfig
+
+    bundle = tmp_path / "VPhone.bundle"
+    (bundle / "Contents" / "MacOS").mkdir(parents=True)  # dir present, binary absent
+    monkeypatch.setattr(
+        "dokimos.env.vphone2.bundle.bundle_path", lambda version, *, root=None: bundle
+    )
+    assert _vphone_cli(DokimosConfig(bundle_version="2.19.0")) is None
+
+
+def test_vm_create_provisions_and_creates_the_machine(monkeypatch, capsys, tmp_path):
+    from dokimos.env.vphone2.create import CreateResult
+    from dokimos.env.vphone2.provision import ProvisionReport, TierOutcome
+
+    seen: dict = {}
+    monkeypatch.setattr(
+        "dokimos.env.vphone2.provision.provision_host",
+        lambda **kw: (
+            seen.update(kw)
+            or ProvisionReport(
+                (
+                    TierOutcome("bundle", True, "bundle 2.19.0 at /x"),
+                    TierOutcome("host-policy", True, "host admitted"),
+                )
+            )
+        ),
+    )
+    _patch_bundle(monkeypatch, tmp_path)
+
+    class _Cli:
+        def __init__(self, bundle, *, library_root, **_kwargs):
+            self.bundle = bundle
+            self.library_root = library_root
+
+        def machine(self, name):
+            return None
+
+    monkeypatch.setattr("dokimos.env.vphone2.vphone.VphoneCLI", _Cli)
+
+    run_kwargs: dict = {}
+
+    class _Runner:
+        def __init__(self, cli, *, bundle, library_root, live=None):
+            self.cli = cli
+
+        def run(self, name, **kw):
+            run_kwargs.update(name=name, **kw)
+            return CreateResult(True, "b3f8db4030e3", None, "", 1.0)
+
+    monkeypatch.setattr("dokimos.env.vphone2.create.CreateRunner", _Runner)
+    monkeypatch.setattr("dokimos.cli._wait_for_vphoned", lambda cfg, name, **kw: True)
+    assert main(["vm", "create", "Durian"]) == 0
+    assert seen["bundle_version"] == "2.19.0"
+    assert seen["repo"] == "Lakr233/vphone-cli" and "asset_url" in seen
+    assert run_kwargs["name"] == "Durian"
+    assert run_kwargs["iphone_source"] and run_kwargs["cloudos_source"]
+    assert run_kwargs["device"] == "iPhone17,3"
+    assert "Durian" in capsys.readouterr().out
+
+
+def test_vm_create_stops_when_provisioning_is_blocked(monkeypatch, capsys):
+    from dokimos.env.vphone2.provision import ProvisionReport, TierOutcome
+
+    monkeypatch.setattr(
+        "dokimos.env.vphone2.provision.provision_host",
+        lambda **kw: ProvisionReport(
+            (TierOutcome("host-policy", False, "host policy failed", "re-arm"),)
+        ),
+    )
+    assert main(["vm", "create", "Durian"]) == 1
+    assert "blocked at host-policy" in capsys.readouterr().err
+
+
+def test_library_root_prefers_config_then_follows_the_vphone_root():
+    from dokimos.cli import _library_root
+    from dokimos.config import DokimosConfig
+
+    custom = DokimosConfig(library_root=Path("/lib/custom"), vphone_root=Path("/opt/vphone"))
+    assert _library_root(custom) == Path("/lib/custom")
+    followed = DokimosConfig(library_root=None, vphone_root=Path("/opt/vphone"))
+    assert _library_root(followed) == Path("/opt/vphone/machines")
+
+
+def test_vm_cli_and_wait_resolve_the_same_machine_root(monkeypatch, tmp_path):
+    # The bug: `vm create` built via library_root while the wait polled
+    # vphone_root/machines, so with an override the machine was never found.
+    from dokimos.cli import _library_root, _vphone_cli, _wait_for_vphoned
+    from dokimos.config import DokimosConfig
+    from dokimos.env.vphone2 import rpc as rpc_mod
+    from dokimos.env.vphone2 import session as session_mod
+
+    _patch_bundle(monkeypatch, tmp_path)
+    created: dict = {}
+
+    class _Cli:
+        def __init__(self, bundle, *, library_root, **_kwargs):
+            created["library_root"] = library_root
+
+    monkeypatch.setattr("dokimos.env.vphone2.vphone.VphoneCLI", _Cli)
+    polled: dict = {}
+
+    class _Rpc:
+        def __init__(self, path, timeout=None):
+            polled["path"] = path
+
+    monkeypatch.setattr(rpc_mod, "VphonedRPC", _Rpc)
+    monkeypatch.setattr(session_mod, "wait_for_guest", lambda rpc, timeout=None: True)
+
+    cfg = DokimosConfig(library_root=tmp_path / "custom", vphone_root=tmp_path / "vphone")
+    _vphone_cli(cfg)
+    assert _wait_for_vphoned(cfg, "Durian") is True
+    expect = tmp_path / "custom"
+    assert created["library_root"] == expect == _library_root(cfg)
+    assert polled["path"] == expect / "Durian" / "vphone.sock"
+
+    followed = DokimosConfig(library_root=None, vphone_root=tmp_path / "vphone")
+    assert _library_root(followed) == tmp_path / "vphone" / "machines"
+
+
+def test_session_for_uses_the_resolved_library_root(monkeypatch, tmp_path):
+    from dokimos.config import DokimosConfig
+    from dokimos.pipeline import drive2
+
+    seen: dict = {}
+
+    class _Rpc:
+        def __init__(self, path, timeout=None):
+            seen["path"] = path
+
+    monkeypatch.setattr(drive2, "VphonedRPC", _Rpc)
+    cfg = DokimosConfig(library_root=None, vphone_root=tmp_path / "vphone")
+    drive2.session_for("Durian", cfg)
+    assert seen["path"] == tmp_path / "vphone" / "machines" / "Durian" / "vphone.sock"
 
 
 def test_unknown_command_exits_nonzero(capsys):
     assert main(["nope"]) == 2
+
+
+def test_main_returns_130_on_interrupt(monkeypatch, capsys):
+    def boom(json_out):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr("dokimos.cli._cmd_preflight", boom)
+    assert main(["preflight"]) == 130
+    assert "interrupted" in capsys.readouterr().err
 
 
 def test_preflight_renders_and_exit_code(monkeypatch, capsys):
@@ -57,6 +448,16 @@ def test_preflight_blocked_exit_one(monkeypatch, capsys):
         lambda **kw: PreflightReport((CheckResult("arch", "fail", "x", "fix it"),)),
     )
     assert main(["preflight"]) == 1
+
+
+def test_preflight_forwards_frida_deep(monkeypatch, capsys):
+    seen: dict = {}
+    monkeypatch.setattr(
+        "dokimos.cli.run_preflight",
+        lambda **kw: seen.update(kw) or PreflightReport((CheckResult("arch", "pass", "arm64"),)),
+    )
+    main(["preflight"])
+    assert seen.get("frida_deep") is False  # config default; the probe gates on it
 
 
 def test_intake_command_prints_json(monkeypatch, capsys, tmp_path):

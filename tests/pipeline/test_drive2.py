@@ -118,3 +118,29 @@ def test_run_drive_2x_rejects_an_unmappable_step(tmp_path: Path) -> None:
             config=DokimosConfig(),
             session=_session(),
         )
+
+
+def test_dismiss_trust_dialog_taps_trust():
+    from dokimos.pipeline.drive2 import dismiss_trust_dialog
+
+    rpc = FakeRpc(
+        {
+            "ui.tree": {
+                "elements": [
+                    {"label": "Trust This Computer?"},
+                    {"label": "Don't Trust", "frame": {"x": 0, "y": 0, "width": 10, "height": 10}},
+                    {"label": "Trust", "frame": {"x": 20, "y": 0, "width": 10, "height": 10}},
+                ]
+            },
+            "input.tap": {"ok": True},
+        }
+    )
+    assert dismiss_trust_dialog(VphoneSession(rpc)) is True
+    assert ("input.tap", {"x": 25.0, "y": 5.0, "observe": False}) in rpc.calls
+
+
+def test_dismiss_trust_dialog_ignores_other_screens():
+    from dokimos.pipeline.drive2 import dismiss_trust_dialog
+
+    rpc = FakeRpc({"ui.tree": {"elements": [{"label": "Login"}]}})
+    assert dismiss_trust_dialog(VphoneSession(rpc)) is False

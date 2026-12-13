@@ -3,6 +3,64 @@
 Notable changes. Entries below v1.0.0 were reconstructed from the git history on
 the road to 1.0; the parenthesised hash is that version's commit (its tag).
 
+## Unreleased
+
+- **Dropped the `vphone-launchpad-cli` dependency.** `dokimos vm create` /
+  `dokimos vm status` drive the Core Bundle's `vphone-cli` directly: **tier 1**
+  downloads and sha256-verifies `VPhone.bundle` (`Lakr233/vphone-cli` 2.19.0)
+  when it is missing, and **tier 2** grants the `vphone-vm` AMFI admission with
+  the bundle's own `vphone-escalator allow`. No launchpad app, no Host Setup, and
+  no Developer-Tools grant: extraction drops the quarantine xattr, so Gatekeeper
+  does not gate the bundle — AMFI does. Each tier is verified (a still-blocked arm
+  is a diagnosis, not a pass) or returns the exact fix; `vm create` is idempotent,
+  and only SIP/Research Guests (Recovery) stay manual — arming AMFI also prompts
+  for your `sudo` password.
+- `dokimos vm setup`: run the host tiers only (Core Bundle + AMFI, no machine) —
+  hand a provisioned host over before `dokimos vm create`.
+- Missing-Core-Bundle guidance: `vm status`/`preflight` point at `dokimos vm
+  setup`, and `run --vm` / `decrypt` abort with "the vphone Core Bundle is not
+  installed; run `dokimos vm setup`" instead of a bare `FileNotFoundError`.
+- Every guest boot re-arms the `vphone-vm` AMFI allowlist **immediately before
+  it** (its admission is an in-memory `amfid` patch lost on reboot): the create
+  pipeline's DFU restore retries a launch once if AMFI still refuses, while the
+  first boot and the lifecycle boots (`vm create`/`dokimos run --vm`/`decrypt`)
+  are armed once. A still-blocked arm raises a diagnosis, never a silent pass;
+  `vm setup` and `vm status` arm it too (`vm status` shows a `host verify` row;
+  `--no-verify` keeps it read-only), so an installed bundle can no longer leave a
+  create blocked with "AMFI blocked vphone-vm".
+- Pinned the guest floor to **iOS 27.2 (24B119) + cloudOS 27.2 (24B115)** as the
+  built-in `iphone_source`/`cloudos_source` defaults (previously unset, which
+  fell back to a mismatched cloudOS). The pairing moves together: cloudOS 27.2's
+  matching guest kernel reads iOS 27.2's LZ4 (decmpfs type-16) files; an older
+  cloudOS cannot.
+- `dokimos vm create` renders the long create pipeline as a BuildKit-style live
+  view — the whole stage list (`find template` → … → `first boot`) ticked off as
+  it runs from the pipeline's `# stage …` markers, over a fixed 6-line log tail in
+  a muted grey, redrawn in place — instead of flooding the terminal. `--verbose`
+  prints each stage marker plainly (no live window), `--quiet` keeps only the
+  stage list, and both fall back to plain output when piped. The view shows the
+  stage markers, not `vphone-cli`'s raw output. Preview it with
+  `uv run python scripts/demo_stages.py`.
+- The preflight Local Network Privacy advisory no longer degrades the host on the
+  normal path. Dokimos never dials the guest unless Frida deep mode is on (the
+  control plane is a UNIX socket and the proxy capture is guest→host), so the
+  probe now passes when root, when launched from Terminal/SSH, or when the
+  subnet exemption is set — and warns only when Frida deep mode would genuinely
+  be blocked.
+- Prettier `dokimos preflight` and `dokimos vm status` output: aligned, grouped
+  rows with ✓/✗/!/? glyphs and colour on an interactive terminal, falling back to
+  plain `OK`/`FAIL`/`WARN` words (no ANSI) when piped, under `NO_COLOR`, or on a
+  `dumb` terminal. `vm create` uses the same rows.
+- The SIP preflight keys on the `Debugging Restrictions:` line from `csrutil
+  status` rather than any occurrence of "disabled" — `Apple Internal: disabled`
+  is present even on a locked-down host, so the old check passed a machine that
+  did not meet the floor. The Option A state (`csrutil enable --without debug`)
+  now reads "debugging restrictions disabled (the vphone floor)" instead of
+  echoing macOS's "unknown (Custom Configuration)".
+- The preflight rows check the 2.x surface directly — the Core Bundle and the
+  `vphone-escalator` AMFI grant — with no launchpad row, and an unset
+  `kern.bootargs` reads `(none)` rather than `''`.
+
 ## v1.0.0 — 2026-12-10
 
 Re-based guest control on **vphone 2.x** (`VPhone.bundle` + `vphoned` +

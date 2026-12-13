@@ -107,8 +107,16 @@ def _drive_steps(drive_data: dict) -> tuple[DriveStep, ...]:
 @dataclass(frozen=True)
 class DokimosConfig:
     golden_name: str = "dokimos-golden"
-    # The vphone 2.x Core Bundle version preflight pins against.
-    bundle_version_pin: str | None = "2.19.0"
+    # The vphone 2.x Core Bundle version preflight pins against (and that
+    # `dokimos vm create` installs, verifies and sets as default).
+    bundle_version: str | None = "2.19.0"
+    # The Core Bundle release `dokimos vm create` downloads when it is absent.
+    # The asset is `<repo> .../download/<version>/VPhone-<version>.zip`.
+    vphone_repo: str = "Lakr233/vphone-cli"
+    bundle_asset_url: str | None = None
+    # The vphone 2.x machine library (`vphone-cli --library-root`). None => the
+    # default under `~/.vphone/machines`.
+    library_root: Path | None = None
     # Opt-in Frida deep mode: in-app hooks for plaintext request capture and
     # keychain writes (and pinning bypass). Needs frida_server to point at a
     # frida-server binary for the guest's architecture.
@@ -127,9 +135,23 @@ class DokimosConfig:
     control: str = "2x"
     # vphone 2.x floor: when control=2x and the machine is absent, create it from
     # a template with these IPSW sources (a cached template clones in seconds).
-    iphone_source: str | None = None
-    cloudos_source: str | None = None
+    # The defaults pin the *matching* pairing: iOS 27.2 (24B119) + cloudOS 27.2
+    # (24B115), whose guest kernel is 27.2. A cloudOS whose guest is 26.4 (the
+    # launchpad "recommended" fallback) cannot read iOS 27's LZ4 (decmpfs
+    # type-16) files, so the two sources must move together.
+    iphone_source: str = (
+        "https://updates.cdn-apple.com/2026FallFCS/c6c0afa0-c002-45b9-ad4c-d2db3bfa30ac/"
+        "iPhone17,3_27.2_24B119_Restore.ipsw"
+    )
+    cloudos_source: str = (
+        "https://updates.cdn-apple.com/private-cloud-compute/"
+        "b89f64746b914cd641d7d6906c21fbd3a1e932953d7e09ac583c643503bb4056"
+    )
     device: str = "iPhone17,3"
+    # Range connections each IPSW downloads over during `fw prepare` (vphone's
+    # own default is 4). More can help a slow link, but a CDN may cap the
+    # aggregate per IP — tune this to A/B.
+    ipsw_connections: int = 8
     proxy: ProxyConfig = field(default_factory=ProxyConfig)
     vphone_root: Path | None = None
     drive_steps: tuple[DriveStep, ...] = ()

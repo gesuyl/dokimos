@@ -27,14 +27,41 @@ from dokimos.env.vphone2 import (
     VphoneDrive,
     VphonedRPC,
     VphoneSession,
-    machines_root,
     socket_path,
 )
+from dokimos.env.vphone2.bundle import library_root
 from dokimos.evidence.store import RunDir
 from dokimos.pipeline.drive_contract import DriveAborted, DriveResult, InputChannelDead
 
 _LAUNCH_RETRIES = 3
 _LAUNCH_SETTLE = 1.5
+
+
+def dismiss_trust_dialog(session: VphoneSession) -> bool:
+    """Tap **Trust** on a pending "Trust This Computer?" pairing dialog.
+
+    TEMPORARY dokimos-side workaround. The guest shows iOS's lockdown pairing
+    trust dialog the first time a host pairs with it, and it sits over
+    everything — the drive's taps land on the dialog instead of the app. The
+    proper fix is to bake the pairing record into the template (during
+    ``vm template setup``) so every clone is born trusted; until vphone does
+    that, tap Trust once here. The guest persists the record, so this fires at
+    most once per machine, not once per run. Remove when the template carries
+    the trust.
+    """
+    try:
+        elements = session.tree(visible_only=True)
+    except Vphone2Error:
+        return False
+    if not any("trust this computer" in (element.label or "").lower() for element in elements):
+        return False
+    for element in elements:
+        if (element.label or "").strip() == "Trust" and element.frame is not None:
+            x, y = element.frame.center
+            with suppress(Vphone2Error):
+                session.tap(x, y)
+                return True
+    return False
 
 
 class _Capture:
@@ -66,7 +93,7 @@ class _Capture:
 
 def session_for(vm_name: str, config: DokimosConfig) -> VphoneSession:
     """A live session for ``vm_name`` over its machine socket."""
-    root = config.vphone_root / "machines" if config.vphone_root is not None else machines_root()
+    root = config.library_root or library_root(config.vphone_root)
     return VphoneSession(VphonedRPC(socket_path(root, vm_name)), name=vm_name)
 
 
@@ -101,6 +128,7 @@ def run_drive_2x(
     try:
         with suppress(Vphone2Error):
             session.unlock()  # an already-unlocked guest refuses the call; not fatal
+        dismiss_trust_dialog(session)  # TEMPORARY: see the helper
 
         if launch:
             launched = session.launch(bundle_id)

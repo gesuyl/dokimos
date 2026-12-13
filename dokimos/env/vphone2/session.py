@@ -5,9 +5,9 @@ repivot. It wraps the vphoned methods that answer *what is on screen*, *what is
 frontmost*, *did this element appear*, and actuates through the same elements --
 so a drive step can be **element-gated** rather than sleep-gated.
 
-It owns no transport policy: hand it anything with ``rpc(method, params)`` -- a
-direct :class:`~dokimos.env.vphone2.rpc.VphonedRPC` or a
-:class:`~dokimos.env.vphone2.cli.CliRpc` over ``vphone-launchpad-cli``.
+It owns no transport policy: hand it anything with ``rpc(method, params)``, in
+practice a direct :class:`~dokimos.env.vphone2.rpc.VphonedRPC` over
+``vphone.sock``.
 
 What 2.x does *not* give is a CoreAnimation-commit / run-loop-idle **converge**
 primitive; :meth:`wait_stable` is the bounded substitute (two identical AX reads).
@@ -19,12 +19,27 @@ from __future__ import annotations
 import base64
 import hashlib
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from dokimos.env.vphone2.errors import GuestError, Vphone2Error
 from dokimos.env.vphone2.rpc import Rpc
+
+
+def wait_for_guest(
+    rpc: Rpc, *, timeout: float, sleep: Callable[[float], None] = time.sleep
+) -> bool:
+    """Poll `device.info` until vphoned answers or `timeout` elapses."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        try:
+            rpc.rpc("device.info")
+            return True
+        except Exception:  # noqa: BLE001 — not up yet
+            sleep(1.0)
+    return False
 
 
 @dataclass(frozen=True)
