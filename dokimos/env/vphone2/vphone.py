@@ -24,6 +24,11 @@ if TYPE_CHECKING:
 #: default is 4). The download is the slowest single step on a cold cache.
 DOWNLOAD_CONNECTIONS = 8
 
+#: Languages the template's `standard` trim keeps. It keys the template
+#: (`standard/1/en`), so `template find` and `template trim` must agree or find
+#: never matches a template we built and every run rebuilds instead of cloning.
+TEMPLATE_LANGUAGES = "en"
+
 
 class VphoneCLI:
     def __init__(
@@ -154,6 +159,7 @@ class VphoneCLI:
         preset: str,
         disk: int,
         device: str | None = None,
+        languages: str = TEMPLATE_LANGUAGES,
     ) -> dict:
         args = [
             "vm",
@@ -167,7 +173,18 @@ class VphoneCLI:
         ]
         if device:
             args += ["--device", device]
-        args += ["--preset", preset, "--disk-size", str(disk), *self._lib()]
+        # `--keep-languages` must match `template_trim`'s, or the key differs
+        # (`standard/1/en` vs vphone's default `standard/1/en,zh,zh-Hans`) and
+        # find never sees the template we just built.
+        args += [
+            "--preset",
+            preset,
+            "--keep-languages",
+            languages,
+            "--disk-size",
+            str(disk),
+            *self._lib(),
+        ]
         return self.json(args)
 
     def vm_new(self, name: str, *, cpu: int, memory: int, disk: int) -> CommandResult:
@@ -283,7 +300,7 @@ class VphoneCLI:
         )
 
     def template_trim(
-        self, name: str, *, tier: str = "standard", languages: str = "en"
+        self, name: str, *, tier: str = "standard", languages: str = TEMPLATE_LANGUAGES
     ) -> CommandResult:
         return self._checked(
             [

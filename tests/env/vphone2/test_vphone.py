@@ -8,7 +8,7 @@ import pytest
 
 from dokimos.env.vphone2.bundle import bundle_executable
 from dokimos.env.vphone2.errors import Vphone2Error
-from dokimos.env.vphone2.vphone import DOWNLOAD_CONNECTIONS, VphoneCLI
+from dokimos.env.vphone2.vphone import DOWNLOAD_CONNECTIONS, TEMPLATE_LANGUAGES, VphoneCLI
 from dokimos.host.runner import CommandResult
 from tests.env.vphone2._fakes import FakeRunner, ok
 
@@ -97,6 +97,17 @@ def test_template_find_returns_json(tmp_path):
         iphone_source="IOS", cloudos_source="CLOUD", preset="standard", disk=64
     )
     assert found["id"] == "b3f8db4030e3"
+
+
+def test_template_find_and_trim_agree_on_the_kept_languages(tmp_path):
+    # The template key is `standard/1/<languages>`; if find and trim disagree,
+    # find never matches a template we built and every create rebuilds it.
+    cli, runner = _cli(tmp_path, [ok('{"usable": true, "id": "x"}'), ok("")])
+    cli.template_find(iphone_source="IOS", cloudos_source="CLOUD", preset="standard", disk=64)
+    cli.template_trim("template-abcd1234")
+    find_argv, trim_argv = runner.calls[0], runner.calls[1]
+    assert find_argv[find_argv.index("--keep-languages") + 1] == TEMPLATE_LANGUAGES
+    assert trim_argv[trim_argv.index("--keep-languages") + 1] == TEMPLATE_LANGUAGES
 
 
 def test_unreadable_json_is_a_diagnosis(tmp_path):
