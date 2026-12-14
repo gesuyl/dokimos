@@ -55,14 +55,6 @@ def bundle_executable(bundle: Path, name: str) -> Path:
     return bundle / "Contents" / "MacOS" / name
 
 
-def _sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(1 << 20), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
-
-
 def fetch_release(repo: str, version: str) -> Release:
     request = urllib.request.Request(
         _API.format(repo=repo),
@@ -95,11 +87,24 @@ def fetch_release(repo: str, version: str) -> Release:
     )
 
 
-def download(url: str, dest: Path) -> None:
+def download(url: str, dest: Path) -> str:
+    """Download ``url`` to ``dest``, hashing as it streams; return its sha256.
+
+    vphone hashes while it streams; the old ``urlretrieve`` plus a second
+    ``_sha256`` pass read the whole ~1 GB asset twice.
+    """
+    digest = hashlib.sha256()
+    request = urllib.request.Request(  # noqa: S310 — a pinned https release URL
+        url, headers={"User-Agent": "dokimos"}
+    )
     try:
-        urllib.request.urlretrieve(url, dest)  # noqa: S310 — fixed https release URL
+        with urllib.request.urlopen(request) as response, dest.open("wb") as handle:  # noqa: S310
+            while chunk := response.read(1 << 20):
+                digest.update(chunk)
+                handle.write(chunk)
     except OSError as exc:
         raise Vphone2Error(f"could not download {url}", diagnosis=str(exc)[:300]) from exc
+    return digest.hexdigest()
 
 
 def unpack(archive: Path, into: Path) -> Path:
@@ -124,7 +129,7 @@ def ensure_bundle(
     asset_url: str | None = None,
     root: Path = BUNDLES_ROOT,
     fetch: Callable[[str, str], Release] = fetch_release,
-    download: Callable[[str, Path], None] = download,
+    download: Callable[[str, Path], str] = download,
     unpack: Callable[[Path, Path], Path] = unpack,
 ) -> Path:
     """Return ``root/<version>/VPhone.bundle``, downloading and verifying it if absent."""
@@ -136,8 +141,8 @@ def ensure_bundle(
     )
     with tempfile.TemporaryDirectory(prefix="dokimos-bundle-") as tmp:
         archive = Path(tmp) / release.asset_name
-        download(release.download_url, archive)
-        if release.sha256 and _sha256(archive) != release.sha256:
+        digest = download(release.download_url, archive)
+        if release.sha256 and digest != release.sha256:
             raise Vphone2Error(
                 f"{release.asset_name} failed its sha256 check",
                 diagnosis="re-download the release; if it persists the pin is wrong",
