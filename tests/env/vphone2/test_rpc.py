@@ -97,12 +97,15 @@ def test_guest_error_object(sock_path: Path) -> None:
         assert excinfo.value.hint == "x"
 
 
-def test_guest_error_string(sock_path: Path) -> None:
+def test_plain_error_string_is_an_environment_fault(sock_path: Path) -> None:
+    # A reply with only `error` (no `guest_error`) is the automation server's own
+    # failure — an environment fault, not the target's.
     with _Fixture(sock_path) as server:
         server.reply = {"ok": False, "error": "no active VM view"}
         rpc = VphonedRPC(sock_path)
-        with pytest.raises(GuestError):
+        with pytest.raises(TransportError) as excinfo:
             rpc.rpc("screen.screenshot")
+        assert excinfo.value.plane == "environment"
 
 
 def test_missing_socket_is_transport_error(sock_path: Path) -> None:

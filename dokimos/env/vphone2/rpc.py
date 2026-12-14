@@ -14,7 +14,7 @@ import socket
 from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
 
-from dokimos.env.vphone2.errors import GuestError, TransportError
+from dokimos.env.vphone2.errors import GuestError, TransportError, Vphone2Error
 
 
 @runtime_checkable
@@ -24,8 +24,14 @@ class Rpc(Protocol):
     def rpc(self, method: str, params: dict | None = None, *, screen: bool = False) -> Any: ...
 
 
+#: Default socket timeout. vphone budgets 180 s for a JSON RPC
+#: (``VPhoneHTTPLimits.rpc``); ``apps.install``/``bootstrap.install``/
+#: ``security.ca_install`` routinely exceed the old 30 s default.
+DEFAULT_TIMEOUT = 180.0
+
+
 class VphonedRPC:
-    def __init__(self, socket_path: Path, timeout: float = 30.0) -> None:
+    def __init__(self, socket_path: Path, timeout: float = DEFAULT_TIMEOUT) -> None:
         self._path = Path(socket_path)
         self._timeout = timeout
 
@@ -117,14 +123,24 @@ class VphonedRPC:
         return self.send({"t": "resume"})
 
 
-def _error_from(data: dict[str, Any]) -> GuestError:
-    """vphoned's error object from a failed reply (``guest_error`` or ``error``)."""
-    err = data.get("guest_error") or data.get("error")
+def _error_from(data: dict[str, Any]) -> Vphone2Error:
+    """The failure from a failed reply.
+
+    vphoned's refusals carry ``guest_error`` (a ``code``/``message``/``hint``) and
+    map to the **target** plane. The automation server's own failures — no guest
+    connected, an unknown verb, a stopped VM — carry only a plain ``error``
+    string and are an **environment** fault; filing those as target faults
+    mislabels infrastructure problems (a dead socket, a mistyped verb).
+    """
+    err = data.get("guest_error")
     if isinstance(err, dict):
         return GuestError.from_rpc(
             _opt_str(err.get("code")), str(err.get("message", err)), _opt_str(err.get("hint"))
         )
-    return GuestError.from_rpc(None, str(err))
+    return TransportError(
+        str(data.get("error") or "vphone.sock refused the request"),
+        diagnosis="the vphone automation server refused it (host-side), not vphoned",
+    )
 
 
 def _opt_str(value: object) -> str | None:
