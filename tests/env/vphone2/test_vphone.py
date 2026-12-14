@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import base64
 import json
 from pathlib import Path
 
@@ -134,57 +133,61 @@ def test_vm_launch_detached_starts_a_new_session(tmp_path, monkeypatch):
     assert seen["kw"]["start_new_session"] is True
 
 
-def test_guest_push_writes_over_the_guest_socket(tmp_path, monkeypatch):
+def test_guest_push_streams_via_the_socket_push_verb(tmp_path, monkeypatch):
     from dokimos.env.vphone2 import rpc as rpc_mod
 
-    calls: list[tuple[str, dict]] = []
+    sent: list[dict] = []
     seen: dict = {}
 
     class _Rpc:
         def __init__(self, path, timeout=None):
             seen["path"], seen["timeout"] = path, timeout
 
-        def rpc(self, method, params=None):
-            calls.append((method, params or {}))
+        def send(self, payload):
+            sent.append(payload)
 
     monkeypatch.setattr(rpc_mod, "VphonedRPC", _Rpc)
     cli, _ = _cli(tmp_path, [])
     src = tmp_path / "frida-server"
-    payload = b"\x7fELF\x00\x01\x02\x03 not ascii \xff\xfe"
-    src.write_bytes(payload)
+    src.write_bytes(b"\x7fELF\x00\x01\x02\x03 not ascii \xff\xfe")
     cli.guest_push("Durian", src, "/private/var/dokimos/frida-server", mode="755")
 
-    assert calls[0][0] == "files.write"
-    assert calls[0][1]["path"] == "/private/var/dokimos/frida-server"
-    assert calls[0][1]["encoding"] == "base64"
-    assert base64.b64decode(calls[0][1]["content"]) == payload  # bytes survive the push
+    # The socket `push` verb streams the file itself (any size); dokimos must not
+    # ship the bytes as a capped base64 `files.write` RPC.
+    assert sent == [
+        {
+            "t": "push",
+            "local": str(src),
+            "path": "/private/var/dokimos/frida-server",
+            "mode": "755",
+        }
+    ]
     assert seen["path"] == tmp_path / "machines" / "Durian" / "vphone.sock"
     assert seen["timeout"] == 600.0  # a ~100 MB IPA needs more than the 30s RPC default
-    assert calls[1] == ("files.chmod", {"path": "/private/var/dokimos/frida-server", "mode": "755"})
 
 
-def test_guest_push_without_mode_skips_chmod(tmp_path, monkeypatch):
+def test_guest_push_without_mode_omits_the_mode(tmp_path, monkeypatch):
     # install.py / frida.py's agent push call guest_push with no mode.
     from dokimos.env.vphone2 import rpc as rpc_mod
 
-    calls: list[tuple[str, dict]] = []
+    sent: list[dict] = []
 
     class _Rpc:
         def __init__(self, path, timeout=None):
             pass
 
-        def rpc(self, method, params=None):
-            calls.append((method, params or {}))
+        def send(self, payload):
+            sent.append(payload)
 
     monkeypatch.setattr(rpc_mod, "VphonedRPC", _Rpc)
     cli, _ = _cli(tmp_path, [])
     src = tmp_path / "app.ipa"
     src.write_bytes(b"ipa")
     cli.guest_push("Durian", src, "/private/var/tmp/app.ipa")
-    assert [method for method, _ in calls] == ["files.write"]
+    assert sent == [{"t": "push", "local": str(src), "path": "/private/var/tmp/app.ipa"}]
 
 
-def test_guest_push_failure_names_the_size_and_timeout(tmp_path, monkeypatch):
+def test_guest_push_failure_is_a_diagnosis_with_the_size(tmp_path, monkeypatch):
     from dokimos.env.vphone2 import rpc as rpc_mod
     from dokimos.env.vphone2.errors import TransportError
 
@@ -192,8 +195,8 @@ def test_guest_push_failure_names_the_size_and_timeout(tmp_path, monkeypatch):
         def __init__(self, path, timeout=None):
             self.socket_path = path
 
-        def rpc(self, method, params=None):
-            raise TransportError("vphone.sock rpc failed", diagnosis="timed out")
+        def send(self, payload):
+            raise TransportError("vphone.sock push failed", diagnosis="timed out")
 
     monkeypatch.setattr(rpc_mod, "VphonedRPC", _Rpc)
     cli, _ = _cli(tmp_path, [])
@@ -203,7 +206,7 @@ def test_guest_push_failure_names_the_size_and_timeout(tmp_path, monkeypatch):
         cli.guest_push("Durian", src, "/private/var/tmp/big.ipa")
     diagnosis = excinfo.value.diagnosis
     assert "2.0 MB" in diagnosis and "600s" in diagnosis
-    assert "too large" in diagnosis  # not the misleading "socket only exists while running"
+    assert "socket only exists while" not in diagnosis  # not the misleading generic text
 
 
 def test_wait_for_guest_polls_until_device_info(monkeypatch):
