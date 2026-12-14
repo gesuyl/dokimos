@@ -107,3 +107,50 @@ def test_booting_a_stopped_machine_arms_amfi_before_launching(tmp_path: Path, mo
             deps=_Deps(),
         )
     assert order == ["arm", "launch"]
+
+
+def test_a_failed_create_is_surfaced_with_its_stage(tmp_path: Path, monkeypatch) -> None:
+    # `dokimos run` builds the machine from the pinned sources when it is
+    # absent; a bare "machine not found" would hide why the build failed.
+    import dokimos.pipeline.v2run as v2run
+    from dokimos.env.vphone2.create import CreateResult
+
+    bundle = tmp_path / "VPhone.bundle"
+    (bundle / "Contents" / "MacOS").mkdir(parents=True)
+    (bundle / "Contents" / "MacOS" / "vphone-cli").write_text("x")
+    monkeypatch.setattr(v2run, "bundle_path", lambda version, *, root=None: bundle)
+
+    class _Cli:
+        def __init__(self, core_bundle, *, library_root, **_kwargs):
+            pass
+
+        def machine(self, name):
+            return None  # the create never produced it
+
+    class _Runner:
+        def __init__(self, cli, **kwargs):
+            pass
+
+        def run(self, name, **kwargs):
+            return CreateResult(False, None, "install CFW", "sudo: a password is required")
+
+    monkeypatch.setattr(v2run, "VphoneCLI", _Cli)
+    monkeypatch.setattr(v2run, "CreateRunner", _Runner)
+
+    class _Deps:
+        inspect = staticmethod(lambda ipa: _Provenance())
+        extract = staticmethod(lambda ipa, into: _Extracted())
+        checks = None
+        controller_factory = None
+
+    with pytest.raises(RunAborted) as excinfo:
+        v2run.run_assessment_2x(
+            make_fixture_like_ipa(tmp_path),
+            DokimosConfig(),
+            _Store(),
+            allow_unsigned=True,
+            source=None,
+            deps=_Deps(),
+        )
+    assert "failed at install CFW" in str(excinfo.value)
+    assert "sudo: a password is required" in str(excinfo.value)

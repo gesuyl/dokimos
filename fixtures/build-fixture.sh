@@ -8,6 +8,9 @@
 #                      account session for the team; unreliable headless)
 #   --profile <path>   dev-signed via a manually downloaded .mobileprovision
 #                      ("iOS App Development" profile for the app's bundle id)
+#   --pad-mb <n>       append n MB of incompressible padding, so the .ipa is a
+#                      genuinely large payload (exercises guest_push's one-shot
+#                      base64 RPC). Output: <Scheme>-padded.ipa
 # Both signed modes embed get-task-allow, which dokimos intake classifies
 # as "dev".
 set -euo pipefail
@@ -18,6 +21,7 @@ OUT_DIR="$FIXTURES_DIR/out"
 MODE="unsigned"
 TEAM=""
 APP="v1"
+PAD_MB=""
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -40,8 +44,12 @@ while [[ $# -gt 0 ]]; do
       PROFILE_PATH="${2:?usage: build-fixture.sh [--app v1|v2] [--team <id>] | [--profile <path>]}"
       shift 2
       ;;
+    --pad-mb)
+      PAD_MB="${2:?usage: build-fixture.sh --pad-mb <megabytes>}"
+      shift 2
+      ;;
     *)
-      echo "usage: build-fixture.sh [--app v1|v2] [--v3] [--team <development-team-id>] | [--profile <mobileprovision>]" >&2
+      echo "usage: build-fixture.sh [--app v1|v2] [--v3] [--team <development-team-id>] | [--profile <mobileprovision>] [--pad-mb <mb>]" >&2
       exit 2
       ;;
   esac
@@ -56,6 +64,9 @@ fi
 if [[ "$APP" == "v3" ]]; then
   SCHEME="VulnFixtureV3"
   IPA_NAME="VulnFixtureV3.ipa"
+fi
+if [[ -n "$PAD_MB" ]]; then
+  IPA_NAME="${SCHEME}-padded.ipa"
 fi
 
 if [[ "$APP" == "v3" ]]; then
@@ -106,6 +117,12 @@ mkdir -p "$OUT_DIR"
 rm -rf "$OUT_DIR/Payload"
 mkdir "$OUT_DIR/Payload"
 cp -R "$BUILT_APP" "$OUT_DIR/Payload/"
+if [[ -n "$PAD_MB" ]]; then
+  # Incompressible padding, so the .ipa is a real large payload rather than a
+  # zip that shrinks to nothing (the point is guest_push, not the app).
+  dd if=/dev/urandom of="$OUT_DIR/Payload/$SCHEME.app/FixturePadding.bin" \
+    bs=1m count="$PAD_MB" 2>/dev/null
+fi
 rm -f "$OUT_DIR/$IPA_NAME"
 ditto -c -k --keepParent "$OUT_DIR/Payload" "$OUT_DIR/$IPA_NAME"
 echo "built $OUT_DIR/$IPA_NAME (mode: $MODE)"

@@ -24,6 +24,11 @@ if TYPE_CHECKING:
 #: default is 4). The download is the slowest single step on a cold cache.
 DOWNLOAD_CONNECTIONS = 8
 
+#: Languages the template's `standard` trim keeps. It keys the template
+#: (`standard/1/en`), so `template find` and `template trim` must agree or find
+#: never matches a template we built and every run rebuilds instead of cloning.
+TEMPLATE_LANGUAGES = "en"
+
 
 class VphoneCLI:
     def __init__(
@@ -135,7 +140,8 @@ class VphoneCLI:
         from dokimos.env.vphone2.machine import parse_machine
 
         data = self.json(["vm", "list", "--json", *self._lib()])
-        return [parse_machine(item) for item in data]
+        root = Path(self._library_root)
+        return [parse_machine(item, root=root) for item in data]
 
     def machine(self, name: str) -> Machine | None:
         return next((m for m in self.vm_list() if m.name == name), None)
@@ -154,6 +160,7 @@ class VphoneCLI:
         preset: str,
         disk: int,
         device: str | None = None,
+        languages: str = TEMPLATE_LANGUAGES,
     ) -> dict:
         args = [
             "vm",
@@ -167,7 +174,18 @@ class VphoneCLI:
         ]
         if device:
             args += ["--device", device]
-        args += ["--preset", preset, "--disk-size", str(disk), *self._lib()]
+        # `--keep-languages` must match `template_trim`'s, or the key differs
+        # (`standard/1/en` vs vphone's default `standard/1/en,zh,zh-Hans`) and
+        # find never sees the template we just built.
+        args += [
+            "--preset",
+            preset,
+            "--keep-languages",
+            languages,
+            "--disk-size",
+            str(disk),
+            *self._lib(),
+        ]
         return self.json(args)
 
     def vm_new(self, name: str, *, cpu: int, memory: int, disk: int) -> CommandResult:
@@ -216,13 +234,15 @@ class VphoneCLI:
     def fw_kernelcache(self, name: str) -> CommandResult:
         return self._checked(["fw", "kernelcache", name, *self._lib()], timeout=900.0)
 
-    def fw_kernelcache_link(self, name: str) -> CommandResult:
-        return self._checked(
-            ["fw", "kernelcache", name, *self._lib(), "--link-only"], sudo=True, timeout=900.0
-        )
-
-    def fw_patch(self, name: str) -> CommandResult:
-        return self._checked(["fw", "patch", name, *self._lib()], timeout=1800.0)
+    def fw_patch(self, name: str, *, preset: str | None = None) -> CommandResult:
+        args = ["fw", "patch", name]
+        if preset is not None:
+            # An explicit --preset wins and is *remembered*, so `template adopt`
+            # keys the template on the preset we asked for. Without it a
+            # non-standard request builds `standard`, adopt keys `standard`, and
+            # `template find` never matches — rebuilding on every run.
+            args += ["--preset", preset]
+        return self._checked([*args, *self._lib()], timeout=1800.0)
 
     def vm_launch_dfu(self, name: str, *, log_path: Path) -> subprocess.Popen:
         """Start ``vm launch --dfu`` in its own session.
@@ -283,7 +303,7 @@ class VphoneCLI:
         )
 
     def template_trim(
-        self, name: str, *, tier: str = "standard", languages: str = "en"
+        self, name: str, *, tier: str = "standard", languages: str = TEMPLATE_LANGUAGES
     ) -> CommandResult:
         return self._checked(
             [
@@ -359,34 +379,59 @@ class VphoneCLI:
     ) -> None:
         """Copy a host file to a running machine over its ``vphone.sock``.
 
-        The direct driver has no ``guest push`` subcommand, so the bytes go
-        through the guest's ``files.write`` RPC (base64) — the same API the
-        network setup uses. ``mode`` (e.g. ``"755"``) chmods the target after.
+        Uses the socket's ``push`` verb, which streams the bytes through
+        vphoned's ``PUT /v1/files/content`` in 64 KiB chunks — any size. The
+        guest's ``files.write`` RPC cannot: its base64 content is one frame, and
+        vphoned caps a frame at ~1 MiB, so a real IPA (tens of MB) is truncated
+        (768 KB already fails, "invalid JSON"). ``mode`` (e.g. ``"755"``) chmods
+        the target.
 
-        The RPC timeout defaults to 600s (the old launchpad push's bound): a
-        full IPA is ~100 MB, so base64 is ~133 MB over one request and the
-        stock 30s would truncate the upload. On failure the diagnosis names the
-        size/timeout rather than the generic "socket only exists while the
-        machine runs", which is wrong for a file that is simply too large.
+        The socket timeout defaults to 600s (the old launchpad push's bound). On
+        failure the diagnosis names the size/timeout rather than the generic
+        "socket only exists while the machine runs".
         """
-        import base64
-
         from dokimos.env.vphone2.machine import socket_path
         from dokimos.env.vphone2.rpc import VphonedRPC
 
-        data = Path(local).read_bytes()
-        content = base64.b64encode(data).decode()
+        local = Path(local)
+        size = local.stat().st_size
+        request: dict[str, Any] = {"t": "push", "local": str(local), "path": remote}
+        if mode is not None:
+            request["mode"] = mode
         rpc = VphonedRPC(socket_path(Path(self._library_root), name), timeout=timeout)
         try:
-            rpc.rpc("files.write", {"path": remote, "content": content, "encoding": "base64"})
+            rpc.send(request)
         except TransportError as exc:
             raise TransportError(
                 f"could not push {local} to {remote}",
                 diagnosis=(
-                    f"{len(data) / (1 << 20):.1f} MB ({len(content)} base64 bytes) over "
-                    f"{rpc.socket_path} did not finish within {timeout:g}s — the file is too "
-                    "large for one base64 `files.write` RPC, the machine stopped, or vphoned died."
+                    f"{size / (1 << 20):.1f} MB over {rpc.socket_path} did not finish within "
+                    f"{timeout:g}s — the machine stopped, vphoned died, or the destination "
+                    "path is unwritable."
                 ),
             ) from exc
-        if mode is not None:
-            rpc.rpc("files.chmod", {"path": remote, "mode": mode})
+
+    def guest_pull(
+        self,
+        name: str,
+        remote: str,
+        local: Path,
+        *,
+        timeout: float = 600.0,
+    ) -> None:
+        """Copy a guest file to the host over its ``vphone.sock``.
+
+        The socket's ``pull`` verb streams through vphoned's
+        ``GET /v1/files/content`` — any size (the mirror of :meth:`guest_push`).
+        """
+        from dokimos.env.vphone2.machine import socket_path
+        from dokimos.env.vphone2.rpc import VphonedRPC
+
+        rpc = VphonedRPC(socket_path(Path(self._library_root), name), timeout=timeout)
+        try:
+            rpc.send({"t": "pull", "path": remote, "local": str(Path(local))})
+        except TransportError as exc:
+            raise TransportError(
+                f"could not pull {remote} to {local}",
+                diagnosis=f"over {rpc.socket_path}: {exc.diagnosis or exc}",
+            ) from exc

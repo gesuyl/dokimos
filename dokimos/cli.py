@@ -422,9 +422,10 @@ def _cmd_vm_setup(args: argparse.Namespace) -> int:
 def _cmd_vm_prefetch(args: argparse.Namespace) -> int:
     """Warm the shared IPSW cache so a later `vm create` skips the download."""
     from dokimos.env.vphone2.errors import Vphone2Error
-    from dokimos.env.vphone2.prefetch import IPSW_CACHE, prefetch
+    from dokimos.env.vphone2.prefetch import ipsw_cache, prefetch
 
     cfg = load_config()
+    cache_dir = ipsw_cache(cfg.vphone_root)  # the root `fw prepare` itself uses
     styler = Styler(use_colour())
     sources = [s for s in (cfg.iphone_source, cfg.cloudos_source) if s]
     if not sources:
@@ -435,7 +436,7 @@ def _cmd_vm_prefetch(args: argparse.Namespace) -> int:
     try:
         paths = prefetch(
             sources,
-            cache_dir=IPSW_CACHE,
+            cache_dir=cache_dir,
             connections=args.connections or cfg.ipsw_connections,
             on_line=lambda line: print(styler.dim(f"  {line}")),
         )
@@ -444,7 +445,7 @@ def _cmd_vm_prefetch(args: argparse.Namespace) -> int:
         return 1
     print()
     total = sum(path.stat().st_size for path in paths if path.is_file())
-    print(styler.bold(f"IPSW cache warm: {total / 1e9:.1f} GB in {IPSW_CACHE}"))
+    print(styler.bold(f"IPSW cache warm: {total / 1e9:.1f} GB in {cache_dir}"))
     return 0
 
 

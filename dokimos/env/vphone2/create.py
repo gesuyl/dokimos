@@ -128,7 +128,7 @@ class CreateRunner:
             )
             if found.get("usable") and found.get("id"):
                 return self._clone(name, found["id"], began)
-            self._build(build, iphone_source, cloudos_source, device)
+            self._build(build, iphone_source, cloudos_source, device, preset)
             self._current = "adopt template"
             self._stage("adopt template")
             adopted = self._cli.template_adopt(
@@ -139,7 +139,12 @@ class CreateRunner:
             return CreateResult(False, None, self._current, str(exc), time.monotonic() - began)
 
     def _build(
-        self, build: str, iphone_source: str, cloudos_source: str, device: str | None
+        self,
+        build: str,
+        iphone_source: str,
+        cloudos_source: str,
+        device: str | None,
+        preset: str,
     ) -> None:
         self._current = "create machine"
         self._stage("create machine")
@@ -151,38 +156,48 @@ class CreateRunner:
         )
         self._current = "patch firmware"
         self._stage("patch firmware")
-        staged = self._cli.fw_kernelcache(build)
-        if "[+] Staged." in staged.stdout:
-            self._cli.fw_kernelcache_link(build)
-        self._cli.fw_patch(build)
+        # `fw kernelcache` stages *and* links in one user pass, and vphone
+        # refuses to build it as root, so there is no follow-up sudo `--link-only`.
+        self._cli.fw_kernelcache(build)
+        self._cli.fw_patch(build, preset=preset)
         self._current = "restore"
         self._stage("restore")
         dfu_log = self._library_root / build / "dokimos-dfu.log"
         dfu = self._boot_detached(
             lambda: self._cli.vm_launch_dfu(build, log_path=dfu_log), log_path=dfu_log
         )
-        # The DFU boot writes the device identity once it is up; that file is the
-        # gate the restore waits on (`recovery-probe` uses its ECID).
-        identity = self._library_root / build / "udid-prediction.txt"
-        deadline = time.monotonic() + 30
-        while time.monotonic() < deadline:
-            if identity.exists():
-                break
-            if dfu.poll() is not None:  # the boot died rather than reaching DFU
-                raise RuntimeError(
-                    self._read_log(dfu_log).strip()[-300:] or "the DFU boot exited early"
-                )
-            self._sleep(1)
-        else:
-            raise RuntimeError("the machine did not enter DFU mode within 30 seconds")
-        ecid = self._ecid(build)
-        for _ in range(90):
-            if self._cli.recovery_probe(ecid).returncode == 0:
-                break
-            self._sleep(2)
-        else:
-            raise RuntimeError("the device did not answer in DFU mode")
-        self._cli.restore(build)
+        # The DFU boot is detached (its own session), so it outlives this process
+        # unless stopped. Stop it on every way out — a failed restore, a timeout,
+        # or Ctrl-C (`BaseException`) — or a `vphone-vm --dfu` lingers on a
+        # machine that a later stage, or a `vm delete`, takes away underneath it.
+        try:
+            # The DFU boot writes the device identity once it is up; that file is
+            # the gate the restore waits on (`recovery-probe` uses its ECID).
+            identity = self._library_root / build / "udid-prediction.txt"
+            deadline = time.monotonic() + 30
+            while time.monotonic() < deadline:
+                if identity.exists():
+                    break
+                if dfu.poll() is not None:  # the boot died rather than reaching DFU
+                    raise RuntimeError(
+                        self._read_log(dfu_log).strip()[-300:] or "the DFU boot exited early"
+                    )
+                self._sleep(1)
+            else:
+                raise RuntimeError("the machine did not enter DFU mode within 30 seconds")
+            ecid = self._ecid(build)
+            for _ in range(90):
+                if self._cli.recovery_probe(ecid).returncode == 0:
+                    break
+                self._sleep(2)
+            else:
+                raise RuntimeError("the device did not answer in DFU mode")
+            self._cli.restore(build)
+        except BaseException:
+            with contextlib.suppress(Exception):  # best-effort stop of a failing run
+                self._cli.vm_stop(build)
+                dfu.wait(timeout=20)
+            raise
         self._cli.vm_stop(build)
         with contextlib.suppress(Exception):  # `vm stop` ends the DFU boot
             dfu.wait(timeout=20)

@@ -12,6 +12,7 @@ from __future__ import annotations
 import contextlib
 import dataclasses
 import json
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -107,12 +108,22 @@ def run_assessment_2x(
         machine_info = cli.machine(machine)
         if machine_info is None and config.iphone_source and config.cloudos_source:
             progress(f"creating 2.x machine {machine} from its template")
-            CreateRunner(cli, bundle=core_bundle, library_root=lib_root).run(
+            created = CreateRunner(cli, bundle=core_bundle, library_root=lib_root).run(
                 machine,
                 iphone_source=config.iphone_source,
                 cloudos_source=config.cloudos_source,
                 device=config.device,
             )
+            if not created.ok:
+                # The create caught its own stage failure and returned it; a
+                # bare "not found" here would hide why (and it reads as if the
+                # machine were never made rather than that the build failed).
+                stage = created.failed_stage or "an early stage"
+                reason = f": {created.detail}" if created.detail else ""
+                raise _abort(
+                    f"creating 2.x machine {machine!r} failed at {stage}{reason}",
+                    diagnosis=f"run `dokimos vm create {machine}` to see the live stage output",
+                )
             machine_info = cli.machine(machine)
         if machine_info is None:
             raise _abort(
@@ -135,8 +146,8 @@ def run_assessment_2x(
                     f"vphone 2.x machine {machine!r} did not come up",
                     diagnosis="vphoned did not answer on vphone.sock within 300s",
                 )
-        with contextlib.suppress(Exception):
-            session.unlock()  # an already-unlocked guest refuses the call; not fatal
+        # The drive unlocks before its steps (drive2.run_drive_2x); doing it here
+        # too was a redundant `screen.unlock` (which is exclusive).
         _record_device(manifest, session, config)
 
         progress("installing the app (host re-sign + apps.install)")
@@ -190,6 +201,20 @@ def run_assessment_2x(
                 launch=launch,
             )
 
+        # A guest-side pcap across the drive. The HTTP proxy only sees traffic the
+        # guest routes through it; UDP, QUIC and custom TCP never appear.
+        # `network.capture` records them all, no CA needed (it runs for its whole
+        # window, so drive and capture overlap in threads).
+        pcap: dict[str, Any] = {}
+        pcap_thread: threading.Thread | None = None
+        if config.capture_seconds:
+            pcap_thread = threading.Thread(
+                target=lambda: pcap.update(_capture_guest(session, config.capture_seconds)),
+                name="dokimos-guest-pcap",
+                daemon=True,
+            )
+            pcap_thread.start()
+
         progress("driving the app")
         drive_completed = False
         app_verified = False
@@ -219,6 +244,10 @@ def run_assessment_2x(
                 f"{exc}\n  diagnosis: {exc.diagnosis}\n"
             )
             progress(f"drive aborted (degraded): {exc}")
+
+        if pcap_thread is not None:
+            pcap_thread.join(timeout=float(config.capture_seconds) + 30.0)
+            _record_guest_capture(cli, machine, run, pcap)
 
         deep = None
         if config.frida_deep and drive_completed:
@@ -463,6 +492,25 @@ def _rpc(config: DokimosConfig, machine: str) -> VphonedRPC:
 
 def _session(config: DokimosConfig, machine: str) -> VphoneSession:
     return VphoneSession(_rpc(config, machine), name=machine)
+
+
+def _capture_guest(session: VphoneSession, seconds: int) -> dict[str, Any]:
+    """A guest-side packet capture for ``seconds``, or its error (best-effort)."""
+    from dokimos.env.vphone2.net import capture_traffic
+
+    try:
+        return capture_traffic(session, seconds=float(seconds))
+    except Exception as exc:  # noqa: BLE001 — packet evidence is best-effort
+        return {"error": str(exc)[:300]}
+
+
+def _record_guest_capture(cli: VphoneCLI, machine: str, run: Any, pcap: dict[str, Any]) -> None:
+    """Pull the guest's drive-window pcap into evidence and record its summary."""
+    remote = pcap.get("path")
+    if isinstance(remote, str) and remote:
+        with contextlib.suppress(Exception):
+            cli.guest_pull(machine, remote, run.evidence / "network" / "drive-capture.pcap")
+    run.artifact("network/capture.json").write_text(json.dumps(pcap, indent=2, default=str))
 
 
 def _guest_ipv4(session: VphoneSession) -> str:

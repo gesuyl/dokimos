@@ -22,8 +22,21 @@ from urllib.parse import urlsplit
 from dokimos.env.vphone2.bundle import VPHONE_ROOT
 from dokimos.env.vphone2.errors import Vphone2Error
 
-IPSW_CACHE = VPHONE_ROOT / "ipsws"
 _ALLOWED = frozenset("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-._")
+
+
+def ipsw_cache(vphone_root: Path | None = None) -> Path:
+    """vphone's shared IPSW cache dir: ``<root>/ipsws``.
+
+    ``VPhoneResources.ipswCacheDirectory()`` is ``<user-data root>/ipsws``, so
+    resolve from the *same* root ``fw prepare`` uses (``cfg.vphone_root``, which
+    folds ``$VPHONE_ROOT``). Warming a hardcoded ``~/.vphone/ipsws`` while
+    ``fw prepare`` reads elsewhere downloaded ~14 GB for nothing.
+    """
+    return (vphone_root or VPHONE_ROOT) / "ipsws"
+
+
+IPSW_CACHE = ipsw_cache()
 
 
 def cache_name(url: str) -> str:
@@ -36,11 +49,38 @@ def cache_name(url: str) -> str:
 
 
 def _probe(url: str, *, timeout: float) -> tuple[int, bool]:
-    request = urllib.request.Request(url, method="HEAD")  # noqa: S310 — a pinned https URL
+    """``(size, ranges)`` for ``url``, probing with a real ``Range: bytes=0-0``.
+
+    Apple's CDN answers range requests *without* advertising ``Accept-Ranges``
+    (``VPhoneIPSWCache`` notes exactly this), so keying the parallel download on
+    that header meant it never engaged on the CDN it exists for.
+    """
+    request = urllib.request.Request(  # noqa: S310 — a pinned https URL
+        url, headers={"Range": "bytes=0-0"}
+    )
     with urllib.request.urlopen(request, timeout=timeout) as response:  # noqa: S310
-        size = int(response.headers.get("Content-Length", 0) or 0)
-        ranges = response.headers.get("Accept-Ranges", "").lower() == "bytes"
-    return size, ranges
+        content_range = response.headers.get("Content-Range")
+        if getattr(response, "status", None) == 206 and content_range:
+            total = content_range.rsplit("/", 1)[-1].strip()
+            return (int(total) if total.isdigit() else 0), True
+        return int(response.headers.get("Content-Length", 0) or 0), False
+
+
+def _valid_hit(dest: Path) -> bool:
+    """Whether a cached IPSW looks complete — the manifest inside it parses.
+
+    vphone re-reads the cached file's ``BuildManifest`` and deletes an
+    unreadable one; a partial download has no zip central directory, so this
+    cheap local check catches it before ``fw prepare`` fails on the whole run.
+    """
+    import zipfile
+
+    try:
+        with zipfile.ZipFile(dest) as archive:
+            archive.read("BuildManifest.plist")
+        return True
+    except Exception:  # noqa: BLE001 — truncated, not a zip, or no manifest
+        return False
 
 
 def _segment(url: str, start: int, end: int, fd: int, *, timeout: float, errors: list) -> None:
@@ -125,7 +165,7 @@ def prefetch(
     def one(url: str) -> None:
         dest = cache_dir / cache_name(url)
         try:
-            if dest.is_file():
+            if dest.is_file() and _valid_hit(dest):
                 say(f"cached   {dest.name}")
             else:
                 say(f"fetching {dest.name}  ({connections} connections)")

@@ -16,6 +16,14 @@ from dokimos.env.vphone2.bundle import (
 from dokimos.env.vphone2.errors import Vphone2Error
 
 
+def _write_and_hash(dest: Path, data: bytes) -> str:
+    """A `download` stand-in: write the bytes, return their sha256 (as the real one does)."""
+    import hashlib
+
+    dest.write_bytes(data)
+    return hashlib.sha256(data).hexdigest()
+
+
 def _bundle_at(root: Path, version: str) -> Path:
     bundle = bundle_path(version, root=root)
     (bundle / "Contents" / "MacOS").mkdir(parents=True)
@@ -46,7 +54,7 @@ def test_ensure_bundle_verifies_sha256(tmp_path):
             "2.19.0",
             root=tmp_path,
             fetch=lambda *a, **k: rel,
-            download=lambda url, dest: dest.write_bytes(payload.read_bytes()),
+            download=lambda url, dest: _write_and_hash(dest, payload.read_bytes()),
             unpack=lambda archive, into: _bundle_at(into, "2.19.0"),
         )
     assert "sha256" in str(exc.value).lower()
@@ -70,10 +78,19 @@ def test_bundle_executable_default_root_is_under_vphone():
     assert Path.home() / ".vphone" / "bundles" == BUNDLES_ROOT
 
 
-def test_library_root_follows_the_vphone_root_and_defaults():
+def test_library_root_follows_the_vphone_root_and_defaults(monkeypatch):
     # One source of truth: <vphone_root>/machines, else the ~/.vphone default.
+    monkeypatch.delenv("VPHONE_LIBRARY_ROOT", raising=False)
     assert library_root() == VPHONE_ROOT / "machines"
     assert library_root(Path("/opt/vphone")) == Path("/opt/vphone/machines")
+
+
+def test_library_root_honors_vphone_library_root(monkeypatch, tmp_path):
+    # vphone resolves the library root from VPHONE_LIBRARY_ROOT first
+    # (VPhoneLibrary.defaultRoot); honor the same override.
+    monkeypatch.setenv("VPHONE_LIBRARY_ROOT", str(tmp_path / "lib"))
+    assert library_root() == tmp_path / "lib"
+    assert library_root(Path("/opt/vphone")) == tmp_path / "lib"  # the override wins
 
 
 def test_fetch_release_wraps_network_errors(monkeypatch):

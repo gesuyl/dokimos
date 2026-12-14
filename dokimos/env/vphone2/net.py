@@ -100,6 +100,29 @@ def install_ca(session: VphoneSession, ca_pem: str) -> dict[str, Any]:
     return session.call("security.ca_install", {"pem": ca_pem, "force": True})
 
 
+def capture_traffic(
+    session: VphoneSession,
+    *,
+    seconds: float = 20.0,
+    interface: str = "en0",
+    filter: str | None = None,
+) -> dict[str, Any]:
+    """Capture packets guest-side for ``seconds``; return the pcap summary.
+
+    Blocking — ``network.capture`` runs for the whole window — so run it in a
+    thread alongside the drive. Protocol-agnostic (UDP, QUIC, custom TCP that the
+    HTTP proxy never sees) and needs no CA: the packet-level evidence beside the
+    proxy flows.
+    """
+    params: dict[str, Any] = {
+        "seconds": min(max(seconds, 1.0), 60.0),  # the verb caps the window at 60
+        "interface": interface,
+    }
+    if filter:
+        params["filter"] = filter
+    return session.call("network.capture", params)
+
+
 def prepare_guest_network(
     session: VphoneSession,
     controller: MitmController,
@@ -127,14 +150,21 @@ def prepare_guest_network(
         configure_guest_proxy(session, proxy_host, proxy_port)
     except Exception as exc:  # noqa: BLE001
         errors["proxy"] = _reason(exc)
+    installed_sha: str | None = None
     try:
         ca_text = ca_pem_path.read_text()
-        install_ca(session, ca_text)
+        reply = install_ca(session, ca_text)
+        installed_sha = str(reply.get("sha256") or "") or None
     except Exception as exc:  # noqa: BLE001
         errors["trust"] = _reason(exc)
+    # vphone returns the *installed* anchor's sha256 (bare hex, matching
+    # `ca_fingerprint`). Confirm it is the CA we serve, so `trust.json` is
+    # evidence — not merely "the call raised nothing".
+    served = (fingerprint or "").removeprefix("sha256:").lower()
+    verified = bool(served) and served == (installed_sha or "").lower()
     return TrustOutcome(
         cli_trust="trust" not in errors,
-        cli_verified=False,
+        cli_verified=verified,
         system_profile=summarize_system_profile(None, fingerprint, None),
         canary=False,
         ca_fingerprint=fingerprint,

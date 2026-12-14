@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import base64
 import json
 from pathlib import Path
 
@@ -8,7 +7,7 @@ import pytest
 
 from dokimos.env.vphone2.bundle import bundle_executable
 from dokimos.env.vphone2.errors import Vphone2Error
-from dokimos.env.vphone2.vphone import DOWNLOAD_CONNECTIONS, VphoneCLI
+from dokimos.env.vphone2.vphone import DOWNLOAD_CONNECTIONS, TEMPLATE_LANGUAGES, VphoneCLI
 from dokimos.host.runner import CommandResult
 from tests.env.vphone2._fakes import FakeRunner, ok
 
@@ -29,7 +28,7 @@ def test_stage_argv_is_exact(tmp_path):
     cli.fw_prepare(
         "template-abcd1234", iphone_source="IOS", cloudos_source="CLOUD", device="iPhone17,3"
     )
-    cli.fw_kernelcache_link("template-abcd1234")
+    cli.fw_kernelcache("template-abcd1234")
     cli.cfw_install("template-abcd1234")
     cli.template_adopt("template-abcd1234", iphone_source="IOS", cloudos_source="CLOUD")
     cli.vm_create_from_template(
@@ -54,15 +53,15 @@ def test_stage_argv_is_exact(tmp_path):
     ]
     assert runner.calls[1][1:4] == ["fw", "prepare", "template-abcd1234"]
     assert "--iphone-source" in runner.calls[1] and "--cloudos-source" in runner.calls[1]
+    # kernelcache is a *user* command (root does not build it) and stages+links in
+    # one pass; there is no `sudo … --link-only`.
     assert runner.calls[2] == [
-        "sudo",
         bin,
         "fw",
         "kernelcache",
         "template-abcd1234",
         "--library-root",
         lib,
-        "--link-only",
     ]
     assert runner.calls[3] == [
         "sudo",
@@ -85,10 +84,13 @@ def test_stage_argv_is_exact(tmp_path):
 
 
 def test_vm_list_parses_json(tmp_path):
-    payload = json.dumps([{"name": "Durian", "state": "stopped", "running": False}])
+    payload = json.dumps(
+        [{"name": "Durian", "restoreInfo": {"ios": {"version": "27.2", "build": "24B119"}}}]
+    )
     cli, _ = _cli(tmp_path, [ok(payload)])
     machines = cli.vm_list()
     assert [m.name for m in machines] == ["Durian"]
+    assert not machines[0].running  # no socket under the (temp) library root
 
 
 def test_template_find_returns_json(tmp_path):
@@ -97,6 +99,17 @@ def test_template_find_returns_json(tmp_path):
         iphone_source="IOS", cloudos_source="CLOUD", preset="standard", disk=64
     )
     assert found["id"] == "b3f8db4030e3"
+
+
+def test_template_find_and_trim_agree_on_the_kept_languages(tmp_path):
+    # The template key is `standard/1/<languages>`; if find and trim disagree,
+    # find never matches a template we built and every create rebuilds it.
+    cli, runner = _cli(tmp_path, [ok('{"usable": true, "id": "x"}'), ok("")])
+    cli.template_find(iphone_source="IOS", cloudos_source="CLOUD", preset="standard", disk=64)
+    cli.template_trim("template-abcd1234")
+    find_argv, trim_argv = runner.calls[0], runner.calls[1]
+    assert find_argv[find_argv.index("--keep-languages") + 1] == TEMPLATE_LANGUAGES
+    assert trim_argv[trim_argv.index("--keep-languages") + 1] == TEMPLATE_LANGUAGES
 
 
 def test_unreadable_json_is_a_diagnosis(tmp_path):
@@ -123,57 +136,61 @@ def test_vm_launch_detached_starts_a_new_session(tmp_path, monkeypatch):
     assert seen["kw"]["start_new_session"] is True
 
 
-def test_guest_push_writes_over_the_guest_socket(tmp_path, monkeypatch):
+def test_guest_push_streams_via_the_socket_push_verb(tmp_path, monkeypatch):
     from dokimos.env.vphone2 import rpc as rpc_mod
 
-    calls: list[tuple[str, dict]] = []
+    sent: list[dict] = []
     seen: dict = {}
 
     class _Rpc:
         def __init__(self, path, timeout=None):
             seen["path"], seen["timeout"] = path, timeout
 
-        def rpc(self, method, params=None):
-            calls.append((method, params or {}))
+        def send(self, payload):
+            sent.append(payload)
 
     monkeypatch.setattr(rpc_mod, "VphonedRPC", _Rpc)
     cli, _ = _cli(tmp_path, [])
     src = tmp_path / "frida-server"
-    payload = b"\x7fELF\x00\x01\x02\x03 not ascii \xff\xfe"
-    src.write_bytes(payload)
+    src.write_bytes(b"\x7fELF\x00\x01\x02\x03 not ascii \xff\xfe")
     cli.guest_push("Durian", src, "/private/var/dokimos/frida-server", mode="755")
 
-    assert calls[0][0] == "files.write"
-    assert calls[0][1]["path"] == "/private/var/dokimos/frida-server"
-    assert calls[0][1]["encoding"] == "base64"
-    assert base64.b64decode(calls[0][1]["content"]) == payload  # bytes survive the push
+    # The socket `push` verb streams the file itself (any size); dokimos must not
+    # ship the bytes as a capped base64 `files.write` RPC.
+    assert sent == [
+        {
+            "t": "push",
+            "local": str(src),
+            "path": "/private/var/dokimos/frida-server",
+            "mode": "755",
+        }
+    ]
     assert seen["path"] == tmp_path / "machines" / "Durian" / "vphone.sock"
     assert seen["timeout"] == 600.0  # a ~100 MB IPA needs more than the 30s RPC default
-    assert calls[1] == ("files.chmod", {"path": "/private/var/dokimos/frida-server", "mode": "755"})
 
 
-def test_guest_push_without_mode_skips_chmod(tmp_path, monkeypatch):
+def test_guest_push_without_mode_omits_the_mode(tmp_path, monkeypatch):
     # install.py / frida.py's agent push call guest_push with no mode.
     from dokimos.env.vphone2 import rpc as rpc_mod
 
-    calls: list[tuple[str, dict]] = []
+    sent: list[dict] = []
 
     class _Rpc:
         def __init__(self, path, timeout=None):
             pass
 
-        def rpc(self, method, params=None):
-            calls.append((method, params or {}))
+        def send(self, payload):
+            sent.append(payload)
 
     monkeypatch.setattr(rpc_mod, "VphonedRPC", _Rpc)
     cli, _ = _cli(tmp_path, [])
     src = tmp_path / "app.ipa"
     src.write_bytes(b"ipa")
     cli.guest_push("Durian", src, "/private/var/tmp/app.ipa")
-    assert [method for method, _ in calls] == ["files.write"]
+    assert sent == [{"t": "push", "local": str(src), "path": "/private/var/tmp/app.ipa"}]
 
 
-def test_guest_push_failure_names_the_size_and_timeout(tmp_path, monkeypatch):
+def test_guest_push_failure_is_a_diagnosis_with_the_size(tmp_path, monkeypatch):
     from dokimos.env.vphone2 import rpc as rpc_mod
     from dokimos.env.vphone2.errors import TransportError
 
@@ -181,8 +198,8 @@ def test_guest_push_failure_names_the_size_and_timeout(tmp_path, monkeypatch):
         def __init__(self, path, timeout=None):
             self.socket_path = path
 
-        def rpc(self, method, params=None):
-            raise TransportError("vphone.sock rpc failed", diagnosis="timed out")
+        def send(self, payload):
+            raise TransportError("vphone.sock push failed", diagnosis="timed out")
 
     monkeypatch.setattr(rpc_mod, "VphonedRPC", _Rpc)
     cli, _ = _cli(tmp_path, [])
@@ -192,14 +209,33 @@ def test_guest_push_failure_names_the_size_and_timeout(tmp_path, monkeypatch):
         cli.guest_push("Durian", src, "/private/var/tmp/big.ipa")
     diagnosis = excinfo.value.diagnosis
     assert "2.0 MB" in diagnosis and "600s" in diagnosis
-    assert "too large" in diagnosis  # not the misleading "socket only exists while running"
+    assert "socket only exists while" not in diagnosis  # not the misleading generic text
 
 
-def test_wait_for_guest_polls_until_device_info(monkeypatch):
+def test_guest_pull_streams_via_the_socket_pull_verb(tmp_path, monkeypatch):
+    from dokimos.env.vphone2 import rpc as rpc_mod
+
+    sent: list[dict] = []
+
+    class _Rpc:
+        def __init__(self, path, timeout=None):
+            pass
+
+        def send(self, payload):
+            sent.append(payload)
+
+    monkeypatch.setattr(rpc_mod, "VphonedRPC", _Rpc)
+    cli, _ = _cli(tmp_path, [])
+    host = tmp_path / "out.pcap"
+    cli.guest_pull("Durian", "/private/var/tmp/cap.pcap", host)
+    assert sent == [{"t": "pull", "path": "/private/var/tmp/cap.pcap", "local": str(host)}]
+
+
+def test_wait_for_guest_polls_the_liveness_verb():
     from dokimos.env.vphone2.session import wait_for_guest
     from tests.env.vphone2._fakes import FakeRpc
 
-    rpc = FakeRpc({"device.info": [RuntimeError("not up"), {"ios_version": "27.2"}]})
+    rpc = FakeRpc({"ping": [RuntimeError("not up"), None]})
     assert wait_for_guest(rpc, timeout=5, sleep=lambda _s: None) is True
 
 

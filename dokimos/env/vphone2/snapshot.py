@@ -62,13 +62,17 @@ def list_files(session: VphoneSession, container: str) -> list[tuple[str, int | 
                     diagnosis=f"files.list refused: {exc}",
                 ) from exc
             for entry in page.get("entries", []):
-                if entry.get("is_symlink"):
-                    continue
+                # `files.list` entries carry `type` (file/dir/link), not
+                # is_directory/is_symlink — reading those never recursed, so the
+                # inventory was only ever the container's top level.
+                kind = entry.get("type")
                 path = str(entry.get("path", ""))
                 if not path:
                     continue
-                if entry.get("is_directory"):
+                if kind == "dir":
                     stack.append(path)
+                    continue
+                if kind != "file":  # a symlink (or an unknown kind) is not a file
                     continue
                 size = entry.get("size")
                 entries.append((path, int(size) if isinstance(size, int) else None))

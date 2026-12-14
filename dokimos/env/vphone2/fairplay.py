@@ -133,25 +133,19 @@ def decrypt_macho(device: object, target: int | str, macho: bytes) -> bytes:
 
 
 def _read_guest_file(session: object, path: str, limit: int = 64 * 1024 * 1024) -> bytes:
-    import base64
+    from dokimos.env.vphone2.snapshot import read_bytes
 
-    result = session.call("files.read", {"path": path, "binary": True, "limit": limit})  # type: ignore[attr-defined]
-    content = result.get("content", "")
-    if result.get("encoding") == "base64":
-        return base64.b64decode(content)
-    return str(content).encode()
+    # `files.read` pages via `truncated`/`next_offset`; one capped call truncated
+    # a large main executable silently and the decrypt then failed confusingly.
+    return read_bytes(session, path, limit)  # type: ignore[arg-type]
 
 
 def installed_main_binary(session: object, bundle_id: str) -> str | None:
     """The installed app's main executable path on the guest."""
-    listing = session.call("apps.list", {"filter": "all", "limit": 1000})  # type: ignore[attr-defined]
-    entry = next((a for a in listing.get("apps", []) if a.get("bundle_id") == bundle_id), None)
-    if entry is None or not entry.get("bundle_path"):
-        return None
-    bundle_path = str(entry["bundle_path"])
-    plist = session.call("files.plist", {"path": f"{bundle_path}/Info.plist"}).get("plist", {})  # type: ignore[attr-defined]
-    exe = plist.get("CFBundleExecutable")
-    return f"{bundle_path}/{exe}" if exe else None
+    # `apps.binary` returns the executable path (and `encrypted`) in one call —
+    # no need to walk `apps.list` + Info.plist, and it does not truncate.
+    info = session.call("apps.binary", {"bundle_id": bundle_id})  # type: ignore[attr-defined]
+    return str(info.get("executable") or "") or None
 
 
 def decrypt_installed_app(
