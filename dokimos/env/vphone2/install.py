@@ -17,7 +17,6 @@ import plistlib
 import subprocess
 import tempfile
 import zipfile
-from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -119,9 +118,10 @@ def install_app(
             "apps.install did not report an installed bundle",
             diagnosis=f"unexpected result: {result!r}"[:300],
         )
-    # A fresh install sometimes needs a uicache pass to appear for launch.
-    with suppress(Exception):  # best effort; the drive's launch verifies anyway
-        session.call("system.uicache")
+    # No `system.uicache`: `apps.install` already registers the app ("as a User
+    # app"), and `system.uicache` with no directory targets the bootstrap's
+    # /Applications (vphoned runs from the system volume, so it finds none) —
+    # a no-op that only renamed a step. The drive's launch verifies anyway.
     return InstalledApp(
         bundle_id=str(result["bundle_id"]),
         bundle_path=result.get("bundle_path"),

@@ -145,8 +145,8 @@ def run_assessment_2x(
                     f"vphone 2.x machine {machine!r} did not come up",
                     diagnosis="vphoned did not answer on vphone.sock within 300s",
                 )
-        with contextlib.suppress(Exception):
-            session.unlock()  # an already-unlocked guest refuses the call; not fatal
+        # The drive unlocks before its steps (drive2.run_drive_2x); doing it here
+        # too was a redundant `screen.unlock` (which is exclusive).
         _record_device(manifest, session, config)
 
         progress("installing the app (host re-sign + apps.install)")

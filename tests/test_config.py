@@ -125,13 +125,14 @@ def test_guest_state_defaults_to_poll(tmp_path, monkeypatch):
 
 def test_guest_state_parses_and_validates(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
-    (tmp_path / "dokimos.toml").write_text('guest_state = "stream"\n')
-    assert load_config().guest_state == "stream"
-    (tmp_path / "dokimos.toml").write_text('guest_state = "auto"\n')
-    assert load_config().guest_state == "auto"
-    (tmp_path / "dokimos.toml").write_text('guest_state = "udp"\n')
-    with pytest.raises(ValueError, match="guest_state"):
-        load_config()
+    # "stream"/"auto" named the /v1/events push stream, which dokimos does not
+    # subscribe to — refused rather than accepted-then-silently-polled.
+    for mode in ("stream", "auto", "udp"):
+        (tmp_path / "dokimos.toml").write_text(f'guest_state = "{mode}"\n')
+        with pytest.raises(ValueError, match="guest_state"):
+            load_config()
+    (tmp_path / "dokimos.toml").write_text('guest_state = "poll"\n')
+    assert load_config().guest_state == "poll"
 
 
 def test_control_defaults_to_2x_and_rejects_retired_1x(tmp_path, monkeypatch):

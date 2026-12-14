@@ -38,9 +38,10 @@ DRIVE_ACTIONS = (
     "screenshot",
 )
 
-# Guest-state model: poll (request/response, the default) | stream (push, the
-# Frida sensor stream) | auto (stream, fall back to poll on a wedge).
-GUEST_STATE_MODES = ("poll", "stream", "auto")
+# Guest-state model: poll (request/response). "stream"/"auto" named vphone's
+# `/v1/events` push stream, which dokimos does not subscribe to — they were
+# accepted and then silently polled, so drop them until the stream exists.
+GUEST_STATE_MODES = ("poll",)
 
 # Guest-control substrate. Only 2x (the vphone 2.x vphoned API in
 # dokimos/env/vphone2) remains; the 1.x Frida/SSH layer was retired.
@@ -192,7 +193,7 @@ def load_config(path: Path | None = None) -> DokimosConfig:
     if cfg.guest_state not in GUEST_STATE_MODES:
         raise ValueError(
             f"guest_state {cfg.guest_state!r} is not one of {GUEST_STATE_MODES} — "
-            "poll (request/response) | stream (push) | auto"
+            "poll (request/response)"
         )
     if cfg.control not in CONTROL_MODES:
         raise ValueError(
