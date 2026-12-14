@@ -38,7 +38,7 @@ class _FakeVphone:
         self.calls.append("kernelcache")
         return type("R", (), {"stdout": "[=] needs no mix", "returncode": 0})()
 
-    def fw_patch(self, name):
+    def fw_patch(self, name, **kwargs):
         self.calls.append("patch")
 
     def vm_launch_dfu(self, name, *, log_path):

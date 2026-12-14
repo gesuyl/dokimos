@@ -128,7 +128,7 @@ class CreateRunner:
             )
             if found.get("usable") and found.get("id"):
                 return self._clone(name, found["id"], began)
-            self._build(build, iphone_source, cloudos_source, device)
+            self._build(build, iphone_source, cloudos_source, device, preset)
             self._current = "adopt template"
             self._stage("adopt template")
             adopted = self._cli.template_adopt(
@@ -139,7 +139,12 @@ class CreateRunner:
             return CreateResult(False, None, self._current, str(exc), time.monotonic() - began)
 
     def _build(
-        self, build: str, iphone_source: str, cloudos_source: str, device: str | None
+        self,
+        build: str,
+        iphone_source: str,
+        cloudos_source: str,
+        device: str | None,
+        preset: str,
     ) -> None:
         self._current = "create machine"
         self._stage("create machine")
@@ -154,7 +159,7 @@ class CreateRunner:
         # `fw kernelcache` stages *and* links in one user pass, and vphone
         # refuses to build it as root, so there is no follow-up sudo `--link-only`.
         self._cli.fw_kernelcache(build)
-        self._cli.fw_patch(build)
+        self._cli.fw_patch(build, preset=preset)
         self._current = "restore"
         self._stage("restore")
         dfu_log = self._library_root / build / "dokimos-dfu.log"

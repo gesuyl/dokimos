@@ -234,8 +234,15 @@ class VphoneCLI:
     def fw_kernelcache(self, name: str) -> CommandResult:
         return self._checked(["fw", "kernelcache", name, *self._lib()], timeout=900.0)
 
-    def fw_patch(self, name: str) -> CommandResult:
-        return self._checked(["fw", "patch", name, *self._lib()], timeout=1800.0)
+    def fw_patch(self, name: str, *, preset: str | None = None) -> CommandResult:
+        args = ["fw", "patch", name]
+        if preset is not None:
+            # An explicit --preset wins and is *remembered*, so `template adopt`
+            # keys the template on the preset we asked for. Without it a
+            # non-standard request builds `standard`, adopt keys `standard`, and
+            # `template find` never matches — rebuilding on every run.
+            args += ["--preset", preset]
+        return self._checked([*args, *self._lib()], timeout=1800.0)
 
     def vm_launch_dfu(self, name: str, *, log_path: Path) -> subprocess.Popen:
         """Start ``vm launch --dfu`` in its own session.
