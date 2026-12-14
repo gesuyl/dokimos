@@ -31,11 +31,15 @@ from dokimos.env.vphone2.rpc import Rpc
 def wait_for_guest(
     rpc: Rpc, *, timeout: float, sleep: Callable[[float], None] = time.sleep
 ) -> bool:
-    """Poll `device.info` until vphoned answers or `timeout` elapses."""
+    """Poll the liveness verb (the socket `ping`) until vphoned answers.
+
+    `ping` is vphone's readiness check (`VPhoneControlSocket.ping`) — far lighter
+    than the `device.info` this used to gather every second.
+    """
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         try:
-            rpc.rpc("device.info")
+            rpc.ping()
             return True
         except Exception:  # noqa: BLE001 — not up yet
             sleep(1.0)
@@ -147,14 +151,13 @@ class VphoneSession:
 
     def unlocked(self) -> bool | None:
         """Whether the guest is unlocked, or ``None`` when unknown."""
-        snapshot = self.snapshot()
-        if bool(snapshot.get("screen_off", False)):
+        # `screen_off`/`locked` are `device.screen` fields — `device.snapshot`
+        # carries neither at its top level (the old read was dead code).
+        screen = self.call("device.screen")
+        if bool(screen.get("screen_off", False)):
             return False
-        lock = snapshot.get("lock")
-        if isinstance(lock, dict):
-            for key in ("locked", "is_locked"):
-                if key in lock:
-                    return not bool(lock[key])
+        if "locked" in screen:
+            return not bool(screen["locked"])
         return None
 
     def screen_size(self) -> tuple[float, float]:
@@ -199,9 +202,19 @@ class VphoneSession:
         )
 
     def apps(self, *, filter: str = "all", limit: int = 200) -> list[dict[str, Any]]:
-        data = self.call("apps.list", {"filter": filter, "limit": limit})
-        apps = data.get("apps", [])
-        return list(apps)
+        """Every app, following ``apps.list``'s paging (it truncates silently)."""
+        apps: list[dict[str, Any]] = []
+        cursor: str | None = None
+        while True:
+            params: dict[str, Any] = {"filter": filter, "limit": limit}
+            if cursor:
+                params["cursor"] = cursor
+            data = self.call("apps.list", params)
+            apps.extend(data.get("apps", []))
+            cursor = data.get("next_cursor")
+            if not data.get("truncated") or not cursor:
+                break
+        return apps
 
     # -- ui --------------------------------------------------------------
 

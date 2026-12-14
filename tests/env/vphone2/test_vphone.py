@@ -212,11 +212,11 @@ def test_guest_push_failure_is_a_diagnosis_with_the_size(tmp_path, monkeypatch):
     assert "socket only exists while" not in diagnosis  # not the misleading generic text
 
 
-def test_wait_for_guest_polls_until_device_info(monkeypatch):
+def test_wait_for_guest_polls_the_liveness_verb():
     from dokimos.env.vphone2.session import wait_for_guest
     from tests.env.vphone2._fakes import FakeRpc
 
-    rpc = FakeRpc({"device.info": [RuntimeError("not up"), {"ios_version": "27.2"}]})
+    rpc = FakeRpc({"ping": [RuntimeError("not up"), None]})
     assert wait_for_guest(rpc, timeout=5, sleep=lambda _s: None) is True
 
 

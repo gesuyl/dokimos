@@ -23,6 +23,8 @@ class Rpc(Protocol):
 
     def rpc(self, method: str, params: dict | None = None, *, screen: bool = False) -> Any: ...
 
+    def ping(self) -> None: ...
+
 
 #: Default socket timeout. vphone budgets 180 s for a JSON RPC
 #: (``VPhoneHTTPLimits.rpc``); ``apps.install``/``bootstrap.install``/

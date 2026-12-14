@@ -87,10 +87,11 @@ def test_wait_stable_true_when_tree_stops_changing() -> None:
     assert session.wait_stable(timeout_ms=200, poll_ms=1, min_stable=2)
 
 
-def test_unlocked_from_snapshot() -> None:
-    rpc = FakeRpc({"device.snapshot": {"lock": {"locked": False}, "screen_off": False}})
+def test_unlocked_reads_device_screen() -> None:
+    # `screen_off`/`locked` are device.screen fields; device.snapshot has neither.
+    rpc = FakeRpc({"device.screen": {"locked": False, "screen_off": False}})
     assert VphoneSession(rpc).unlocked() is True
-    rpc2 = FakeRpc({"device.snapshot": {"lock": {"locked": True}, "screen_off": False}})
+    rpc2 = FakeRpc({"device.screen": {"locked": True, "screen_off": False}})
     assert VphoneSession(rpc2).unlocked() is False
-    rpc3 = FakeRpc({"device.snapshot": {"screen_off": True}})
+    rpc3 = FakeRpc({"device.screen": {"screen_off": True}})
     assert VphoneSession(rpc3).unlocked() is False

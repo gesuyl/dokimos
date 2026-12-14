@@ -51,6 +51,15 @@ class FakeRpc:
             raise value
         return value
 
+    def ping(self) -> None:
+        self.calls.append(("ping", None))
+        if "ping" not in self._responses:  # the liveness verb answers by default
+            return
+        queue = self._responses["ping"]
+        value = queue.popleft() if len(queue) > 1 else queue[0]
+        if isinstance(value, Exception):
+            raise value
+
     def send(self, payload: dict) -> dict:
         self.calls.append((f"send:{payload.get('t')}", payload))
         return {"ok": True}
