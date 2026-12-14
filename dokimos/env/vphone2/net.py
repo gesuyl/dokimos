@@ -127,14 +127,21 @@ def prepare_guest_network(
         configure_guest_proxy(session, proxy_host, proxy_port)
     except Exception as exc:  # noqa: BLE001
         errors["proxy"] = _reason(exc)
+    installed_sha: str | None = None
     try:
         ca_text = ca_pem_path.read_text()
-        install_ca(session, ca_text)
+        reply = install_ca(session, ca_text)
+        installed_sha = str(reply.get("sha256") or "") or None
     except Exception as exc:  # noqa: BLE001
         errors["trust"] = _reason(exc)
+    # vphone returns the *installed* anchor's sha256 (bare hex, matching
+    # `ca_fingerprint`). Confirm it is the CA we serve, so `trust.json` is
+    # evidence — not merely "the call raised nothing".
+    served = (fingerprint or "").removeprefix("sha256:").lower()
+    verified = bool(served) and served == (installed_sha or "").lower()
     return TrustOutcome(
         cli_trust="trust" not in errors,
-        cli_verified=False,
+        cli_verified=verified,
         system_profile=summarize_system_profile(None, fingerprint, None),
         canary=False,
         ca_fingerprint=fingerprint,
