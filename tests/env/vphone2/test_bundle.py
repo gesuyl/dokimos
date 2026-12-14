@@ -70,10 +70,19 @@ def test_bundle_executable_default_root_is_under_vphone():
     assert Path.home() / ".vphone" / "bundles" == BUNDLES_ROOT
 
 
-def test_library_root_follows_the_vphone_root_and_defaults():
+def test_library_root_follows_the_vphone_root_and_defaults(monkeypatch):
     # One source of truth: <vphone_root>/machines, else the ~/.vphone default.
+    monkeypatch.delenv("VPHONE_LIBRARY_ROOT", raising=False)
     assert library_root() == VPHONE_ROOT / "machines"
     assert library_root(Path("/opt/vphone")) == Path("/opt/vphone/machines")
+
+
+def test_library_root_honors_vphone_library_root(monkeypatch, tmp_path):
+    # vphone resolves the library root from VPHONE_LIBRARY_ROOT first
+    # (VPhoneLibrary.defaultRoot); honor the same override.
+    monkeypatch.setenv("VPHONE_LIBRARY_ROOT", str(tmp_path / "lib"))
+    assert library_root() == tmp_path / "lib"
+    assert library_root(Path("/opt/vphone")) == tmp_path / "lib"  # the override wins
 
 
 def test_fetch_release_wraps_network_errors(monkeypatch):

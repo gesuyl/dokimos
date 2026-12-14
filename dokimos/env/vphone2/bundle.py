@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import shutil
 import subprocess
 import tempfile
@@ -29,14 +30,20 @@ class Release:
 
 
 def library_root(vphone_root: Path | None = None) -> Path:
-    """The machine library root for a vphone install: ``<vphone_root>/machines``.
+    """The machine library root, resolved the way vphone resolves it.
 
-    One source of truth so the CLI that creates a machine and the waiter that
-    polls its ``vphone.sock`` resolve the *same* directory. Callers pass
-    ``cfg.library_root or library_root(cfg.vphone_root)`` — the explicit
-    ``library_root`` config wins; otherwise it follows ``VPHONE_ROOT``
-    (``cfg.vphone_root`` already folds the env var in).
+    ``VPhoneLibrary.defaultRoot()``: ``$VPHONE_LIBRARY_ROOT`` first, else the
+    user-data root (``$VPHONE_ROOT`` or ``~/.vphone``) ``/machines``. Honor the
+    same override so the CLI that creates a machine and the waiter that polls its
+    ``vphone.sock`` resolve the *same* directory — an ignored env var made
+    dokimos look in ``~/.vphone/machines`` while vphone created elsewhere.
+
+    Callers pass ``cfg.library_root or library_root(cfg.vphone_root)`` — an
+    explicit ``library_root`` config still wins.
     """
+    override = os.environ.get("VPHONE_LIBRARY_ROOT")
+    if override:
+        return Path(override)
     return (vphone_root or VPHONE_ROOT) / "machines"
 
 

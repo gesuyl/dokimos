@@ -18,13 +18,13 @@ DEFAULT_LIBRARY = Path.home() / ".vphone" / "machines"
 
 
 def machines_root(root: Path | None = None) -> Path:
-    """The machine library root: an explicit path, else ``~/.vphone/machines``.
+    """The machine library root, for a caller that passes no explicit root.
 
     Dokimos resolves the root once, in the CLI, as
-    ``cfg.library_root or bundle.library_root(cfg.vphone_root)`` — with
-    ``cfg.vphone_root`` folding in ``$VPHONE_ROOT``. ``$VPHONE_LIBRARY_ROOT`` is
-    no longer honored; this helper only fills in the default for a caller that
-    passes no root.
+    ``cfg.library_root or bundle.library_root(cfg.vphone_root)``; that helper
+    honors ``$VPHONE_LIBRARY_ROOT`` (vphone's override) and ``$VPHONE_ROOT``, so
+    callers see the same directory vphone creates in. This only fills in the
+    hard default, ``~/.vphone/machines``.
     """
     return root if root is not None else DEFAULT_LIBRARY
 
