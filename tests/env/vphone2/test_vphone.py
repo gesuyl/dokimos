@@ -28,7 +28,7 @@ def test_stage_argv_is_exact(tmp_path):
     cli.fw_prepare(
         "template-abcd1234", iphone_source="IOS", cloudos_source="CLOUD", device="iPhone17,3"
     )
-    cli.fw_kernelcache_link("template-abcd1234")
+    cli.fw_kernelcache("template-abcd1234")
     cli.cfw_install("template-abcd1234")
     cli.template_adopt("template-abcd1234", iphone_source="IOS", cloudos_source="CLOUD")
     cli.vm_create_from_template(
@@ -53,15 +53,15 @@ def test_stage_argv_is_exact(tmp_path):
     ]
     assert runner.calls[1][1:4] == ["fw", "prepare", "template-abcd1234"]
     assert "--iphone-source" in runner.calls[1] and "--cloudos-source" in runner.calls[1]
+    # kernelcache is a *user* command (root does not build it) and stages+links in
+    # one pass; there is no `sudo … --link-only`.
     assert runner.calls[2] == [
-        "sudo",
         bin,
         "fw",
         "kernelcache",
         "template-abcd1234",
         "--library-root",
         lib,
-        "--link-only",
     ]
     assert runner.calls[3] == [
         "sudo",

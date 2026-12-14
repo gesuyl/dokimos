@@ -151,9 +151,9 @@ class CreateRunner:
         )
         self._current = "patch firmware"
         self._stage("patch firmware")
-        staged = self._cli.fw_kernelcache(build)
-        if "[+] Staged." in staged.stdout:
-            self._cli.fw_kernelcache_link(build)
+        # `fw kernelcache` stages *and* links in one user pass, and vphone
+        # refuses to build it as root, so there is no follow-up sudo `--link-only`.
+        self._cli.fw_kernelcache(build)
         self._cli.fw_patch(build)
         self._current = "restore"
         self._stage("restore")

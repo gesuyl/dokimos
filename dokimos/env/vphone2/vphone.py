@@ -234,11 +234,6 @@ class VphoneCLI:
     def fw_kernelcache(self, name: str) -> CommandResult:
         return self._checked(["fw", "kernelcache", name, *self._lib()], timeout=900.0)
 
-    def fw_kernelcache_link(self, name: str) -> CommandResult:
-        return self._checked(
-            ["fw", "kernelcache", name, *self._lib(), "--link-only"], sudo=True, timeout=900.0
-        )
-
     def fw_patch(self, name: str) -> CommandResult:
         return self._checked(["fw", "patch", name, *self._lib()], timeout=1800.0)
 
