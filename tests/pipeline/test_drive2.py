@@ -131,6 +131,21 @@ def test_dismiss_trust_dialog_leaves_a_readable_screen_alone():
     assert not any(method == "input.tap" for method, _ in rpc.calls)
 
 
+def test_wait_for_app_ui_waits_until_the_app_draws(monkeypatch):
+    from dokimos.pipeline import drive2
+
+    monkeypatch.setattr("dokimos.pipeline.drive2.time.sleep", lambda *_: None)
+    rpc = FakeRpc({"ui.tree": [{"elements": []}, {"elements": [{"label": "Login"}]}]})
+    assert drive2._wait_for_app_ui(VphoneSession(rpc)) is True  # empty first, then drawn
+
+
+def test_wait_for_app_ui_gives_up_when_nothing_draws():
+    from dokimos.pipeline.drive2 import _wait_for_app_ui
+
+    rpc = FakeRpc({"ui.tree": {"elements": []}})
+    assert _wait_for_app_ui(VphoneSession(rpc), timeout=0) is False
+
+
 def test_dismiss_trust_dialog_taps_trust_by_position_when_the_tree_is_refused():
     # Over the home screen (where a fresh clone's alert sits) the tree refuses;
     # the alert can be neither read nor tapped as an element, so tap its Trust

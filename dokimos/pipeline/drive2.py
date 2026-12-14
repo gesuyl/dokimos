@@ -89,6 +89,26 @@ def dismiss_trust_dialog(
     return tapped
 
 
+def _wait_for_app_ui(
+    session: VphoneSession, *, timeout: float = 15.0, interval: float = 0.25
+) -> bool:
+    """Wait until the foreground app has drawn (its UI tree is non-empty).
+
+    A just-launched app renders asynchronously; until it does, `ui.tree` is
+    empty (or refuses). Best-effort: return False on timeout and let the steps
+    report the real state rather than failing the drive here.
+    """
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        try:
+            if session.tree(visible_only=True):
+                return True
+        except Vphone2Error:
+            pass
+        time.sleep(interval)
+    return False
+
+
 def _tap_trust_by_position(session: VphoneSession) -> bool:
     """Tap the Trust button at its fixed position (the alert can't be read)."""
     try:
@@ -188,6 +208,12 @@ def run_drive_2x(
             run.artifact("screenshots/drive-launch.txt").write_text(
                 f"launch verified pid={launched.pid}\n"
             )
+            # A just-launched app draws asynchronously: for a moment its tree
+            # reads empty, and a fixed-coordinate step that fires then lands on
+            # nothing (the fixture's Login button took ~2.5 s on a busy guest,
+            # but the step's settle is ~1.5 s). Wait for it to draw before the
+            # steps rather than racing it.
+            _wait_for_app_ui(session)
         app_verified = True
 
         drive = VphoneDrive(
