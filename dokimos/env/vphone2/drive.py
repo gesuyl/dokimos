@@ -139,7 +139,9 @@ class VphoneDrive:
     def _screenshot(self, index: int) -> StepResult:
         if self._evidence_dir is None:
             return StepResult(index, "screenshot", False, "no evidence dir configured")
-        path = self._evidence_dir / f"step-{index:02d}.png"
+        # `screen.screenshot` returns JPEG (VPhoneGuestControl asserts the
+        # 0xFFD8 magic), so name the frame `.jpg` — a `.png` was a lie.
+        path = self._evidence_dir / f"step-{index:02d}.jpg"
         self._session.screenshot(path)
         return StepResult(index, "screenshot", True, str(path))
 
