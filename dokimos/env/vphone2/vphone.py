@@ -140,7 +140,8 @@ class VphoneCLI:
         from dokimos.env.vphone2.machine import parse_machine
 
         data = self.json(["vm", "list", "--json", *self._lib()])
-        return [parse_machine(item) for item in data]
+        root = Path(self._library_root)
+        return [parse_machine(item, root=root) for item in data]
 
     def machine(self, name: str) -> Machine | None:
         return next((m for m in self.vm_list() if m.name == name), None)

@@ -41,12 +41,11 @@ def test_list_files_recurses_and_sorts() -> None:
             "files.list": [
                 {
                     "entries": [
-                        {"path": "/c/Library", "is_directory": True, "is_symlink": False},
-                        {"path": "/c/Documents", "is_directory": True, "is_symlink": False},
+                        {"path": "/c/Library", "type": "dir"},
+                        {"path": "/c/Documents", "type": "dir"},
                         {
                             "path": "/c/.metadata.plist",
-                            "is_directory": False,
-                            "is_symlink": False,
+                            "type": "file",
                             "size": 3,
                         },
                     ],
@@ -56,8 +55,7 @@ def test_list_files_recurses_and_sorts() -> None:
                     "entries": [
                         {
                             "path": "/c/Library/x.plist",
-                            "is_directory": False,
-                            "is_symlink": False,
+                            "type": "file",
                             "size": 7,
                         }
                     ],
@@ -67,8 +65,7 @@ def test_list_files_recurses_and_sorts() -> None:
                     "entries": [
                         {
                             "path": "/c/Documents/session.txt",
-                            "is_directory": False,
-                            "is_symlink": False,
+                            "type": "file",
                             "size": 5,
                         }
                     ],
@@ -119,12 +116,11 @@ def test_snapshot_container_shape(tmp_path: Path) -> None:
             "files.list": [
                 {
                     "entries": [
-                        {"path": "/c/Library", "is_directory": True, "is_symlink": False},
-                        {"path": "/c/Documents", "is_directory": True, "is_symlink": False},
+                        {"path": "/c/Library", "type": "dir"},
+                        {"path": "/c/Documents", "type": "dir"},
                         {
                             "path": "/c/.metadata.plist",
-                            "is_directory": False,
-                            "is_symlink": False,
+                            "type": "file",
                             "size": 4,
                         },
                     ],
@@ -134,8 +130,7 @@ def test_snapshot_container_shape(tmp_path: Path) -> None:
                     "entries": [
                         {
                             "path": "/c/Library/Preferences/com.x.plist",
-                            "is_directory": False,
-                            "is_symlink": False,
+                            "type": "file",
                             "size": len(pref),
                         }
                     ],
@@ -145,8 +140,7 @@ def test_snapshot_container_shape(tmp_path: Path) -> None:
                     "entries": [
                         {
                             "path": "/c/Documents/session.txt",
-                            "is_directory": False,
-                            "is_symlink": False,
+                            "type": "file",
                             "size": 5,
                         }
                     ],

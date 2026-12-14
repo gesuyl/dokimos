@@ -66,7 +66,7 @@ def test_background_snapshot_flags_a_ktx(tmp_path: Path) -> None:
         FakeRpc(
             {
                 "files.list": {
-                    "entries": [{"path": f"{root}/snap@3x.ktx", "size": 10, "is_directory": False}],
+                    "entries": [{"path": f"{root}/snap@3x.ktx", "size": 10, "type": "file"}],
                     "truncated": False,
                 }
             }

@@ -84,10 +84,13 @@ def test_stage_argv_is_exact(tmp_path):
 
 
 def test_vm_list_parses_json(tmp_path):
-    payload = json.dumps([{"name": "Durian", "state": "stopped", "running": False}])
+    payload = json.dumps(
+        [{"name": "Durian", "restoreInfo": {"ios": {"version": "27.2", "build": "24B119"}}}]
+    )
     cli, _ = _cli(tmp_path, [ok(payload)])
     machines = cli.vm_list()
     assert [m.name for m in machines] == ["Durian"]
+    assert not machines[0].running  # no socket under the (temp) library root
 
 
 def test_template_find_returns_json(tmp_path):

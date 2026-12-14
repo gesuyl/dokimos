@@ -8,6 +8,9 @@ This module is the only place that knows those paths.
 
 from __future__ import annotations
 
+import errno
+import socket
+import stat
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -34,54 +37,87 @@ def socket_path(root: Path | None, name: str) -> Path:
     return machine_dir(root, name) / "vphone.sock"
 
 
+def socket_is_live(path: Path) -> bool:
+    """True when the machine's control socket is live — vphone's own rule.
+
+    ``VPhoneBundleActivity``: the socket counts as running unless it is missing,
+    not a socket, or *refuses* the connection as a stale one does; a root-owned
+    socket this user may not connect to is running. So: connect; success or a
+    permission refusal means live, a refused/missing/not-a-socket one does not.
+    """
+    try:
+        if not stat.S_ISSOCK(path.stat().st_mode):
+            return False
+    except OSError:
+        return False
+    probe = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    probe.settimeout(0.5)
+    try:
+        probe.connect(str(path))
+        return True
+    except OSError as exc:
+        return exc.errno == errno.EACCES  # a socket we may not connect to is running
+    finally:
+        probe.close()
+
+
 @dataclass(frozen=True)
 class Machine:
-    """One machine as ``vphone-cli vm list --json`` reports it."""
+    """One machine as ``vphone-cli vm list --json`` reports it.
+
+    The report is a ``VPhoneBundleReport``: it carries *no* liveness field, so
+    ``state``/``running`` are derived from the machine's ``vphone.sock`` (see
+    :func:`socket_is_live`) and the versions come from ``restoreInfo``.
+    """
 
     name: str
     state: str
+    udid: str | None = None
     ios: str | None = None
     cloud_os: str | None = None
-    udid: str | None = None
+    device: str | None = None
     cpu_count: int | None = None
     memory_mb: int | None = None
     network: str | None = None
-    bundle: str | None = None
-    guest_environment_bundle: str | None = None
-    boot_chain_bundle: str | None = None
+    template: str | None = None
     control_socket: Path | None = None
-    log: Path | None = None
-    panicked: bool = False
     library_root: Path | None = None
 
     @property
     def running(self) -> bool:
         return self.state == "running"
 
-    @property
-    def busy(self) -> bool:
-        return self.state.startswith("busy")
 
+def parse_machine(data: dict[str, object], *, root: Path | None = None) -> Machine:
+    """Build a :class:`Machine` from one ``vm list`` object, tolerating missing keys.
 
-def parse_machine(data: dict[str, object]) -> Machine:
-    """Build a :class:`Machine` from one ``vm list`` object, tolerating missing keys."""
+    With ``root`` the control socket is ``root/<name>/vphone.sock`` and liveness
+    is probed there; without it the report is read but ``state`` is ``stopped``.
+    """
+    name = str(data.get("name", ""))
+    restore = _opt_dict(data.get("restoreInfo"))
+    ios = _opt_dict(restore.get("ios"))
+    cloud = _opt_dict(restore.get("cloudOS"))
+    network = _opt_dict(data.get("network"))
+    control = socket_path(root, name) if root is not None else None
     return Machine(
-        name=str(data.get("name", "")),
-        state=str(data.get("state", "unknown")),
-        ios=_opt_str(data.get("ios")),
-        cloud_os=_opt_str(data.get("cloudOS")),
+        name=name,
+        state="running" if control is not None and socket_is_live(control) else "stopped",
         udid=_opt_str(data.get("udid")),
+        ios=_opt_str(ios.get("version")),
+        cloud_os=_opt_str(cloud.get("version")),
+        device=_opt_str(restore.get("device")),
         cpu_count=_opt_int(data.get("cpuCount")),
         memory_mb=_opt_int(data.get("memoryMB")),
-        network=_opt_str(data.get("network")),
-        bundle=_opt_str(data.get("bundle")),
-        guest_environment_bundle=_opt_str(data.get("guestEnvironmentBundle")),
-        boot_chain_bundle=_opt_str(data.get("bootChainBundle")),
-        control_socket=_opt_path(data.get("controlSocket")),
-        log=_opt_path(data.get("log")),
-        panicked=bool(data.get("panicked", False)),
-        library_root=_opt_path(data.get("libraryRoot")),
+        network=_opt_str(network.get("mode")),
+        template=_opt_str(data.get("template")),
+        control_socket=control,
+        library_root=root,
     )
+
+
+def _opt_dict(value: object) -> dict[str, object]:
+    return value if isinstance(value, dict) else {}
 
 
 def _opt_str(value: object) -> str | None:
