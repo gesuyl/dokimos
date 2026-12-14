@@ -5,15 +5,15 @@ need a shell. 2.x's ``apps.install`` re-signs and bypasses installd, but it keep
 the app's **existing** entitlements -- an unsigned app has none, so a keychain
 write (``SecItemAdd``) fails with a missing-entitlement error. The fix is to
 fake-sign on the host with the two entitlements an app needs to reach its own
-keychain, then install: ``ldid -S`` + ``application-identifier`` +
-``keychain-access-groups`` (verified: the app's ``SecItemAdd`` then lands, and
-``keychain.list`` shows the item). No signing identity is required.
+keychain, then install: ``vphone-cli sign`` (which replaced ldid) with
+``application-identifier`` + ``keychain-access-groups`` entitlements (verified:
+the app's ``SecItemAdd`` then lands, and ``keychain.list`` shows the item). No
+signing identity is required.
 """
 
 from __future__ import annotations
 
 import plistlib
-import shutil
 import subprocess
 import tempfile
 import zipfile
@@ -53,14 +53,14 @@ class InstalledApp:
     data_container: str | None
 
 
-def sign_ipa(ipa_path: Path, bundle_id: str, *, workdir: Path | None = None) -> Path:
-    """Fake-sign ``ipa_path`` with keychain entitlements; return the signed copy."""
-    ldid = shutil.which("ldid")
-    if ldid is None:
-        raise InstallError(
-            "ldid is not installed on the host",
-            diagnosis="brew install ldid (needed to fake-sign the app for keychain access)",
-        )
+def sign_ipa(
+    ipa_path: Path, bundle_id: str, *, vphone_cli: Path, workdir: Path | None = None
+) -> Path:
+    """Fake-sign ``ipa_path`` with keychain entitlements; return the signed copy.
+
+    Uses ``vphone-cli sign`` — 2.19.0 replaced ldid with it ("there is no way
+    back to the external tool"), so the Homebrew ``ldid`` is not needed.
+    """
     staging = (
         Path(workdir) if workdir is not None else Path(tempfile.mkdtemp(prefix="dokimos-sign-"))
     )
@@ -81,11 +81,22 @@ def sign_ipa(ipa_path: Path, bundle_id: str, *, workdir: Path | None = None) -> 
     entitlements = staging / "entitlements.plist"
     entitlements.write_text(_ENTITLEMENTS.format(bundle_id=bundle_id))
     proc = subprocess.run(
-        [ldid, f"-S{entitlements}", str(executable)], capture_output=True, text=True, check=False
+        [
+            str(vphone_cli),
+            "sign",
+            "--entitlements",
+            str(entitlements),
+            "--identifier",
+            bundle_id,
+            str(executable),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
     )
     if proc.returncode != 0:
         raise InstallError(
-            f"ldid failed on {executable.name}",
+            f"vphone-cli sign failed on {executable.name}",
             diagnosis=(proc.stderr.strip() or proc.stdout.strip())[:300],
         )
     signed = staging / f"{ipa_path.stem}-signed.ipa"
@@ -122,5 +133,5 @@ def install_ipa(
     cli: VphoneCLI, machine: str, session: VphoneSession, ipa_path: Path, bundle_id: str
 ) -> InstalledApp:
     """Sign then install; the one call the pipeline uses."""
-    signed = sign_ipa(ipa_path, bundle_id)
+    signed = sign_ipa(ipa_path, bundle_id, vphone_cli=cli.binary)
     return install_app(cli, machine, session, signed)
