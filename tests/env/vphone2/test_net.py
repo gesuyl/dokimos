@@ -78,3 +78,12 @@ def test_prepare_guest_network_records_errors(tmp_path: Path, monkeypatch) -> No
     )
     assert outcome.errors is not None
     assert "trust" in outcome.errors
+
+
+def test_capture_traffic_caps_the_window_and_defaults_to_en0():
+    from dokimos.env.vphone2.net import capture_traffic
+
+    rpc = FakeRpc({"network.capture": {"path": "/private/var/tmp/cap.pcap", "packets": 5}})
+    out = capture_traffic(VphoneSession(rpc), seconds=120)  # the verb caps at 60
+    assert out["packets"] == 5
+    assert rpc.calls[0] == ("network.capture", {"seconds": 60.0, "interface": "en0"})

@@ -153,6 +153,10 @@ class DokimosConfig:
     # own default is 4). More can help a slow link, but a CDN may cap the
     # aggregate per IP — tune this to A/B.
     ipsw_connections: int = 8
+    #: Seconds of guest-side packet capture across the drive (0 disables). The HTTP
+    #: proxy only sees traffic the guest routes through it; `network.capture`
+    #: records UDP/QUIC/custom TCP too. The verb caps the window at 60.
+    capture_seconds: int = 20
     proxy: ProxyConfig = field(default_factory=ProxyConfig)
     vphone_root: Path | None = None
     drive_steps: tuple[DriveStep, ...] = ()

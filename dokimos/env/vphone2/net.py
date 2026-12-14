@@ -100,6 +100,29 @@ def install_ca(session: VphoneSession, ca_pem: str) -> dict[str, Any]:
     return session.call("security.ca_install", {"pem": ca_pem, "force": True})
 
 
+def capture_traffic(
+    session: VphoneSession,
+    *,
+    seconds: float = 20.0,
+    interface: str = "en0",
+    filter: str | None = None,
+) -> dict[str, Any]:
+    """Capture packets guest-side for ``seconds``; return the pcap summary.
+
+    Blocking — ``network.capture`` runs for the whole window — so run it in a
+    thread alongside the drive. Protocol-agnostic (UDP, QUIC, custom TCP that the
+    HTTP proxy never sees) and needs no CA: the packet-level evidence beside the
+    proxy flows.
+    """
+    params: dict[str, Any] = {
+        "seconds": min(max(seconds, 1.0), 60.0),  # the verb caps the window at 60
+        "interface": interface,
+    }
+    if filter:
+        params["filter"] = filter
+    return session.call("network.capture", params)
+
+
 def prepare_guest_network(
     session: VphoneSession,
     controller: MitmController,

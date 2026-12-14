@@ -12,6 +12,7 @@ from __future__ import annotations
 import contextlib
 import dataclasses
 import json
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -200,6 +201,20 @@ def run_assessment_2x(
                 launch=launch,
             )
 
+        # A guest-side pcap across the drive. The HTTP proxy only sees traffic the
+        # guest routes through it; UDP, QUIC and custom TCP never appear.
+        # `network.capture` records them all, no CA needed (it runs for its whole
+        # window, so drive and capture overlap in threads).
+        pcap: dict[str, Any] = {}
+        pcap_thread: threading.Thread | None = None
+        if config.capture_seconds:
+            pcap_thread = threading.Thread(
+                target=lambda: pcap.update(_capture_guest(session, config.capture_seconds)),
+                name="dokimos-guest-pcap",
+                daemon=True,
+            )
+            pcap_thread.start()
+
         progress("driving the app")
         drive_completed = False
         app_verified = False
@@ -229,6 +244,10 @@ def run_assessment_2x(
                 f"{exc}\n  diagnosis: {exc.diagnosis}\n"
             )
             progress(f"drive aborted (degraded): {exc}")
+
+        if pcap_thread is not None:
+            pcap_thread.join(timeout=float(config.capture_seconds) + 30.0)
+            _record_guest_capture(cli, machine, run, pcap)
 
         deep = None
         if config.frida_deep and drive_completed:
@@ -473,6 +492,25 @@ def _rpc(config: DokimosConfig, machine: str) -> VphonedRPC:
 
 def _session(config: DokimosConfig, machine: str) -> VphoneSession:
     return VphoneSession(_rpc(config, machine), name=machine)
+
+
+def _capture_guest(session: VphoneSession, seconds: int) -> dict[str, Any]:
+    """A guest-side packet capture for ``seconds``, or its error (best-effort)."""
+    from dokimos.env.vphone2.net import capture_traffic
+
+    try:
+        return capture_traffic(session, seconds=float(seconds))
+    except Exception as exc:  # noqa: BLE001 — packet evidence is best-effort
+        return {"error": str(exc)[:300]}
+
+
+def _record_guest_capture(cli: VphoneCLI, machine: str, run: Any, pcap: dict[str, Any]) -> None:
+    """Pull the guest's drive-window pcap into evidence and record its summary."""
+    remote = pcap.get("path")
+    if isinstance(remote, str) and remote:
+        with contextlib.suppress(Exception):
+            cli.guest_pull(machine, remote, run.evidence / "network" / "drive-capture.pcap")
+    run.artifact("network/capture.json").write_text(json.dumps(pcap, indent=2, default=str))
 
 
 def _guest_ipv4(session: VphoneSession) -> str:

@@ -212,6 +212,25 @@ def test_guest_push_failure_is_a_diagnosis_with_the_size(tmp_path, monkeypatch):
     assert "socket only exists while" not in diagnosis  # not the misleading generic text
 
 
+def test_guest_pull_streams_via_the_socket_pull_verb(tmp_path, monkeypatch):
+    from dokimos.env.vphone2 import rpc as rpc_mod
+
+    sent: list[dict] = []
+
+    class _Rpc:
+        def __init__(self, path, timeout=None):
+            pass
+
+        def send(self, payload):
+            sent.append(payload)
+
+    monkeypatch.setattr(rpc_mod, "VphonedRPC", _Rpc)
+    cli, _ = _cli(tmp_path, [])
+    host = tmp_path / "out.pcap"
+    cli.guest_pull("Durian", "/private/var/tmp/cap.pcap", host)
+    assert sent == [{"t": "pull", "path": "/private/var/tmp/cap.pcap", "local": str(host)}]
+
+
 def test_wait_for_guest_polls_the_liveness_verb():
     from dokimos.env.vphone2.session import wait_for_guest
     from tests.env.vphone2._fakes import FakeRpc

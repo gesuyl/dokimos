@@ -410,3 +410,28 @@ class VphoneCLI:
                     "path is unwritable."
                 ),
             ) from exc
+
+    def guest_pull(
+        self,
+        name: str,
+        remote: str,
+        local: Path,
+        *,
+        timeout: float = 600.0,
+    ) -> None:
+        """Copy a guest file to the host over its ``vphone.sock``.
+
+        The socket's ``pull`` verb streams through vphoned's
+        ``GET /v1/files/content`` — any size (the mirror of :meth:`guest_push`).
+        """
+        from dokimos.env.vphone2.machine import socket_path
+        from dokimos.env.vphone2.rpc import VphonedRPC
+
+        rpc = VphonedRPC(socket_path(Path(self._library_root), name), timeout=timeout)
+        try:
+            rpc.send({"t": "pull", "path": remote, "local": str(Path(local))})
+        except TransportError as exc:
+            raise TransportError(
+                f"could not pull {remote} to {local}",
+                diagnosis=f"over {rpc.socket_path}: {exc.diagnosis or exc}",
+            ) from exc
