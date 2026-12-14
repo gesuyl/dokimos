@@ -87,6 +87,10 @@ def sign_ipa(
             str(entitlements),
             "--identifier",
             bundle_id,
+            # --merge is ldid's -M: merge over the app's own entitlements rather
+            # than replacing them. Without it a re-sign silently drops a signed
+            # app's entitlements (sandbox, associated-domains, aps-environment).
+            "--merge",
             str(executable),
         ],
         capture_output=True,
