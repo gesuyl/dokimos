@@ -120,7 +120,13 @@ class VphoneDrive:
         focused = self._session.tap_element(text=step.selector, index=step.index)
         if not focused:
             return StepResult(index, step.action, False, f"no element matching {step.selector!r}")
-        self._session.type_text(step.text)
+        # Long or non-ASCII text goes by clipboard: `input.type` is keystroke by
+        # keystroke (vphone: "use input.type for short ASCII and paste for long
+        # or non-ASCII"), which is slow and can drop characters.
+        if len(step.text) > 64 or not step.text.isascii():
+            self._session.paste(step.text)
+        else:
+            self._session.type_text(step.text)
         self._settle()
         return StepResult(index, step.action, True, f"{step.selector!r} <- {step.text!r}")
 

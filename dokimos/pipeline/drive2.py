@@ -89,6 +89,14 @@ def dismiss_trust_dialog(
     return tapped
 
 
+def _foreground_verified(session: VphoneSession) -> bool:
+    """Whether `apps.foreground` reports a verified foreground app right now."""
+    try:
+        return session.foreground().verified
+    except Vphone2Error:
+        return False
+
+
 def _wait_for_app_ui(
     session: VphoneSession, *, timeout: float = 15.0, interval: float = 0.25
 ) -> bool:
@@ -191,20 +199,24 @@ def run_drive_2x(
 
         if launch:
             launched = session.launch(bundle_id)
-            for _ in range(_LAUNCH_RETRIES):
-                if launched.frontmost_verified:
-                    break
-                time.sleep(_LAUNCH_SETTLE)
-                launched = session.launch(bundle_id)
             if not launched.frontmost_verified:
-                run.artifact("screenshots/drive-launch.txt").write_text(
-                    f"launch not verified: {launched}\n"
-                )
-                raise abort(
-                    f"{bundle_id} launched but never came to the foreground",
-                    "apps.launch reported frontmost_verified=false; "
-                    "see screenshots/drive-launch.txt",
-                )
+                # vphone reports a *newly started* process as
+                # `frontmost_verified=false` with a `warning`: it is up, just not
+                # yet confirmed. Relaunching then cold-restarts the app and
+                # discards the state it just initialised. Poll the foreground.
+                for _ in range(_LAUNCH_RETRIES):
+                    if _foreground_verified(session):
+                        break
+                    time.sleep(_LAUNCH_SETTLE)
+                else:
+                    run.artifact("screenshots/drive-launch.txt").write_text(
+                        f"launch not verified: {launched}\n"
+                    )
+                    raise abort(
+                        f"{bundle_id} launched but never came to the foreground",
+                        "apps.launch reported frontmost_verified=false and the "
+                        "foreground never verified; see screenshots/drive-launch.txt",
+                    )
             run.artifact("screenshots/drive-launch.txt").write_text(
                 f"launch verified pid={launched.pid}\n"
             )

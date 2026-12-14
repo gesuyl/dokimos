@@ -77,7 +77,14 @@ def test_run_drive_2x_returns_a_drive_result(tmp_path: Path) -> None:
 
 def test_run_drive_2x_aborts_when_launch_never_verifies(tmp_path, monkeypatch) -> None:
     monkeypatch.setattr("dokimos.pipeline.drive2.time.sleep", lambda *_: None)
-    session = _session(**{"apps.launch": {"pid": 5, "frontmost_verified": False}})
+    session = _session(
+        **{
+            "apps.launch": {"pid": 5, "frontmost_verified": False},
+            # The foreground never verifies either, so the poll gives up (instead
+            # of relaunching, which would cold-restart the app).
+            "apps.foreground": {"bundle_id": "com.x", "verified": False},
+        }
+    )
     with pytest.raises(DriveAborted) as excinfo:
         run_drive_2x(
             "Papaya",
