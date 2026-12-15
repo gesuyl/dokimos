@@ -34,7 +34,7 @@ def test_version_flag_reports_package_version(capsys):
 
 def test_parser_exposes_the_2x_surface_only():
     names = _subcommands()
-    assert {"preflight", "intake", "run", "decrypt", "coverage", "mcp", "vm"} <= names
+    assert {"preflight", "intake", "run", "decrypt", "coverage", "mcp", "vm", "mitm"} <= names
     assert {"env", "install", "attach"}.isdisjoint(names), "1.x commands retired"
 
 
@@ -49,6 +49,29 @@ def test_vm_exposes_status_setup_prefetch_and_create():
     vm = top.choices["vm"]
     sub = next(a for a in vm._actions if getattr(a, "dest", None) == "vm_command")
     assert set(sub.choices) == {"status", "setup", "prefetch", "create"}
+
+
+def test_mitm_exposes_stop():
+    top = next(a for a in build_parser()._actions if getattr(a, "dest", None) == "command")
+    mitm = top.choices["mitm"]
+    sub = next(a for a in mitm._actions if getattr(a, "dest", None) == "mitm_command")
+    assert set(sub.choices) == {"stop"}
+
+
+def test_mitm_stop_reports_stopped_pids(monkeypatch, capsys):
+    from dokimos.net import process as proc_mod
+
+    monkeypatch.setattr(proc_mod, "stop_mitm", lambda: [222])
+    assert main(["mitm", "stop"]) == 0
+    assert "222" in capsys.readouterr().out
+
+
+def test_mitm_stop_reports_when_nothing_runs(monkeypatch, capsys):
+    from dokimos.net import process as proc_mod
+
+    monkeypatch.setattr(proc_mod, "stop_mitm", lambda: [])
+    assert main(["mitm", "stop"]) == 0
+    assert "no Dokimos mitmproxy" in capsys.readouterr().out
 
 
 def _patch_bundle(monkeypatch, tmp_path: Path) -> Path:

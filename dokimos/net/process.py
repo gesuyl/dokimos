@@ -197,6 +197,31 @@ def _is_our_mitmdump(pid: int) -> bool:
     return runs_mitmdump and any(Path(tok).name == addon_name for tok in argv)
 
 
+def _addon_script_argv(argv: list[str]) -> str | None:
+    """The addon path passed to ``mitmdump -s`` / ``--scripts``, or None."""
+    for i, tok in enumerate(argv):
+        if tok in ("-s", "--scripts") and i + 1 < len(argv):
+            return argv[i + 1]
+    return None
+
+
+def _launch_context_alive(pid: int) -> bool:
+    """True when an adopted instance's addon script still exists on disk.
+
+    An instance left behind by a deleted checkout (a retired worktree) still
+    answers ``/health`` with a matching identity and serves its old flows — yet
+    was observed to stop recording new ones, because the addon file it runs no
+    longer exists. Treat a *missing absolute* addon path as stale; a bare or
+    relative name (resolved by the OS) is left alone, so an ordinary spawn is
+    never misread as an orphan.
+    """
+    script = _addon_script_argv(_ps(pid, "command=").split())
+    if script is None:
+        return False
+    path = Path(script)
+    return not (path.is_absolute() and not path.exists())
+
+
 def _stale_targets() -> list[int]:
     return [pid for pid in _pgrep_stale() if _is_our_mitmdump(pid)]
 
@@ -245,6 +270,18 @@ def _kill_stale() -> int:
     return 1
 
 
+def stop_mitm() -> list[int]:
+    """Stop every running Dokimos mitmdump; return the pids that were targeted.
+
+    Exposed as ``dokimos mitm stop`` so a proxy left alive by a retired
+    worktree can be shut down without hunting for its pid.
+    """
+    pids = _stale_targets()
+    if pids:
+        _kill_stale()
+    return pids
+
+
 def _wait_port_free(port: int, timeout: float = _KILL_GRACE_SECONDS) -> bool:
     """Block until 127.0.0.1:port refuses connections (old instance is gone)."""
     deadline = time.monotonic() + timeout
@@ -278,8 +315,14 @@ def ensure_mitm(
         identity = health.get("identity")
         # A proxy with a dead flow store needs restarting even if its identity matches.
         if identity == local_identity() and _probe_flows(controller, probe_timeout) is not None:
-            return AdoptedMitm(_adopted_pid()), "adopted"
-        if identity is None and not _mitmdump_available():
+            pid = _adopted_pid()
+            # Matching content + a live flow endpoint is not enough: an orphan
+            # from a deleted checkout answers both yet records nothing new (its
+            # addon file is gone). Only adopt a live launch context; leave the
+            # unattributable case as it was — nothing to inspect, nothing gained.
+            if pid is None or _launch_context_alive(pid):
+                return AdoptedMitm(pid), "adopted"
+        elif identity is None and not _mitmdump_available():
             # Unknown lineage but nothing to replace it with — killing the only
             # proxy would leave the run with no mitm at all.
             return AdoptedMitm(_adopted_pid()), "adopted"

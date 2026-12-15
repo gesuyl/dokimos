@@ -59,8 +59,8 @@ def test_healthy_matching_identity_is_adopted(tmp_path, monkeypatch):
             111: ("grep", "grep mitmdump dokimos/net/addon_script.py"),
             222: (
                 "/wt/.venv/bin/python",
-                "/wt/.venv/bin/python /wt/.venv/bin/mitmdump -s "
-                "/wt/dokimos/net/addon_script.py --listen-port 8080",
+                f"/wt/.venv/bin/python /wt/.venv/bin/mitmdump -s {proc_mod.ADDON} "
+                "--listen-port 8080",
             ),
         },
     )
@@ -259,3 +259,62 @@ def test_wait_control_ready_raises_when_never_healthy(monkeypatch):
     monkeypatch.setattr(proc_mod, "_probe_health", lambda *a, **k: None)
     with pytest.raises(RuntimeError, match="did not come up"):
         _REAL_WAIT_CONTROL_READY(proc_mod._controller_for(8797), timeout=0.3)
+
+
+# A mitmdump whose addon lives in a checkout that has since been deleted (a
+# retired worktree): the venv and script paths no longer exist on disk.
+ORPHAN = (
+    "/gone/.venv/bin/python",
+    "/gone/.venv/bin/python /gone/.venv/bin/mitmdump -s "
+    "/gone/dokimos/net/addon_script.py --listen-port 8080",
+)
+
+
+def test_orphan_from_a_deleted_checkout_is_respawned_not_adopted(tmp_path, monkeypatch):
+    """A proxy left behind by a retired worktree answers /health (matching
+    identity) and /flows, but its addon file is gone, so it can no longer be
+    trusted to record new flows. Refuse to adopt; kill and respawn."""
+    monkeypatch.setattr(proc_mod, "_controller_for", lambda port: FakeCtl(True, local_identity()))
+    killed = []
+    monkeypatch.setattr(proc_mod, "_kill_stale", lambda: killed.append("killed") or 0)
+    monkeypatch.setattr(proc_mod, "_wait_port_free", lambda port: None)
+    fake_proc = subprocess.Popen(["true"])
+    monkeypatch.setattr(proc_mod, "start_mitm", lambda *a, **k: fake_proc)
+    monkeypatch.setattr(proc_mod, "_pgrep_stale", lambda: [222])
+    _fake_ps(monkeypatch, {222: ORPHAN})
+    proc, mode = ensure_mitm(tmp_path / "m.log", 8080, 8797, tmp_path / "mitm")
+    assert mode == "respawned-stale" and killed == ["killed"] and proc is fake_proc
+
+
+def test_launch_context_alive_flags_only_a_missing_absolute_addon(monkeypatch):
+    _fake_ps(
+        monkeypatch,
+        {
+            1: ("python", "python mitmdump -s /gone/dokimos/net/addon_script.py"),
+            2: ("python", f"python mitmdump -s {proc_mod.ADDON}"),
+            3: ("python", "python mitmdump -s addon_script.py"),  # bare name: OS resolves it
+            4: ("python", "python mitmdump --listen-port 8080"),  # no -s at all
+            5: ("python", "python mitmdump --scripts /gone/addon_script.py"),  # long form
+        },
+    )
+    assert proc_mod._launch_context_alive(1) is False  # deleted checkout
+    assert proc_mod._launch_context_alive(2) is True  # live addon on disk
+    assert proc_mod._launch_context_alive(3) is True  # relative name never a misread
+    assert proc_mod._launch_context_alive(4) is False  # unparseable argv
+    assert proc_mod._launch_context_alive(5) is False  # --scripts long form
+
+
+def test_stop_mitm_targets_verified_pids_and_reports_them(monkeypatch):
+    monkeypatch.setattr(proc_mod, "_stale_targets", lambda: [222])
+    called = []
+    monkeypatch.setattr(proc_mod, "_kill_stale", lambda: called.append(1) or 0)
+    assert proc_mod.stop_mitm() == [222]
+    assert called == [1]
+
+
+def test_stop_mitm_is_a_clean_noop_without_targets(monkeypatch):
+    monkeypatch.setattr(proc_mod, "_stale_targets", lambda: [])
+    called = []
+    monkeypatch.setattr(proc_mod, "_kill_stale", lambda: called.append(1) or 0)
+    assert proc_mod.stop_mitm() == []
+    assert called == []
