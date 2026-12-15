@@ -31,7 +31,7 @@ unsupported.
 ## VM requirements
 
 - Apple Silicon Mac with macOS 15 or later, configured for Research Guests.
-- The vphone 2.x [Core Bundle](https://github.com/Lakr233/vphone-cli) 2.19.x
+- The vphone 2.x [Core Bundle](https://github.com/Lakr233/vphone-cli) 2.19.0
   (`VPhone.bundle`), and one vphone 2.x machine (e.g. iPhone17,3, iOS 27.2).
   `dokimos vm setup` downloads the bundle; the guest floor is pinned below.
 - One running machine at a time.
@@ -41,8 +41,8 @@ Run `uv run dokimos preflight` first — it checks the Core Bundle, the
 
 ## Provision a VM
 
-From a fresh host, one command stands a machine up directly through the Core
-Bundle's `vphone-cli` — no launchpad app:
+One command stands a machine up through the Core Bundle's `vphone-cli` — no
+launchpad app:
 
 ```sh
 uv run dokimos vm status          # what's ready, and what's next
@@ -50,40 +50,24 @@ uv run dokimos vm setup           # host only: download the Core Bundle + arm AM
 uv run dokimos vm create          # provision host → create → boot
 ```
 
-`dokimos vm setup` provisions the host without creating a machine: it downloads
-and verifies the Core Bundle (`VPhone.bundle`, `Lakr233/vphone-cli` 2.19.0) when
-it is missing, then arms the `vphone-vm` AMFI admission with the bundle's own
-`vphone-escalator allow`. No launchpad app is involved, and because the extracted
-bundle carries no quarantine attribute Gatekeeper does not gate its execution —
-no `spctl` execution-policy exception and no Developer-Tools grant are needed;
-AMFI is the gate. Use `vm setup` to hand a provisioned host over without
-committing to a machine.
-
-`dokimos vm create` runs the same two tiers and then builds the machine directly
-through `vphone-cli` (`vm template find → build → DFU restore → CFW → clone →
-first boot`), re-arming the AMFI allowlist immediately before every boot. The
-create pipeline is long, so its output is a BuildKit-style live view — the whole
-stage list ticked off as it runs from the pipeline's `# stage …` markers, over a
-fixed 6-line log tail — instead of the raw firehose. `--verbose` prints each
-stage marker plainly (no live window) and `--quiet` keeps only the stage list;
-both degrade to plain output when piped. The live view shows the stage markers,
-not `vphone-cli`'s raw output.
-
-The guest floor is pinned to **iOS 27.2 (24B119) + cloudOS 27.2 (24B115)**. The
-two move together: cloudOS 27.2 carries the matching 27.2 guest kernel, which can
-read iOS 27.2's LZ4 (decmpfs type-16) files; an older cloudOS (guest kernel 26.4)
-cannot.
-
-Only **SIP + Research Guests** (a Recovery-OS setting) is yours to *configure*;
-arming AMFI also asks for your `sudo` password interactively. `dokimos vm status`
-names whichever is unmet and the exact fix. AMFI admission is an in-memory
-`amfid` patch lost on reboot, so every boot re-arms it first: the DFU restore
-retries a launch once if AMFI still refuses, while the first boot and the
-lifecycle boots (`vm create`/`dokimos run --vm`/`decrypt`) are armed once — a
-still-blocked arm is a diagnosis, never a silent pass. `vm status` re-arms it too
-(shown as a `host verify` row); `--no-verify` keeps `vm status` read-only.
-`dokimos vm create` is idempotent — on a provisioned host it reports each tier
-ready and touches nothing.
+- **`vm setup`** (host only, no machine): downloads and verifies the Core Bundle
+  (`VPhone.bundle`, `Lakr233/vphone-cli` 2.19.0), then arms the `vphone-vm` AMFI
+  admission with the bundle's own `vphone-escalator allow`. The extracted bundle
+  carries no quarantine attribute, so Gatekeeper does not gate it — no `spctl`
+  exception and no Developer-Tools grant; AMFI is the gate.
+- **`vm create`** runs those tiers, then builds the machine through `vphone-cli`
+  (`template find → build → DFU restore → CFW → clone → first boot`) and boots
+  it. Its long output is a BuildKit-style live view (`--verbose` prints the stage
+  markers plainly, `--quiet` keeps only the list; both degrade when piped).
+- **Guest floor: iOS 27.2 (24B119) + cloudOS 27.2 (24B115)**. They move together:
+  the matching cloudOS 27.2 guest kernel reads iOS 27.2's LZ4 (decmpfs type-16)
+  files; an older cloudOS (kernel 26.4) cannot.
+- **SIP + Research Guests** (a Recovery-OS setting) are the only host settings
+  yours to configure; arming AMFI asks for your `sudo` password interactively.
+  AMFI admission is an in-memory `amfid` patch lost on reboot, so every boot
+  re-arms first and a still-blocked arm is a diagnosis, never a silent pass.
+  `vm status` names whichever is unmet and the exact fix, and re-arms too
+  (`--no-verify` keeps it read-only). `vm create` is idempotent.
 
 ## Run with a VM
 
@@ -100,6 +84,8 @@ If `golden_name` names an absent machine, Dokimos creates it from the pinned
 iOS 27.2 / cloudOS 27.2 sources first (a cached template clones in seconds).
 
 Proxy observations cover the 2.x drive window; app attribution requires review.
+Dokimos leaves its capture proxy (`mitmdump`) running so you can attach; stop it
+with `uv run dokimos mitm stop`.
 
 ## MCP
 
@@ -134,8 +120,3 @@ Copyright © The OWASP Foundation. The upstream MASTG is available under
 [Creative Commons Attribution-ShareAlike 4.0 International](https://creativecommons.org/licenses/by-sa/4.0/).
 See the [OWASP copyright and license notice](https://mas.owasp.org/MASTG/0x02a-Frontispiece/#copyright-and-license).
 The same license applies to the extracted OWASP catalog material in this checkout.
-
-### External dependencies
-
-[vphone-cli](https://github.com/Lakr233/vphone-cli) and the dependencies in
-`uv.lock` are installed separately and retain their upstream license terms.
