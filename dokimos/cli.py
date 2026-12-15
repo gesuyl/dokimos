@@ -121,6 +121,12 @@ def build_parser() -> argparse.ArgumentParser:
         type=int,
         help="range connections per IPSW (default: the ipsw_connections config)",
     )
+    p_mitm = sub.add_parser("mitm", help="Manage the Dokimos capture proxy (mitmdump).")
+    mitm_sub = p_mitm.add_subparsers(dest="mitm_command", required=True)
+    mitm_sub.add_parser(
+        "stop",
+        help="Stop a Dokimos mitmproxy left running (e.g. by a retired worktree).",
+    )
     sub.add_parser(
         "coverage",
         help="Print the MASTG coverage matrix (registry refs + overlay) to stdout",
@@ -540,6 +546,17 @@ def _cmd_vm_create(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_mitm_stop() -> int:
+    from dokimos.net.process import stop_mitm
+
+    pids = stop_mitm()
+    if not pids:
+        print("no Dokimos mitmproxy is running")
+        return 0
+    print(f"stopped Dokimos mitmproxy: {', '.join(str(pid) for pid in pids)}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     try:
@@ -571,6 +588,8 @@ def main(argv: list[str] | None = None) -> int:
             if args.vm_command == "prefetch":
                 return _cmd_vm_prefetch(args)
             return _cmd_vm_create(args)
+        if args.command == "mitm":
+            return _cmd_mitm_stop()
         if args.command == "coverage":
             return _cmd_coverage()
         if args.command == "mcp":
